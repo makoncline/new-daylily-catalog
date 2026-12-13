@@ -1,7 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -32,10 +31,7 @@ const databasePath = path.join(
   `integration-${runId}.sqlite`,
 );
 const databaseUrl = `file:${databasePath}`;
-const searchDirectory = path.join(
-  tmpdir(),
-  `daylily-integration-search-${runId}`,
-);
+const searchDirectory = path.join(appRoot, "tests", ".tmp", `search-${runId}`);
 const runtimeFlagsPath =
   process.env.RUNTIME_FEATURE_FLAGS_PATH ??
   path.join(appRoot, "tests", ".tmp", `integration-flags-${runId}.json`);
@@ -49,10 +45,10 @@ const integrationEnv = {
   NODE_ENV: "development",
   INTEGRATION_MODE: "1",
   INTEGRATION_NETWORK_GUARD: "1",
-  INTEGRATION_SEARCH_DIRECTORY: searchDirectory,
   APP_BASE_URL: appBaseUrl,
   INTEGRATION_PROVIDER_URL: providerUrl,
   DATABASE_URL: databaseUrl,
+  INTEGRATION_SEARCH_DIRECTORY: searchDirectory,
   RUNTIME_FEATURE_FLAGS_PATH: runtimeFlagsPath,
   DAYLILY_TRUST_PROXY_IP: "false",
   DAYLILY_MCP_OAUTH_CLIENT_ID: "integration-oauth-client",

@@ -22,14 +22,24 @@ async function openProfile(page: Page, viewport: typeof desktop) {
   return { images, profile };
 }
 
-async function checkPopulated(page: Page, viewport: typeof desktop) {
+async function capturePopulated(
+  page: Page,
+  viewport: typeof desktop,
+  stateId: string,
+) {
   await openProfile(page, viewport);
+  await captureAtlasState(page, stateId);
 }
 
-async function checkDirty(page: Page, viewport: typeof desktop) {
+async function captureDirty(
+  page: Page,
+  viewport: typeof desktop,
+  stateId: string,
+) {
   const { profile } = await openProfile(page, viewport);
   await profile.gardenNameInput.fill("Rolling Oaks Daylilies — Unsaved");
   await expect(profile.saveChangesButton).toBeEnabled();
+  await captureAtlasState(page, stateId);
 }
 
 async function openUrlWarning(page: Page, viewport: typeof desktop) {
@@ -46,11 +56,20 @@ async function openUrlWarning(page: Page, viewport: typeof desktop) {
   return { dialog, profile };
 }
 
-async function checkUrlWarning(page: Page, viewport: typeof desktop) {
+async function captureUrlWarning(
+  page: Page,
+  viewport: typeof desktop,
+  stateId: string,
+) {
   await openUrlWarning(page, viewport);
+  await captureAtlasState(page, stateId);
 }
 
-async function checkInvalidUrl(page: Page, viewport: typeof desktop) {
+async function captureInvalidUrl(
+  page: Page,
+  viewport: typeof desktop,
+  stateId: string,
+) {
   const { dialog, profile } = await openUrlWarning(page, viewport);
   await dialog.getByRole("button", { name: "Unlock URL editing" }).click();
   await expect(dialog).toBeHidden();
@@ -60,9 +79,14 @@ async function checkInvalidUrl(page: Page, viewport: typeof desktop) {
     page.getByText("URL must be at least 5 characters"),
   ).toBeVisible();
   await expect(profile.saveChangesButton).toBeEnabled();
+  await captureAtlasState(page, stateId);
 }
 
-async function checkPreview(page: Page, viewport: typeof desktop) {
+async function capturePreview(
+  page: Page,
+  viewport: typeof desktop,
+  stateId: string,
+) {
   const { images } = await openProfile(page, viewport);
   const firstImageId = await images
     .imageItems()
@@ -72,54 +96,61 @@ async function checkPreview(page: Page, viewport: typeof desktop) {
 
   await images.openImagePreviewById(firstImageId);
   await expect(page.getByRole("img", { name: "Gallery image" })).toBeVisible();
+  await captureAtlasState(page, stateId);
 }
 
 test("Desktop populated profile", async ({ page }) => {
-  await checkPopulated(page, desktop);
-  await captureAtlasState(page, "profile-management-desktop-populated");
+  await capturePopulated(page, desktop, "profile-management-desktop-populated");
 });
 
 test("Mobile populated profile", async ({ page }) => {
-  await checkPopulated(page, mobile);
-  await captureAtlasState(page, "profile-management-mobile-populated");
+  await capturePopulated(page, mobile, "profile-management-mobile-populated");
 });
 
 test("Desktop unsaved profile edit", async ({ page }) => {
-  await checkDirty(page, desktop);
-  await captureAtlasState(page, "profile-management-desktop-dirty");
+  await captureDirty(page, desktop, "profile-management-desktop-dirty");
 });
 
 test("Mobile unsaved profile edit", async ({ page }) => {
-  await checkDirty(page, mobile);
-  await captureAtlasState(page, "profile-management-mobile-dirty");
+  await captureDirty(page, mobile, "profile-management-mobile-dirty");
 });
 
 test("Desktop profile URL warning", async ({ page }) => {
-  await checkUrlWarning(page, desktop);
-  await captureAtlasState(page, "profile-management-desktop-url-warning");
+  await captureUrlWarning(
+    page,
+    desktop,
+    "profile-management-desktop-url-warning",
+  );
 });
 
 test("Mobile profile URL warning", async ({ page }) => {
-  await checkUrlWarning(page, mobile);
-  await captureAtlasState(page, "profile-management-mobile-url-warning");
+  await captureUrlWarning(
+    page,
+    mobile,
+    "profile-management-mobile-url-warning",
+  );
 });
 
 test("Desktop invalid profile URL", async ({ page }) => {
-  await checkInvalidUrl(page, desktop);
-  await captureAtlasState(page, "profile-management-desktop-url-invalid");
+  await captureInvalidUrl(
+    page,
+    desktop,
+    "profile-management-desktop-url-invalid",
+  );
 });
 
 test("Mobile invalid profile URL", async ({ page }) => {
-  await checkInvalidUrl(page, mobile);
-  await captureAtlasState(page, "profile-management-mobile-url-invalid");
+  await captureInvalidUrl(
+    page,
+    mobile,
+    "profile-management-mobile-url-invalid",
+  );
 });
 
 test("Desktop profile image preview", async ({ page }) => {
-  await checkPreview(page, desktop);
-  await captureAtlasState(page, "profile-management-desktop-preview");
+  await capturePreview(page, desktop, "profile-management-desktop-preview");
 });
 
 test("Mobile profile image preview", async ({ page }) => {
-  await checkPreview(page, mobile);
-  await captureAtlasState(page, "profile-management-mobile-preview");
+  await capturePreview(page, mobile, "profile-management-mobile-preview");
 });

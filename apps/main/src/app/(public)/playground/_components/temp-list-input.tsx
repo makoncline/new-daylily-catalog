@@ -1,6 +1,7 @@
 "use client";
 
 import { useId } from "react";
+import { ClipboardList, FileSpreadsheet, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Field,
@@ -15,10 +16,10 @@ import type { CultivarMatchCandidate } from "@/lib/catalog-importer";
 import {
   createTempListing,
   tempListingInputSchema,
-  MAX_TEMP_LISTINGS,
+  catalogCapacityMessage,
   type TempInputBatch,
 } from "../_lib/temp-list";
-import type { CatalogInputDraft } from "@/lib/catalog-input";
+import type { CatalogInputDraft } from "../_lib/catalog-input";
 import { TempListCultivarSearch } from "./temp-list-cultivar-search";
 import { TempListSpreadsheetInput } from "./temp-list-spreadsheet-input";
 
@@ -26,21 +27,29 @@ export function TempListInput({
   disabled,
   checking = false,
   remaining,
-  summary,
+  reviewing,
+  hasCatalog,
   draft,
   onAdd,
   onSelect,
+  onAddUnlinked,
+  onAddExamples,
+  linkedIds,
   onSourceChange,
   onDraftChange,
 }: {
   disabled: boolean;
   checking?: boolean;
   remaining: number;
-  summary: string | null;
+  reviewing: boolean;
+  hasCatalog: boolean;
   draft: CatalogInputDraft;
   onDraftChange: (change: Partial<CatalogInputDraft>) => void;
   onAdd: (batch: TempInputBatch) => Promise<boolean>;
   onSelect: (cultivar: CultivarMatchCandidate) => void;
+  onAddUnlinked: (name: string) => void;
+  onAddExamples?: (flowers: CultivarMatchCandidate[]) => void;
+  linkedIds: ReadonlySet<string>;
   onSourceChange: () => void;
 }) {
   const namesId = useId();
@@ -56,7 +65,7 @@ export function TempListInput({
   const pasteError = names.includes("\t")
     ? "This looks like several columns. Upload the spreadsheet to keep all its data."
     : entries.length > remaining
-      ? `There is room for ${remaining} more flowers. Each catalog can contain ${MAX_TEMP_LISTINGS}.`
+      ? catalogCapacityMessage(remaining)
       : (invalidName?.error?.issues[0]?.message ?? null);
 
   return (
@@ -65,11 +74,17 @@ export function TempListInput({
       aria-label="Add flowers"
       aria-busy={checking}
     >
-      <p role="status" className="text-muted-foreground text-sm">
-        There is room for {remaining.toLocaleString()} more flowers. Each
-        catalog can contain {MAX_TEMP_LISTINGS.toLocaleString()}.
-      </p>
+      {remaining <= 100 && !(draft.input === "paste" && pasteError) && (
+        <p role="status" className="text-muted-foreground text-sm">
+          {catalogCapacityMessage(remaining)}
+        </p>
+      )}
       <Tabs
+        className={
+          hasCatalog && draft.input === "single"
+            ? "lg:flex lg:items-start"
+            : undefined
+        }
         value={draft.input}
         onValueChange={(input) => {
           if (
@@ -82,29 +97,45 @@ export function TempListInput({
       >
         <TabsList
           aria-label="Input type"
-          className="grid h-auto w-full max-w-3xl grid-cols-3"
+          className="grid h-auto w-full grid-cols-3 sm:w-fit [&>button]:min-h-10 [&>button]:min-w-0"
         >
           <TabsTrigger value="single" disabled={disabled}>
-            Single search
+            <Search
+              aria-hidden="true"
+              className="mr-2 hidden size-4 sm:block"
+            />
+            Search
           </TabsTrigger>
           <TabsTrigger value="paste" disabled={disabled}>
+            <ClipboardList
+              aria-hidden="true"
+              className="mr-2 hidden size-4 sm:block"
+            />
             Paste names
           </TabsTrigger>
           <TabsTrigger value="spreadsheet" disabled={disabled}>
-            Spreadsheet
+            <FileSpreadsheet
+              aria-hidden="true"
+              className="mr-2 hidden size-4 sm:block"
+            />
+            Upload file
           </TabsTrigger>
         </TabsList>
-        <TabsContent value="single" className="mt-6 max-w-3xl">
-          <div className="flex flex-col items-start gap-3">
-            <div className="w-full">
-              <TempListCultivarSearch
-                disabled={disabled || remaining === 0}
-                onSelect={onSelect}
-              />
-            </div>
-          </div>
+        <TabsContent
+          value="single"
+          className={
+            hasCatalog ? "mt-3 min-w-0 flex-1 lg:mt-0 lg:ml-4" : "mt-3"
+          }
+        >
+          <TempListCultivarSearch
+            disabled={disabled || remaining === 0}
+            onSelect={onSelect}
+            onAddUnlinked={onAddUnlinked}
+            onAddExamples={onAddExamples}
+            linkedIds={linkedIds}
+          />
         </TabsContent>
-        <TabsContent value="paste" className="mt-6 max-w-3xl">
+        <TabsContent value="paste" className="mt-4 max-w-3xl">
           <form
             className="flex flex-col items-start gap-3"
             onSubmit={(event) => {
@@ -113,6 +144,11 @@ export function TempListInput({
               void onAdd({ listings: entries.map(createTempListing) });
             }}
           >
+            <p className="text-muted-foreground text-sm">
+              {reviewing
+                ? "Changing the names starts a new review."
+                : "Enter one name per line."}
+            </p>
             <FieldGroup>
               <Field>
                 <FieldLabel htmlFor={namesId} className="sr-only">
@@ -142,29 +178,37 @@ export function TempListInput({
             {pasteError ? (
               <FieldError id={errorId}>{pasteError}</FieldError>
             ) : null}
-            <Button
-              type="submit"
-              disabled={
-                disabled ||
-                remaining === 0 ||
-                !entries.length ||
-                Boolean(pasteError)
-              }
-            >
-              {checking ? "Checking…" : "Check names"}
-            </Button>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="submit"
+                disabled={
+                  disabled ||
+                  remaining === 0 ||
+                  !entries.length ||
+                  Boolean(pasteError)
+                }
+              >
+                {checking ? "Checking…" : "Check names"}
+              </Button>
+              {entries.length > 0 && !pasteError && (
+                <p role="status" className="text-muted-foreground text-sm">
+                  {entries.length} {entries.length === 1 ? "name" : "names"} to
+                  check
+                </p>
+              )}
+            </div>
           </form>
         </TabsContent>
         <TabsContent
           value="spreadsheet"
           forceMount
-          className="mt-6 data-[state=inactive]:hidden"
+          className="mt-4 data-[state=inactive]:hidden"
         >
           <TempListSpreadsheetInput
             disabled={disabled || remaining === 0}
             checking={checking}
             remaining={remaining}
-            summary={summary}
+            reviewing={reviewing}
             sheetDraft={draft.sheet}
             onSheetChange={(sheet) => onDraftChange({ sheet })}
             onAdd={onAdd}

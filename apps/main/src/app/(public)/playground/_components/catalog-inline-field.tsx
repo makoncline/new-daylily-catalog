@@ -1,5 +1,6 @@
 "use client";
 
+import styles from "../playground.module.css";
 import { useId, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -9,6 +10,7 @@ import { listingFormSchema } from "@/types/schemas/listing";
 export interface CatalogInlineFieldProps {
   value: string;
   label: string;
+  emptyLabel?: string;
   field: "title" | "price" | "description" | "privateNote";
   onSave: (value: string) => boolean;
   disabled?: boolean;
@@ -18,6 +20,7 @@ export interface CatalogInlineFieldProps {
 export function CatalogInlineField({
   value,
   label,
+  emptyLabel = "—",
   field,
   onSave,
   disabled = false,
@@ -97,7 +100,7 @@ export function CatalogInlineField({
           )}
         >
           {(value && numeric ? formatPrice(Number(value)) : value) || (
-            <span className="text-muted-foreground">—</span>
+            <span className="text-muted-foreground">{emptyLabel}</span>
           )}
         </span>
       </button>
@@ -141,11 +144,15 @@ export function CatalogInlineField({
   return (
     <div className={cn("flex flex-col gap-0.5", width, className)}>
       {multiline ? (
-        <Textarea {...props} rows={2} variant="inline" />
+        <Textarea
+          {...props}
+          rows={2}
+          className={cn(styles.inlineField, "h-12 resize-none")}
+        />
       ) : (
         <Input
           {...props}
-          variant="inline"
+          className={styles.inlineField}
           type={numeric ? "number" : "text"}
           inputMode={numeric ? "decimal" : undefined}
           min={numeric ? 0 : undefined}

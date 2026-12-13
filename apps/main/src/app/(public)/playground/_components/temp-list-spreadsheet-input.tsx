@@ -1,6 +1,9 @@
 "use client";
 
+import styles from "../playground.module.css";
 import { useId, useState } from "react";
+import { FileUp } from "lucide-react";
+import { detectTempHeader, countTempSheetRows } from "../_lib/temp-list-values";
 import { useDropzone } from "react-dropzone";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,17 +20,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  cellToText,
-  detectHeaderRow,
-  type ParsedSpreadsheet,
-} from "@/lib/catalog-importer";
+import { cellToText, type ParsedSpreadsheet } from "@/lib/catalog-importer";
 import {
   MAX_CATALOG_IMPORT_FILE_BYTES,
   parseCatalogImportFile,
 } from "@/lib/catalog-importer-file";
-import type { CatalogSpreadsheetInput } from "@/lib/catalog-input";
+import type { CatalogSpreadsheetInput } from "../_lib/catalog-input";
+import { cn } from "@/lib/utils";
 import {
+  catalogCapacityMessage,
   TEMP_LIST_CULTIVAR_HEADERS,
   type TempInputBatch,
 } from "../_lib/temp-list";
@@ -60,7 +61,7 @@ export function TempListSpreadsheetInput({
   disabled,
   checking = false,
   remaining,
-  summary,
+  reviewing,
   sheetDraft,
   onAdd,
   onSourceChange,
@@ -69,9 +70,9 @@ export function TempListSpreadsheetInput({
   disabled: boolean;
   checking?: boolean;
   remaining: number;
-  summary: string | null;
+  reviewing: boolean;
   sheetDraft: CatalogSpreadsheetInput | null;
-  onSheetChange: (sheet: CatalogSpreadsheetInput) => void;
+  onSheetChange: (sheet: CatalogSpreadsheetInput | null) => void;
   onAdd: (batch: TempInputBatch) => Promise<boolean>;
   onSourceChange: () => void;
 }) {
@@ -91,27 +92,37 @@ export function TempListSpreadsheetInput({
     .filter(
       ({ label }) =>
         !exported ||
-        !TEMP_LIST_CULTIVAR_HEADERS.some((header) => header === label),
+        (label !== "Cultivar URL" &&
+          !TEMP_LIST_CULTIVAR_HEADERS.some((header) => header === label)),
     )
     .map((column) => ({
       ...column,
-      sample:
-        dataRows.map((row) => cellToText(row[column.index])).find(Boolean) ??
-        "",
+      sample: cellToText(
+        dataRows.find((row) => cellToText(row[column.index]))?.[column.index],
+      ),
+      field:
+        FIELDS.find(({ key }) => mapping?.[key] === column.index)?.key ??
+        "extra",
     }));
   const rowCount = dataRows.filter((row) =>
     row.some((cell) => cellToText(cell)),
   ).length;
   const busy = disabled || reading;
+  const mappingHelp =
+    rowCount === 0
+      ? "No rows to check. Check the sheet and header row."
+      : mapping?.title == null
+        ? "Choose “Cultivar name” for the column with flower names."
+        : null;
   const capacityError =
     rowCount > remaining
-      ? `This sheet has ${rowCount} entries. There is room for ${remaining} more flowers.`
+      ? `This sheet has ${rowCount.toLocaleString("en-US")} ${rowCount === 1 ? "row" : "rows"}. ${remaining <= 100 ? "Choose a smaller sheet or remove flowers from your catalog." : catalogCapacityMessage(remaining)}`
       : null;
 
   function selectSheet(next: ParsedSpreadsheet, index: number) {
     onSourceChange();
     const sheet = next.sheets[index]!;
-    const detected = detectHeaderRow(sheet.rows);
+    const detected = detectTempHeader(sheet.rows);
     onSheetChange({
       workbook: next,
       index,
@@ -125,7 +136,10 @@ export function TempListSpreadsheetInput({
     setReading(true);
     setError(null);
     try {
-      const next = await parseCatalogImportFile(file);
+      const next = await parseCatalogImportFile(file, {
+        strictCsv: true,
+        countRows: countTempSheetRows,
+      });
       selectSheet(next, 0);
     } catch (failure) {
       const message =
@@ -164,10 +178,7 @@ export function TempListSpreadsheetInput({
       const batch = readTempListSheet(sheet, header, mapping);
       const count = batch.listings.length + (batch.issues?.length ?? 0);
       if (!count) throw new Error("There are no named entries in this sheet.");
-      if (count > remaining)
-        throw new Error(
-          `This sheet has ${count} entries. There is room for ${remaining} more flowers.`,
-        );
+      if (count > remaining) throw new Error(catalogCapacityMessage(remaining));
       await onAdd(batch);
     } catch (failure) {
       setError(
@@ -185,10 +196,30 @@ export function TempListSpreadsheetInput({
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="min-w-0 font-medium break-all">{workbook.fileName}</p>
-            <Button variant="ghost" size="sm" disabled={busy} onClick={open}>
-              Choose another file
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="ghost" size="sm" disabled={busy} onClick={open}>
+                Choose another file
+              </Button>
+              {!reviewing ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={reading || checking}
+                  onClick={() => {
+                    onSheetChange(null);
+                    setError(null);
+                  }}
+                >
+                  Remove file
+                </Button>
+              ) : null}
+            </div>
           </div>
+          {reviewing && (
+            <p className="text-muted-foreground text-sm">
+              Changing the file or columns starts a new review.
+            </p>
+          )}
           <FieldGroup>
             <div className="grid gap-4 sm:grid-cols-2">
               {workbook.sheets.length > 1 ? (
@@ -256,35 +287,44 @@ export function TempListSpreadsheetInput({
             </div>
           </FieldGroup>
 
-          <Table aria-label="Column mapping" variant="outline">
-            <TableHeader>
+          <Table
+            aria-label="Column mapping"
+            className="table-fixed"
+            containerClassName={`${styles.reviewTable} max-h-80 scroll-pt-12`}
+          >
+            <TableHeader className="sticky top-0 z-10">
               <TableRow>
-                {columns.map(({ index, label }) => (
-                  <TableHead key={index} className="min-w-40">
-                    {label}
-                  </TableHead>
-                ))}
+                <TableHead>
+                  <div className="bg-secondary -mx-2 grid min-h-10 items-center gap-3 px-2 sm:grid-cols-2">
+                    <span>Your column</span>
+                    <span className="hidden sm:block">Example</span>
+                  </div>
+                </TableHead>
+                <TableHead className="w-44 sm:w-56">
+                  <div className="bg-secondary -mx-2 flex min-h-10 items-center px-2">
+                    Use as
+                  </div>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              <TableRow>
-                {columns.map(({ index, sample }) => (
-                  <TableCell key={index} className="max-w-56">
-                    <p className="truncate" title={sample}>
-                      {sample || "—"}
-                    </p>
+              {columns.map(({ index, label, sample, field }) => (
+                <TableRow key={index}>
+                  <TableCell>
+                    <div className="grid items-center gap-0.5 sm:grid-cols-2 sm:gap-3">
+                      <span className="font-medium wrap-anywhere">{label}</span>
+                      <span
+                        className="text-muted-foreground truncate"
+                        title={sample}
+                      >
+                        {sample || "Empty"}
+                      </span>
+                    </div>
                   </TableCell>
-                ))}
-              </TableRow>
-              <TableRow>
-                {columns.map(({ index, label }) => (
-                  <TableCell key={index}>
+                  <TableCell>
                     <Select
                       disabled={busy}
-                      value={
-                        FIELDS.find(({ key }) => mapping?.[key] === index)
-                          ?.key ?? "extra"
-                      }
+                      value={field}
                       onValueChange={(value) => {
                         onSourceChange();
                         if (!sheetDraft) return;
@@ -312,26 +352,34 @@ export function TempListSpreadsheetInput({
                       </SelectContent>
                     </Select>
                   </TableCell>
-                ))}
-              </TableRow>
+                </TableRow>
+              ))}
             </TableBody>
           </Table>
-
-          <p
-            role="status"
-            aria-label="Spreadsheet summary"
-            className="text-muted-foreground text-sm"
-          >
-            {summary ??
-              `${rowCount} ${rowCount === 1 ? "row" : "rows"} ready to check`}
-          </p>
-          <Button
-            className="self-start"
-            disabled={busy || mapping?.title == null || Boolean(capacityError)}
-            onClick={() => void addSheet()}
-          >
-            {checking ? "Checking…" : reading ? "Reading…" : "Check names"}
-          </Button>
+          {columns.some(({ field }) => field === "extra") ? (
+            <p className="text-muted-foreground text-sm">
+              “Download only” keeps the column in your spreadsheet without
+              showing it on the cards.
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <Button
+              disabled={busy || Boolean(mappingHelp ?? capacityError)}
+              onClick={() => void addSheet()}
+            >
+              {checking ? "Checking…" : reading ? "Reading…" : "Check names"}
+            </Button>
+            <p
+              role="status"
+              aria-label="Spreadsheet summary"
+              className="text-muted-foreground text-sm"
+            >
+              {mappingHelp ??
+                (capacityError
+                  ? null
+                  : `${rowCount} ${rowCount === 1 ? "row" : "rows"} ready to check`)}
+            </p>
+          </div>
         </>
       ) : (
         <div
@@ -340,10 +388,16 @@ export function TempListSpreadsheetInput({
             "aria-label": "Upload spreadsheet",
             "aria-disabled": busy,
             "aria-describedby": error ? errorId : undefined,
-            className:
-              "flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center focus-visible:outline-2 focus-visible:outline-ring",
+            className: cn(
+              "text-foreground focus-visible:outline-ring flex min-h-40 flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center transition-colors focus-visible:outline-2",
+              isDragActive
+                ? "border-foreground bg-accent"
+                : "border-foreground/30 bg-white hover:border-foreground/60 hover:bg-secondary",
+              busy ? "cursor-default" : "cursor-pointer",
+            ),
           })}
         >
+          <FileUp aria-hidden="true" className="size-6" />
           <p className="font-medium">
             {reading
               ? "Reading spreadsheet…"
@@ -352,10 +406,16 @@ export function TempListSpreadsheetInput({
                 : "Drop a spreadsheet here, or choose a file"}
           </p>
           <p className="text-muted-foreground text-sm">
-            CSV or XLSX · 10 MB maximum
+            CSV or XLSX · Up to 5,000 flowers · 10 MB maximum
           </p>
         </div>
       )}
+      {!workbook ? (
+        <p className="text-muted-foreground max-w-3xl text-sm">
+          Reopen a Playground download or use a copy of your listings from
+          Dashboard → Listings → Download CSV.
+        </p>
+      ) : null}
       {error || capacityError ? (
         <FieldError id={errorId}>{error ?? capacityError}</FieldError>
       ) : null}

@@ -1,7 +1,7 @@
 "use client";
 
 import type { ComponentProps, ReactNode } from "react";
-import { AhsListingDisplay } from "./ahs-listing-display";
+import { AhsListingDisplay } from "@/components/ahs-listing-display";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -16,7 +16,6 @@ type AhsDisplayProps = ComponentProps<typeof AhsListingDisplay>;
 export function AhsListingLinkPanel({
   linkedAhs,
   listingName,
-  isSaving = false,
   onSyncName,
   onUnlink,
   children,
@@ -24,7 +23,6 @@ export function AhsListingLinkPanel({
 }: Omit<AhsDisplayProps, "ahsListing"> & {
   linkedAhs: AhsDisplayProps["ahsListing"] | null;
   listingName: string | null;
-  isSaving?: boolean;
   onSyncName: () => void;
   onUnlink: () => void;
   children: ReactNode;
@@ -43,9 +41,8 @@ export function AhsListingLinkPanel({
                   variant="outline"
                   size="sm"
                   onClick={onSyncName}
-                  disabled={isSaving}
                 >
-                  {isSaving ? "Syncing..." : "Sync Name"}
+                  Sync Name
                 </Button>
               )}
               <Button
@@ -53,9 +50,8 @@ export function AhsListingLinkPanel({
                 variant="outline"
                 size="sm"
                 onClick={onUnlink}
-                disabled={isSaving}
               >
-                {isSaving ? "Unlinking..." : "Unlink"}
+                Unlink
               </Button>
             </div>
           </CardHeader>

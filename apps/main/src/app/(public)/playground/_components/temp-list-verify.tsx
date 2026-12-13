@@ -1,5 +1,6 @@
 "use client";
 
+import styles from "../playground.module.css";
 import { ChevronDown, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,10 +18,11 @@ import {
 } from "@/components/ui/table";
 import { formatPrice } from "@/lib/utils";
 import type { CultivarMatchCandidate } from "@/lib/catalog-importer";
-import type {
-  TempListing,
-  TempImportIssue,
-  TempListingDraft,
+import {
+  catalogCapacityMessage,
+  type TempListing,
+  type TempImportIssue,
+  type TempListingDraft,
 } from "../_lib/temp-list";
 
 import type { TempReviewRow } from "../_lib/temp-list-review";
@@ -53,18 +55,25 @@ function ReviewTable({
     ...new Set(fields.flatMap((row) => row.map(({ label }) => label))),
   ];
   return (
-    <Table variant="outline" aria-label="Reviewed entries">
-      <TableHeader>
+    <Table
+      aria-label="Reviewed entries"
+      containerClassName={`${styles.reviewTable} max-h-96`}
+    >
+      <TableHeader className="sticky top-0 z-10">
         <TableRow>
-          <TableHead>Name</TableHead>
-          {columns.map((label) => (
-            <TableHead key={label} className="whitespace-nowrap">
-              {label}
+          {["Name", ...columns, "Remove"].map((label, index) => (
+            <TableHead key={index}>
+              <div className="bg-secondary -mx-2 flex min-h-10 items-center px-2 whitespace-nowrap">
+                <span
+                  className={
+                    index === columns.length + 1 ? "sr-only" : undefined
+                  }
+                >
+                  {label}
+                </span>
+              </div>
             </TableHead>
           ))}
-          <TableHead>
-            <span className="sr-only">Remove</span>
-          </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -103,6 +112,7 @@ function ReviewTable({
 }
 
 export function TempListVerify({
+  reviewRef,
   rows,
   issues,
   duplicates,
@@ -120,6 +130,7 @@ export function TempListVerify({
   onClear,
 }: {
   rows: TempReviewRow[];
+  reviewRef: React.RefObject<HTMLElement | null>;
   issues: TempImportIssue[];
   duplicates: ReadonlySet<string>;
   disabled: boolean;
@@ -159,7 +170,36 @@ export function TempListVerify({
     onRemove,
   };
   return (
-    <section className="flex min-w-0 flex-col gap-6" aria-label="Verify names">
+    <section
+      ref={reviewRef}
+      tabIndex={-1}
+      className="flex min-w-0 scroll-mt-28 flex-col gap-5 border-t pt-5 outline-none"
+      aria-label="Verify names"
+    >
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xl font-semibold">Review flowers</h2>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            onClick={onClear}
+          >
+            Clear batch
+          </Button>
+        </div>
+        <p role="status" className="text-muted-foreground mt-1 text-sm">
+          {unresolved
+            ? ready.length
+              ? "Add ready flowers now or finish the review first."
+              : issues.length
+                ? "Correct the entries below before adding them."
+                : "Choose a match or keep a name unlinked."
+            : ready.length
+              ? "Check the details before adding these flowers."
+              : "These flowers are already in your catalog or this batch."}
+        </p>
+      </div>
       {ready.length ? (
         <Collapsible defaultOpen={!unresolved} asChild>
           <section className="flex min-w-0 flex-col gap-2" aria-label="Ready">
@@ -168,7 +208,7 @@ export function TempListVerify({
                 <CollapsibleTrigger asChild>
                   <button
                     type="button"
-                    className="group focus-visible:outline-ring flex items-center gap-2 rounded-sm text-left focus-visible:outline-2 disabled:pointer-events-none disabled:opacity-50"
+                    className="group focus-visible:outline-ring flex min-h-11 items-center gap-2 rounded-sm text-left focus-visible:outline-2 disabled:pointer-events-none disabled:opacity-50"
                     disabled={disabled}
                   >
                     Ready ({ready.length})
@@ -186,6 +226,12 @@ export function TempListVerify({
                 Add ready
               </Button>
             </div>
+            {ready.length > remaining && (
+              <p role="alert">
+                {catalogCapacityMessage(remaining)} Remove rows before adding
+                this batch.
+              </p>
+            )}
             <CollapsibleContent>
               <ReviewTable
                 rows={ready}
@@ -253,22 +299,6 @@ export function TempListVerify({
           </CollapsibleContent>
         </Collapsible>
       ) : null}
-      <div className="flex flex-wrap items-center gap-3">
-        {ready.length > remaining ? (
-          <p role="alert">
-            There is room for {remaining} more flowers. Remove rows before
-            adding this batch.
-          </p>
-        ) : null}
-        <Button variant="ghost" disabled={disabled} onClick={onClear}>
-          Clear batch
-        </Button>
-        {unresolved ? (
-          <span className="text-muted-foreground text-sm">
-            {unresolved} {unresolved === 1 ? "needs" : "need"} review
-          </span>
-        ) : null}
-      </div>
     </section>
   );
 }

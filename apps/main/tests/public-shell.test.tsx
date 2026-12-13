@@ -1,4 +1,3 @@
-import type * as PublicNav from "@/components/public-nav";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -9,7 +8,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/components/public-nav", async (importOriginal) => ({
-  ...(await importOriginal<typeof PublicNav>()),
+  ...(await importOriginal<typeof import("@/components/public-nav")>()),
   PublicHeader: () => <header>Public header</header>,
 }));
 
@@ -36,7 +35,7 @@ describe("PublicShell", () => {
     expect(main).toHaveClass("-mt-16", "lg:-mt-20");
     expect(main).not.toHaveClass("pt-16");
     expect(screen.getByText("Public page content")).toBeVisible();
-    expect(main.parentElement).toHaveClass("bg-public-home");
+    expect(main.parentElement).toHaveClass("bg-[#f1f4ec]");
   });
 
   it.each([
@@ -48,16 +47,16 @@ describe("PublicShell", () => {
 
     render(<PublicShell>Membership</PublicShell>);
 
-    expect(screen.getByRole("main").parentElement).toHaveClass("bg-public-hero");
+    expect(screen.getByRole("main").parentElement).toHaveClass("bg-[#07120e]");
     expect(screen.getByRole("main")).toHaveClass("-mt-16", "lg:-mt-20");
   });
 
   it("uses the neutral workspace shell for the catalog importer", () => {
-    navigationState.pathname = "/playground";
+    navigationState.pathname = "/catalog-importer";
 
     render(<PublicShell>Catalog importer</PublicShell>);
 
-    expect(screen.getByRole("main").parentElement).toHaveClass("bg-public-surface");
+    expect(screen.getByRole("main").parentElement).toHaveClass("bg-[#f6f8f3]");
     expect(screen.getByRole("main")).toHaveClass("flex", "flex-col");
     expect(screen.getByRole("main")).not.toHaveClass("-mt-16", "lg:-mt-20");
   });
@@ -67,7 +66,7 @@ describe("PublicShell", () => {
 
     render(<PublicShell>Catalogs</PublicShell>);
 
-    expect(screen.getByRole("main").parentElement).toHaveClass("bg-public-surface");
+    expect(screen.getByRole("main").parentElement).toHaveClass("bg-[#f6f8f3]");
     expect(screen.getByRole("main")).not.toHaveClass("-mt-16", "lg:-mt-20");
   });
 });

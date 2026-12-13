@@ -24,6 +24,10 @@ let snapshot: TempListSnapshot = { ...serverSnapshot, ready: true };
 let lastRaw: string | null | undefined;
 let memoryOnly = false;
 const listeners = new Set<() => void>();
+const unsavedError =
+  "This browser could not save the list. Download it before you leave this page.";
+const conflictError =
+  "Another tab saved a catalog. Download your changes, then reload this page to see the saved catalog.";
 
 export function getTempListServerSnapshot() {
   return serverSnapshot;
@@ -62,7 +66,7 @@ export function getTempListSnapshot() {
 
 export function writeTempList(
   listings: TempListing[],
-  { keepUnsavedRows = false } = {},
+  { requirePersistence = false } = {},
 ) {
   if (getTempListSnapshot().writeBlocked) {
     listeners.forEach((listener) => listener());
@@ -70,22 +74,29 @@ export function writeTempList(
   }
   const raw = JSON.stringify(listings);
   try {
+    if (memoryOnly && localStorage.getItem(TEMP_LIST_STORAGE_KEY) !== lastRaw) {
+      snapshot = {
+        ...snapshot,
+        listings: requirePersistence ? snapshot.listings : listings,
+        storageError: conflictError,
+      };
+      listeners.forEach((listener) => listener());
+      return !requirePersistence;
+    }
     localStorage.setItem(TEMP_LIST_STORAGE_KEY, raw);
     lastRaw = raw;
     memoryOnly = false;
     snapshot = { ...snapshot, listings, storageError: null };
   } catch {
-    if (keepUnsavedRows) memoryOnly = true;
-    snapshot = {
-      ...snapshot,
-      listings: keepUnsavedRows ? listings : snapshot.listings,
-      storageError: memoryOnly
-        ? "This browser could not save the list. Download it before you leave this page."
-        : "This browser could not save the list. Try again.",
-    };
+    if (!requirePersistence) {
+      memoryOnly = true;
+      snapshot = { ...snapshot, listings, storageError: unsavedError };
+    }
+    listeners.forEach((listener) => listener());
+    return !requirePersistence;
   }
   listeners.forEach((listener) => listener());
-  return snapshot.storageError === null;
+  return true;
 }
 
 export function restoreTempListings(removed: TempListing[]) {
@@ -114,7 +125,13 @@ export function resetTempList() {
 
 function handleStorage(event: StorageEvent) {
   if (event.key !== TEMP_LIST_STORAGE_KEY && event.key !== null) return;
-  if (memoryOnly && !snapshot.writeBlocked) return;
+  if (memoryOnly && !snapshot.writeBlocked) {
+    if (event.newValue !== lastRaw) {
+      snapshot = { ...snapshot, storageError: conflictError };
+      listeners.forEach((listener) => listener());
+    }
+    return;
+  }
   memoryOnly = false;
   lastRaw = undefined;
   listeners.forEach((listener) => listener());

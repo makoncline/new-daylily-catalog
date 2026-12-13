@@ -7,7 +7,7 @@ import {
   getCandidateMeta,
   getCultivarImage,
   getCultivarTraitSummary,
-} from "@/lib/catalog-presentation";
+} from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
 import { cn } from "@/lib/utils";
 
 export function CatalogImporterCultivarSummary({
@@ -28,7 +28,10 @@ export function CatalogImporterCultivarSummary({
 
   return (
     <div
-      className={cn("flex min-w-0 items-center gap-3", className)}
+      className={cn(
+        "grid min-w-0 grid-cols-[4rem_minmax(0,1fr)] items-center gap-3",
+        className,
+      )}
       data-slot="catalog-importer-cultivar-summary"
     >
       {image ? (
@@ -43,7 +46,7 @@ export function CatalogImporterCultivarSummary({
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden">
+      <div className="flex min-w-0 flex-col justify-center overflow-hidden">
         <p
           className="truncate text-sm font-semibold sm:text-base"
           title={candidateHeading}

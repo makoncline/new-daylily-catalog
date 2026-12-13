@@ -13,6 +13,11 @@ import {
 } from "./playground-spreadsheet";
 
 const secondCultivarId = "integration-playground-rose";
+const cultivars = [
+  { id: secondCultivarId, name: "Playground Rose" },
+  { id: "integration-happy-returns", name: "Happy Returns" },
+  { id: "integration-bela-lugosi", name: "Bela Lugosi" },
+];
 const db = new PrismaClient({
   adapter: new PrismaLibSql({ url: process.env.DATABASE_URL! }),
 });
@@ -20,27 +25,30 @@ let restoreSearch:
   | Awaited<ReturnType<typeof installPlaygroundSearchFixture>>
   | undefined;
 test.beforeAll(async () => {
-  await db.cultivarReference.create({
-    data: {
-      id: secondCultivarId,
-      normalizedName: "playground rose",
-      v2AhsCultivar: {
-        create: {
-          id: "integration-playground-rose-v2",
-          link_normalized_name: "playground rose",
-          post_title: "Playground Rose",
+  for (const { id, name } of cultivars) {
+    await db.cultivarReference.create({
+      data: {
+        id,
+        normalizedName: name.toLowerCase(),
+        v2AhsCultivar: {
+          create: {
+            id: `${id}-v2`,
+            link_normalized_name: name.toLowerCase(),
+            post_title: name,
+          },
         },
       },
-    },
-  });
+    });
+  }
   restoreSearch = await installPlaygroundSearchFixture();
 });
 test.afterAll(async () => {
   try {
     await restoreSearch?.();
-    await db.cultivarReference.deleteMany({ where: { id: secondCultivarId } });
+    const ids = cultivars.map(({ id }) => id);
+    await db.cultivarReference.deleteMany({ where: { id: { in: ids } } });
     await db.v2AhsCultivar.deleteMany({
-      where: { id: "integration-playground-rose-v2" },
+      where: { id: { in: ids.map((id) => `${id}-v2`) } },
     });
   } finally {
     await db.$disconnect();
@@ -81,6 +89,156 @@ async function savedListings(page: Page) {
   );
 }
 
+test("a visitor can try a search and keep a seedling without an account", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const search = page.getByLabel("Search cultivars");
+  await page
+    .getByRole("button", { name: "Happy Returns", exact: true })
+    .click();
+  await expect(search).toHaveValue("Happy Returns");
+  expect(await savedListings(page)).toEqual([]);
+  await search.fill("North Bed Seedling 42");
+  const add = page.getByRole("button", { name: "Add without a cultivar link" });
+  await add.click();
+  await expect(search).toHaveValue("");
+  await expect(
+    page.getByRole("button", { name: "Happy Returns", exact: true }),
+  ).toHaveCount(0);
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Edit North Bed Seedling 42" }),
+  ).toBeVisible();
+  await search.fill(" north bed seedling 42 ");
+  await add.click();
+  await expect(page.getByText("Already in your list")).toBeVisible();
+  expect(await savedListings(page)).toMatchObject([
+    { name: "North Bed Seedling 42", cultivarReferenceId: null },
+  ]);
+});
+
+test("a visitor can try real flowers, edit a card and avoid adding a second copy", async ({
+  page,
+}) => {
+  const addExamples = page.getByRole("button", {
+    name: "Add all 2",
+    exact: true,
+  });
+  await expect(addExamples).toBeVisible();
+  expect(await savedListings(page)).toEqual([]);
+  await addExamples.click();
+  await expect(
+    page.getByRole("region", { name: "Your catalog", exact: true }),
+  ).toBeFocused();
+  await expect(page.getByRole("tab", { name: "Cards" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.getByRole("button", { name: "Price for Happy Returns" }).click();
+  const price = page.getByRole("spinbutton", {
+    name: "Price for Happy Returns",
+  });
+  await price.fill("12.50");
+  await price.press("Enter");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page
+    .getByRole("button", { name: "Edit Happy Returns", exact: true })
+    .click();
+  const save = page.getByRole("button", { name: "Save Changes", exact: true });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await page.getByLabel("Description", { exact: true }).fill("Two fans");
+  await save.click();
+  await expect(page.getByText("Two fans", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(addExamples).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Price for Happy Returns" }),
+  ).toHaveText("$12.50");
+  const search = page.getByLabel("Search cultivars");
+  await search.fill("Happy Returns");
+  const duplicate = page.getByRole("button", {
+    name: "Happy Returns already in catalog",
+  });
+  await expect(duplicate).toBeDisabled();
+  await search.press("ArrowDown");
+  await expect(duplicate).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("");
+  expect(await savedListings(page)).toMatchObject([
+    {
+      name: "Happy Returns",
+      cultivarReferenceId: "integration-happy-returns",
+      description: "Two fans",
+      price: 12.5,
+    },
+    {
+      name: "Bela Lugosi",
+      cultivarReferenceId: "integration-bela-lugosi",
+      price: null,
+    },
+  ]);
+});
+
+test("a grower can map a wide spreadsheet on a phone and correct the name column", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("tab", { name: "Upload file", exact: true }).click();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "sale.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      "Name,Price,Row,Stock,Donor,Color,Bed,Size,Year,Division\nIntegration Bloom,15,1,5,Hill Farm,Pink,A,6,2026,Double fan",
+    ),
+  });
+  const mapping = page.getByRole("table", { name: "Column mapping" });
+  await expect(mapping.getByRole("combobox")).toHaveCount(10);
+  const last = mapping.getByRole("combobox", { name: "Map Division" });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(mapping.getByText("Double fan")).toBeInViewport();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  const name = mapping.getByRole("combobox", { name: "Map Name", exact: true });
+  await name.click();
+  await page.getByRole("option", { name: "Download only" }).click();
+  const check = page.getByRole("button", { name: "Check names" });
+  await expect(check).toBeDisabled();
+  await expect(page.getByText(/Choose “Cultivar name”/)).toBeVisible();
+  await name.click();
+  await page.getByRole("option", { name: "Cultivar name" }).click();
+  await check.click();
+  await expect(
+    page.getByRole("region", { name: "Verify names" }),
+  ).toBeFocused();
+  await expect(mapping).toBeHidden();
+  await expect(page.getByRole("button", { name: "Show input" })).toBeInViewport(
+    { ratio: 1 },
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Show input" }).click();
+  await expect(name).toHaveText("Cultivar name");
+  await expect(mapping.getByText("Double fan")).toBeVisible();
+  await page.getByRole("button", { name: "Hide input" }).click();
+  await expect(mapping).toBeHidden();
+  await page.getByRole("button", { name: "Add ready" }).click();
+  expect(await savedListings(page)).toMatchObject([
+    {
+      name: "Integration Bloom",
+      price: 15,
+      extraFields: expect.arrayContaining([
+        { label: "Division", value: "Double fan" },
+      ]),
+    },
+  ]);
+});
+
 test("review accepts suggestions, skips duplicates and keeps unresolved names", async ({
   page,
 }) => {
@@ -95,9 +253,11 @@ test("review accepts suggestions, skips duplicates and keeps unresolved names", 
     .getByLabel("Cultivar names", { exact: true })
     .fill("Integration Bloom\nIntegration Blom\nUnknown Garden Seedling");
   await page.getByRole("button", { name: "Check names", exact: true }).click();
+  await page.getByRole("button", { name: "Show input" }).click();
   await expect(page.getByLabel("Cultivar names", { exact: true })).toHaveValue(
     /Integration Blom/,
   );
+  await page.getByRole("button", { name: "Hide input" }).click();
   const review = page.getByRole("region", { name: "Verify names" });
   await expect(
     review.getByRole("columnheader", { name: "Your name", exact: true }),
@@ -143,7 +303,7 @@ test("review accepts suggestions, skips duplicates and keeps unresolved names", 
 test("spreadsheet preserves donor rows, quantities and multiline notes through reload and download", async ({
   page,
 }) => {
-  await page.getByRole("tab", { name: "Spreadsheet", exact: true }).click();
+  await page.getByRole("tab", { name: "Upload file", exact: true }).click();
   await capture(page, "desktop-spreadsheet");
   const buffer = await writeExcelFile([
     { sheet: "Instructions", data: [["Use the Sale sheet"]] },
@@ -165,7 +325,7 @@ test("spreadsheet preserves donor rows, quantities and multiline notes through r
   await page.getByRole("combobox", { name: "Sheet", exact: true }).click();
   await page.getByRole("option", { name: "Sale", exact: true }).click();
   await page.getByRole("tab", { name: "Paste names", exact: true }).click();
-  await page.getByRole("tab", { name: "Spreadsheet", exact: true }).click();
+  await page.getByRole("tab", { name: "Upload file", exact: true }).click();
   await expect(page.getByText("sale.xlsx", { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await capture(page, "mobile-spreadsheet-columns");
@@ -201,21 +361,38 @@ test("spreadsheet preserves donor rows, quantities and multiline notes through r
       ],
     },
   ]);
-  const downloadButton = page.getByRole("button", {
-    name: "Download spreadsheet",
-  });
+  await page
+    .getByRole("button", { name: "Search and filters", exact: true })
+    .click();
   const search = page.getByPlaceholder("Search listings...");
   await search.fill("No matching listing");
   await expect(
     page.getByText("0 of 2 listings", { exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Download all 2 listings", exact: true }),
+  ).toHaveAccessibleDescription(
+    "This spreadsheet includes your private notes.",
+  );
   const filteredDownload = page.waitForEvent("download");
-  await downloadButton.click();
+  await page
+    .getByRole("button", { name: "Download all 2 listings", exact: true })
+    .click();
   const filteredOutput = await readExcelFile(
     await (await filteredDownload).path(),
   );
   expect(filteredOutput[0]?.data).toHaveLength(3);
+  await expect(page.getByText(/Spreadsheet downloaded/)).toBeVisible();
+  await expect(
+    page.locator(
+      'main a[href^="/dashboard"], main a[href^="/catalog-importer"], main a[href^="/sign-up"], main a[href^="/start-membership"]',
+    ),
+  ).toHaveCount(0);
   await search.clear();
+  await page
+    .getByRole("region", { name: "Playground catalog preview" })
+    .getByRole("tab", { name: "Table", exact: true })
+    .click();
   await page
     .getByRole("checkbox", { name: "Select Integration Bloom", exact: true })
     .first()
@@ -228,7 +405,9 @@ test("spreadsheet preserves donor rows, quantities and multiline notes through r
   ).toBeVisible();
 
   const downloaded = page.waitForEvent("download");
-  await downloadButton.click();
+  await page
+    .getByRole("button", { name: "Download all 2 listings", exact: true })
+    .click();
   const output = await readExcelFile(await (await downloaded).path());
   expect(output).toEqual(filteredOutput);
   const headers = output[0]!.data[0]!;
@@ -248,9 +427,9 @@ test("spreadsheet preserves donor rows, quantities and multiline notes through r
     .getByRole("button", { name: "Reset to empty", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.getByRole("tab", { name: "Spreadsheet", exact: true }).click();
+  await page.getByRole("tab", { name: "Upload file", exact: true }).click();
   await expect(
-    page.getByRole("tab", { name: "Spreadsheet", exact: true }),
+    page.getByRole("tab", { name: "Upload file", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
   await page.locator('input[type="file"]').setInputFiles({
     name: "round-trip.xlsx",
@@ -285,7 +464,7 @@ test("invalid input is kept for correction without adding partial rows", async (
   await expect(
     page.getByRole("button", { name: "Check names", exact: true }),
   ).toBeDisabled();
-  await page.getByRole("tab", { name: "Spreadsheet", exact: true }).click();
+  await page.getByRole("tab", { name: "Upload file", exact: true }).click();
   await page.locator('input[type="file"]').setInputFiles({
     name: "prices.csv",
     mimeType: "text/csv",
@@ -298,6 +477,7 @@ test("invalid input is kept for correction without adding partial rows", async (
     page.getByRole("region", { name: "Invalid data", exact: true }),
   ).toBeVisible();
   expect(await savedListings(page)).toEqual([]);
+  await page.getByRole("button", { name: "Show input" }).click();
   await page.getByRole("combobox", { name: "Map Price", exact: true }).click();
   await page
     .getByRole("option", { name: "Download only", exact: true })
@@ -317,7 +497,7 @@ test("invalid input is kept for correction without adding partial rows", async (
 test("spreadsheet match choices keep sale names, notes and extra fields in the local catalog", async ({
   page,
 }) => {
-  await page.getByRole("tab", { name: "Spreadsheet", exact: true }).click();
+  await page.getByRole("tab", { name: "Upload file", exact: true }).click();
   await page.locator('input[type="file"]').setInputFiles({
     name: "sizes.csv",
     mimeType: "text/csv",
@@ -480,52 +660,42 @@ test("catalog edits, bulk removal, and Undo stay available after a failed write"
   const save = page.getByRole("button", { name: "Save Changes", exact: true });
   await save.click();
   await expect(
-    page.getByText("This browser could not save the list. Try again."),
+    page.getByRole("button", { name: "Edit New rose name", exact: true }),
   ).toBeVisible();
-  await expect(name).toHaveValue("New rose name");
+  await expect(
+    page.getByText(/Download it before you leave this page/),
+  ).toBeVisible();
   expect(await savedListings(page)).toMatchObject([
     { name: "Retry rose" },
     { name: "Retry gold" },
   ]);
-  await save.click();
-  await expect(
-    page.getByRole("button", { name: "Edit New rose name", exact: true }),
-  ).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "Download spreadsheet", exact: true })
+    .click();
+  expect(
+    JSON.stringify(await readExcelFile(await (await download).path())),
+  ).toContain("New rose name");
 
   await page
     .getByRole("checkbox", { name: "Select New rose name", exact: true })
     .click();
-  const bulk = page.getByRole("button", {
-    name: "Bulk actions (1)",
-    exact: true,
-  });
-  await rejectNextCatalogWrite(page);
-  await bulk.click();
+  await page
+    .getByRole("button", { name: "Bulk actions (1)", exact: true })
+    .click();
   await page.getByRole("menuitem", { name: "Remove selected" }).click();
-  await expect(
-    page.getByText("This browser could not save the list. Try again."),
-  ).toBeVisible();
-  await expect(bulk).toBeVisible();
-  await expect(
-    page.getByText("Removed from Playground", { exact: true }),
-  ).toHaveCount(0);
-  expect(await savedListings(page)).toHaveLength(2);
-
-  await bulk.click();
-  await page.getByRole("menuitem", { name: "Remove selected" }).click();
+  await expect.poll(() => savedListings(page)).toHaveLength(1);
   const undo = page.getByRole("button", { name: "Undo", exact: true });
   await expect(undo).toBeVisible();
   await rejectNextCatalogWrite(page);
   await undo.press("Enter");
   await expect(
-    page.getByText("This browser could not save the list. Try again."),
-  ).toBeVisible();
-  await expect(undo).toBeVisible();
-  expect(await savedListings(page)).toHaveLength(1);
-  await undo.press("Enter");
-  await expect(
     page.getByRole("heading", { name: "Your catalog (2)", exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByText(/Download it before you leave this page/),
+  ).toBeVisible();
+  expect(await savedListings(page)).toHaveLength(1);
 });
 
 test("a listing cannot get a 101st list through the picker or bulk actions", async ({
@@ -580,7 +750,7 @@ test("a listing cannot get a 101st list through the picker or bulk actions", asy
   ]);
 });
 
-test("spreadsheet skips only exact repeats and links to dashboard imports", async ({
+test("spreadsheet skips only exact repeats and preserves the selected view", async ({
   page,
 }) => {
   await checkPlaygroundCsv(
@@ -611,16 +781,29 @@ test("spreadsheet skips only exact repeats and links to dashboard imports", asyn
     { name: "Garden Bloom", cultivarReferenceId: secondCultivarId },
     { name: "Rose division", cultivarReferenceId: secondCultivarId },
   ]);
-  await expect(
-    page.getByRole("link", { name: "import it in your dashboard" }),
-  ).toHaveAttribute("href", "/dashboard/imports");
   await page.reload();
   await expect(
     page.getByRole("button", { name: "Download spreadsheet", exact: true }),
   ).toBeEnabled();
   await capture(page, "playground-desktop");
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(
+    page.getByRole("tab", { name: "Cards", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("button", { name: "Edit Rose division", exact: true }),
+  ).toBeVisible();
   await capture(page, "playground-phone");
+  await page
+    .getByRole("region", { name: "Playground catalog preview" })
+    .getByRole("tab", { name: "Table", exact: true })
+    .click();
+  await page.reload();
+  await expect(
+    page
+      .getByRole("region", { name: "Playground catalog preview" })
+      .getByRole("tab", { name: "Table", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
 });
 
 test("an overlong cultivar ID stays in review without blocking valid rows", async ({
@@ -661,18 +844,65 @@ test("an overlong cultivar ID stays in review without blocking valid rows", asyn
   expect(await savedListings(page)).toHaveLength(3);
 });
 
-test("legacy Playground URLs redirect permanently without catching checkout success", async ({
+test("temp-list opens an unlisted Playground and keeps the original saved flowers", async ({
+  page,
   request,
 }) => {
-  for (const url of ["/catalog-importer", "/temp-list"]) {
-    const response = await request.get(url, { maxRedirects: 0 });
-    expect(response.status()).toBe(308);
-    expect(response.headers().location).toBe("/playground");
-  }
-  const checkout = await request.get("/catalog-importer/checkout/success", {
-    maxRedirects: 0,
+  const response = await request.get("/temp-list", { maxRedirects: 0 });
+  expect(response.status()).toBe(307);
+  expect(response.headers().location).toBe("/playground");
+  const legacy = {
+    id: "saved-temp-flower",
+    name: "My seedling",
+    price: 15,
+    description: "Double fan",
+    privateNote: "Row 7",
+    cultivarReferenceId: null,
+  };
+  await page.evaluate(
+    (row) =>
+      localStorage.setItem("daylily-catalog:temp-list", JSON.stringify([row])),
+    legacy,
+  );
+  await page.goto("/temp-list");
+  await expect(page).toHaveURL("/playground");
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute(
+    "content",
+    /noindex/,
+  );
+  await expect(
+    page.getByRole("button", { name: "Edit My seedling", exact: true }),
+  ).toBeVisible();
+  expect(await savedListings(page)).toEqual([legacy]);
+  await expect(page.locator('nav a[href="/playground"]')).toHaveCount(0);
+  await expect(
+    page.locator('nav a[href="/catalog-importer"]').first(),
+  ).toBeAttached();
+  await page.goto("/sign-up");
+  await expect(page).toHaveURL("/catalog-importer");
+  await page.getByRole("button", { name: "Use sample catalog" }).click();
+  const buildPreview = page.getByRole("button", {
+    name: "Build catalog preview",
   });
-  expect(checkout.status()).toBe(200);
+  await expect(buildPreview).toBeVisible();
+  await page.reload();
+  await expect(buildPreview).toBeVisible();
+  await page.goto("/temp-list");
+  expect(await savedListings(page)).toEqual([legacy]);
+  await page
+    .getByRole("button", { name: "Reset catalog", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Reset to empty", exact: true })
+    .click();
+  await expect.poll(() => savedListings(page)).toEqual([]);
+  await page.goto("/onboarding");
+  await expect(page).toHaveURL("/catalog-importer");
+  await expect(buildPreview).toBeVisible();
+  await expect(
+    page.getByText("Sample daylily catalog.csv", { exact: true }),
+  ).toBeVisible();
+  expect(await savedListings(page)).toEqual([]);
 });
 
 test("capacity Undo and corrupt-storage recovery preserve the local source", async ({
@@ -698,10 +928,7 @@ test("capacity Undo and corrupt-storage recovery preserve the local source", asy
   await page.reload();
   await expect(page.getByLabel("Search cultivars")).toBeDisabled();
   await expect(
-    page.getByText(
-      "There is room for 0 more flowers. Each catalog can contain 5,000.",
-      { exact: true },
-    ),
+    page.getByText("Your catalog is full.", { exact: true }),
   ).toBeVisible();
   await page
     .getByRole("button", { name: "Delete Boundary 0", exact: true })
@@ -711,15 +938,14 @@ test("capacity Undo and corrupt-storage recovery preserve the local source", asy
     .getByLabel("Cultivar names", { exact: true })
     .fill("First missing name\nSecond missing name");
   await expect(
-    page.getByText(
-      "There is room for 1 more flowers. Each catalog can contain 5000.",
-      { exact: true },
-    ),
+    page.getByText("Room for 1 more flower. The limit is 5,000.", {
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Check names", exact: true }),
   ).toBeDisabled();
-  await page.getByRole("tab", { name: "Single search", exact: true }).click();
+  await page.getByRole("tab", { name: "Search", exact: true }).click();
   await page.getByLabel("Search cultivars").fill("Integration Blo");
   await page
     .getByRole("button", { name: "Add Integration Bloom", exact: true })
@@ -727,6 +953,14 @@ test("capacity Undo and corrupt-storage recovery preserve the local source", asy
   await page.locator('[data-sonner-toast][data-front="true"]').hover();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect.poll(() => savedListings(page)).toHaveLength(5001);
+  let releaseDetails!: () => void;
+  const details = new Promise<void>((resolve) => {
+    releaseDetails = resolve;
+  });
+  await page.route("**/api/v1/cultivars/match", async (route) => {
+    await details;
+    await route.fallback();
+  });
   await page.reload();
   await expect(
     page.getByRole("heading", { name: "Your catalog (5001)", exact: true }),
@@ -734,12 +968,26 @@ test("capacity Undo and corrupt-storage recovery preserve the local source", asy
   await expect(
     page.getByRole("button", { name: "Download spreadsheet", exact: true }),
   ).toBeEnabled();
-  await page
-    .getByRole("button", { name: "Price for Boundary 1", exact: true })
-    .click();
-  await page
-    .getByRole("spinbutton", { name: "Price for Boundary 1", exact: true })
-    .fill("15");
+  const edit = page.getByRole("button", {
+    name: "Edit Boundary 1",
+    exact: true,
+  });
+  const price = page.getByRole("spinbutton", {
+    name: "Price for Boundary 1",
+    exact: true,
+  });
+  try {
+    await expect(edit).toBeDisabled();
+    await page
+      .getByRole("button", { name: "Price for Boundary 1", exact: true })
+      .click();
+    await price.fill("15");
+  } finally {
+    releaseDetails();
+  }
+  await expect(edit).toBeEnabled();
+  await expect(price).toBeFocused();
+  await expect(price).toHaveValue("15");
   await page.keyboard.press("Enter");
   await expect
     .poll(
@@ -811,4 +1059,56 @@ test("capacity Undo and corrupt-storage recovery preserve the local source", asy
   await expect
     .poll(() => savedListings(page))
     .toMatchObject([{ name: "Integration Bloom", price: 10 }]);
+});
+
+test("print preview follows filters and downloads the selected cards", async ({
+  page,
+}) => {
+  await checkPlaygroundCsv(
+    page,
+    "Name,Cultivar reference ID\nPrint Red,\nPrint Gold,",
+  );
+  await page.getByRole("button", { name: "Add ready", exact: true }).click();
+  await page.getByRole("button", { name: "Print cards", exact: true }).click();
+  const print = page.getByRole("region", {
+    name: "Printable cards",
+    exact: true,
+  });
+  await expect(print).toBeFocused();
+  await expect(print.getByAltText("First page preview")).toBeVisible();
+  await expect(
+    print.getByRole("button", { name: "Generate all 2 cards", exact: true }),
+  ).toBeVisible();
+  await print.getByRole("button", { name: "Close printable cards" }).click();
+  const printButton = page.getByRole("button", {
+    name: "Print cards",
+    exact: true,
+  });
+  await expect(printButton).toBeFocused();
+  await printButton.click();
+  await expect(print).toBeVisible();
+  await page
+    .getByRole("button", { name: "Search and filters", exact: true })
+    .click();
+  await page.getByPlaceholder("Search listings...").fill("Print Red");
+  await expect(print).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Print 1 filtered card", exact: true })
+    .click();
+  await expect(print.getByAltText("First page preview")).toBeVisible();
+  const download = page.waitForEvent("download");
+  await print.getByRole("link", { name: "Download PDF", exact: true }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/\.pdf$/);
+  const pdf = await fs.readFile(await file.path(), "latin1");
+  expect(pdf.startsWith("%PDF-")).toBe(true);
+  expect(pdf.match(/\/Type \/Page\b/g)).toHaveLength(1);
+  if (process.env.TEMP_LIST_INPUT_EVIDENCE_DIR)
+    await file.saveAs(
+      path.join(
+        process.env.TEMP_LIST_INPUT_EVIDENCE_DIR,
+        "playground-print.pdf",
+      ),
+    );
+  await capture(page, "playground-print");
 });

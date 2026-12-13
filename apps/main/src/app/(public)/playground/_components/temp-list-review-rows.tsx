@@ -1,7 +1,9 @@
 "use client";
 
+import styles from "../playground.module.css";
 import { X } from "lucide-react";
-import { CultivarOption } from "@/components/catalog-builder/cultivar-option";
+import { getCandidateMeta } from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
+import { CultivarOption } from "./cultivar-option";
 import { Button } from "@/components/ui/button";
 import {
   Field,
@@ -48,7 +50,7 @@ function MatchRow({
   const name = row.draftName ?? row.listing.name;
   const changed = name.trim() !== row.listing.name;
   return (
-    <TableRow responsive>
+    <TableRow className={styles.reviewRow}>
       <TableCell className="col-start-1 row-start-1 align-top sm:w-80 sm:min-w-80">
         <form
           className="flex items-center gap-2"
@@ -104,13 +106,19 @@ function MatchRow({
             {row.candidates.slice(0, 3).map((candidate) => (
               <CultivarOption
                 key={candidate.cultivarReferenceId}
+                className="max-sm:w-full"
                 cultivar={candidate}
                 disabled={disabled}
-                aria-label={`${candidate.displayName} ${Math.round(candidate.confidence)}%`}
+                aria-label={`${candidate.displayName} ${Math.round(candidate.confidence)}% name match ${getCandidateMeta(candidate)}`.trim()}
                 onClick={() => onAccept(row.listing.id, candidate)}
               >
-                <span title="Name similarity">
-                  {Math.round(candidate.confidence)}%
+                <span>
+                  {[
+                    getCandidateMeta(candidate),
+                    `${Math.round(candidate.confidence)}% name match`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </span>
               </CultivarOption>
             ))}
@@ -148,7 +156,7 @@ export function MatchReviewTable({
   ...actions
 }: MatchActions & { rows: TempReviewRow[] }) {
   return (
-    <Table variant="outline" aria-label="Match review">
+    <Table containerClassName={styles.reviewTable} aria-label="Match review">
       <TableHeader className="hidden sm:table-header-group">
         <TableRow>
           <TableHead>Name</TableHead>
@@ -199,7 +207,7 @@ function IssueRow({
 }) {
   const draft = issue.draft;
   return (
-    <TableRow responsive>
+    <TableRow className={styles.reviewRow}>
       <TableCell className="col-start-1 row-start-1 break-words sm:min-w-40">
         <span className="font-medium">{issue.name}</span>
       </TableCell>
@@ -299,7 +307,7 @@ export function IssueReviewTable({
   onRemove: (id: string) => void;
 }) {
   return (
-    <Table variant="outline" aria-label="Invalid entries">
+    <Table containerClassName={styles.reviewTable} aria-label="Invalid entries">
       <TableHeader className="hidden sm:table-header-group">
         <TableRow>
           <TableHead>Name</TableHead>

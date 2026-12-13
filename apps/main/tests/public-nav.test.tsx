@@ -36,14 +36,14 @@ describe("PublicHeader", () => {
       name: "Search cultivars",
     });
     const importerLinks = screen.getAllByRole("link", {
-      name: "Playground",
+      name: "Import a catalog",
     });
     const growersLinks = screen.getAllByRole("link", { name: "For growers" });
 
     expect(screen.getByRole("banner")).toBeInTheDocument();
     expect(screen.getByRole("banner")).not.toHaveClass("sticky");
     expect(screen.getByRole("banner")).toHaveClass(
-      "public-header",
+      "before:backdrop-blur-[5px]",
     );
     expect(catalogsLinks).toHaveLength(2);
     expect(cultivarLinks).toHaveLength(2);
@@ -53,7 +53,7 @@ describe("PublicHeader", () => {
     expect(importerLinks).toHaveLength(2);
     expect(
       importerLinks.every(
-        (link) => link.getAttribute("href") === "/playground",
+        (link) => link.getAttribute("href") === "/catalog-importer",
       ),
     ).toBe(true);
     expect(
@@ -73,7 +73,7 @@ describe("PublicHeader", () => {
   });
 
   it("renders enabled cultivar search in the mobile navigation", () => {
-    navigationState.pathname = "/playground";
+    navigationState.pathname = "/catalog-importer";
     featureState.catalogImporterDiscovery = true;
     featureState.publicCultivarSearch = true;
     render(<PublicHeader />);
@@ -81,14 +81,14 @@ describe("PublicHeader", () => {
     const mobileNav = screen.getByTestId("mobile-public-nav");
     const catalogsLink = mobileNav.querySelector('a[href="/catalogs"]');
     const cultivarLink = mobileNav.querySelector('a[href="/cultivars"]');
-    const importerLink = mobileNav.querySelector('a[href="/playground"]');
+    const importerLink = mobileNav.querySelector('a[href="/catalog-importer"]');
     const growersLink = mobileNav.querySelector('a[href="/start-membership"]');
     const dashboardLink = mobileNav.querySelector('a[href="/sign-in"]');
 
     expect(screen.getByText("Open public navigation")).toBeInTheDocument();
     expect(catalogsLink).toHaveAttribute("href", "/catalogs");
     expect(cultivarLink).toHaveAttribute("href", "/cultivars");
-    expect(importerLink).toHaveAttribute("href", "/playground");
+    expect(importerLink).toHaveAttribute("href", "/catalog-importer");
     expect(importerLink).toHaveAttribute("aria-current", "page");
     expect(growersLink).toHaveAttribute("href", "/start-membership");
     expect(growersLink).not.toHaveAttribute("aria-current");
@@ -102,7 +102,7 @@ describe("PublicHeader", () => {
 
     expect(
       screen
-        .getAllByRole("link", { name: "Playground" })
+        .getAllByRole("link", { name: "Import a catalog" })
         .every((link) => !link.hasAttribute("aria-current")),
     ).toBe(true);
   });
@@ -135,7 +135,7 @@ describe("PublicHeader", () => {
       screen.queryByRole("link", { name: "Search cultivars" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getAllByRole("link", { name: "Playground" }),
+      screen.getAllByRole("link", { name: "Import a catalog" }),
     ).toHaveLength(2);
   });
 

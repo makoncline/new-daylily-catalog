@@ -6,7 +6,7 @@ const unlinkedName = "Atlas Back Border Seedling";
 test("Build and download a Playground catalog", async ({ page }) => {
   await page.goto("/playground");
   const input = page.getByRole("region", { name: "Add flowers", exact: true });
-  for (const name of ["Single search", "Paste names", "Spreadsheet"]) {
+  for (const name of ["Search", "Paste names", "Upload file"]) {
     await expect(input.getByRole("tab", { name, exact: true })).toBeVisible();
   }
   await expect(page.getByLabel("Search cultivars")).toBeEnabled();
@@ -43,7 +43,7 @@ test("Build and download a Playground catalog", async ({ page }) => {
   ).toBeEnabled();
   await captureAtlasState(page, "playground-catalog");
 
-  await catalog.getByRole("tab", { name: "Spreadsheet", exact: true }).click();
+  await catalog.getByRole("tab", { name: "Table", exact: true }).click();
   const download = page.waitForEvent("download");
   const downloadButton = catalog.getByRole("button", {
     name: "Download spreadsheet",
@@ -52,8 +52,7 @@ test("Build and download a Playground catalog", async ({ page }) => {
   await downloadButton.click();
   expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);
   await expect(downloadButton).toBeEnabled();
-  await expect(
-    catalog.getByRole("link", { name: "import it in your dashboard" }),
-  ).toHaveAttribute("href", "/dashboard/imports");
+  await expect(page.getByText(/Spreadsheet downloaded/)).toBeVisible();
+  await expect(catalog.getByRole("link", { name: /Importer/ })).toHaveCount(0);
   await captureAtlasState(page, "playground-download");
 });

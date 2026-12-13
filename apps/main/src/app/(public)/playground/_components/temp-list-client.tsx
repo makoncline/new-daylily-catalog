@@ -1,9 +1,22 @@
 "use client";
 
-import { useState, useSyncExternalStore, useRef, useEffect } from "react";
+import {
+  useState,
+  useCallback,
+  useSyncExternalStore,
+  useRef,
+  useEffect,
+  useMemo,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
-import { RotateCcw } from "lucide-react";
 import { toast } from "sonner";
+import { Info } from "lucide-react";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -14,11 +27,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import type { CultivarMatchCandidate } from "@/lib/catalog-importer";
 import {
+  normalizeCatalogImportName,
   normalizeCatalogListNames,
-  type CultivarMatchCandidate,
-} from "@/lib/catalog-importer";
-import { CATALOG_IMPORT_BATCH_LIST_LIMIT } from "@/lib/catalog-import-rows";
+} from "../_lib/temp-list-values";
+import { MAX_LISTS_PER_PLAYGROUND_FLOWER } from "../_lib/temp-list";
 import { getQueryClient } from "@/trpc/query-client";
 import {
   createTempListing,
@@ -28,6 +42,7 @@ import {
   getTempCultivarQueryKey,
   matchTempListings,
   MAX_TEMP_LISTINGS,
+  catalogCapacityMessage,
   toTempPreviewRow,
   tempListSchema,
   type TempListing,
@@ -58,6 +73,8 @@ import {
 import { TempListInput } from "./temp-list-input";
 import { TempListEditor } from "./temp-list-editor";
 import { TempListPreview } from "./temp-list-preview";
+
+const addedToastId = "playground-added";
 
 function showUndo(message: string, undo: () => boolean) {
   toast(message, {
@@ -118,11 +135,11 @@ function addTempListingsToList(ids: string[], title: string) {
     next.some(
       (listing) =>
         selectedIds.has(listing.id) &&
-        (listing.lists?.length ?? 0) > CATALOG_IMPORT_BATCH_LIST_LIMIT,
+        (listing.lists?.length ?? 0) > MAX_LISTS_PER_PLAYGROUND_FLOWER,
     )
   ) {
     toast.error(
-      `A listing can be on at most ${CATALOG_IMPORT_BATCH_LIST_LIMIT} lists.`,
+      `A listing can be on at most ${MAX_LISTS_PER_PLAYGROUND_FLOWER} lists.`,
     );
     return false;
   }
@@ -195,6 +212,7 @@ export function TempListClient() {
           .join(" · ")
       : null;
   const [adding, setAdding] = useState(false);
+  const [inputOpen, setInputOpen] = useState(false);
   const checkVersion = useRef(0);
   const pendingCheck = useRef<AbortController | null>(null);
   useEffect(
@@ -206,7 +224,22 @@ export function TempListClient() {
   );
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<TempListing | null>(null);
+  const openEditor = useCallback((listing: TempListing) => {
+    toast.dismiss(addedToastId);
+    setEditing(listing);
+  }, []);
   const [resetOpen, setResetOpen] = useState(false);
+  const [exampleIds, setExampleIds] = useState<string[]>([]);
+  const catalogRef = useRef<HTMLElement>(null);
+  const reviewRef = useRef<HTMLElement>(null);
+  const starting = !listings.length && !reviewSummary;
+
+  function focusSection(ref: React.RefObject<HTMLElement | null>) {
+    requestAnimationFrame(() => {
+      ref.current?.focus({ preventScroll: true });
+      ref.current?.scrollIntoView?.({ block: "start" });
+    });
+  }
 
   const queryClient = getQueryClient();
   const linked = listings.filter((listing) => listing.cultivarReferenceId);
@@ -255,7 +288,7 @@ export function TempListClient() {
   function save(
     next: TempListing[],
     found: CultivarMatchCandidate[] = [],
-    keepUnsavedRows = false,
+    requirePersistence = false,
   ) {
     if (getTempListSnapshot().writeBlocked) return false;
     const known = {
@@ -272,7 +305,49 @@ export function TempListClient() {
     ) {
       queryClient.setQueryData(getTempCultivarQueryKey(next), known);
     }
-    return writeTempList(next, { keepUnsavedRows });
+    return writeTempList(next, { requirePersistence });
+  }
+
+  function addFlower(name: string, cultivar?: CultivarMatchCandidate) {
+    const current = getTempListSnapshot().listings;
+    const duplicate = current.some((listing) =>
+      cultivar
+        ? listing.cultivarReferenceId === cultivar.cultivarReferenceId
+        : !listing.cultivarReferenceId &&
+          normalizeCatalogImportName(listing.name) ===
+            normalizeCatalogImportName(name),
+    );
+    if (duplicate) {
+      toast.info("Already in your list");
+      return;
+    }
+    if (current.length >= MAX_TEMP_LISTINGS) {
+      setError(catalogCapacityMessage(0));
+      return;
+    }
+    const listing = createTempListing(name);
+    if (cultivar) listing.cultivarReferenceId = cultivar.cultivarReferenceId;
+    if (!save([...current, listing], cultivar ? [cultivar] : [])) return;
+    setError(null);
+    if (!getTempListSnapshot().storageError)
+      toast.success(`${name} added`, { id: addedToastId });
+  }
+
+  function addExamples(flowers: CultivarMatchCandidate[]) {
+    if (getTempListSnapshot().listings.length || !flowers.length) return;
+    const examples = flowers.map((flower) => ({
+      ...createTempListing(flower.displayName),
+      cultivarReferenceId: flower.cultivarReferenceId,
+    }));
+    if (!save(examples, flowers)) return;
+    setError(null);
+    setExampleIds(examples.map((row) => row.id));
+    focusSection(catalogRef);
+    if (!getTempListSnapshot().storageError)
+      toast.success(
+        `${examples.length} ${examples.length === 1 ? "flower" : "flowers"} added. Select a flower to edit it.`,
+        { id: addedToastId },
+      );
   }
 
   async function checkListings({
@@ -304,6 +379,8 @@ export function TempListClient() {
       if (version !== checkVersion.current) return false;
       setReview(checked.rows);
       setReviewIssues([...issues, ...checked.issues]);
+      setInputOpen(false);
+      focusSection(reviewRef);
       return true;
     } catch (failure) {
       if (version !== checkVersion.current) return false;
@@ -419,7 +496,7 @@ export function TempListClient() {
       (row) => !duplicates.has(row.listing.id) && !addedIds.has(row.listing.id),
     );
     if (listings.length + added.length > MAX_TEMP_LISTINGS) {
-      setError(`There is room for ${remainingCapacity} more flowers.`);
+      setError(catalogCapacityMessage(remainingCapacity));
       return;
     }
     if (
@@ -431,27 +508,85 @@ export function TempListClient() {
           save(
             [...listings, ...added.map(({ listing }) => listing)],
             added.flatMap(({ match }) => (match ? [match] : [])),
+            true,
           ),
       )
-    )
+    ) {
+      setError(
+        "This browser could not save the list. These flowers are still in Review. Free browser storage and select Add ready again.",
+      );
       return;
+    }
 
     setError(null);
+    setInputOpen(false);
+    focusSection(
+      remaining.length || reviewIssues.length ? reviewRef : catalogRef,
+    );
     toast.success(
       `${added.length} added${duplicates.size ? ` · ${duplicates.size} duplicates skipped` : ""}`,
+      { id: addedToastId },
     );
   }
 
-  const rows = listings.map((listing) =>
-    toTempPreviewRow(
-      listing,
-      listing.cultivarReferenceId
-        ? (matches?.[listing.cultivarReferenceId] ?? null)
-        : null,
-    ),
+  const rows = useMemo(
+    () =>
+      listings.map((listing) =>
+        toTempPreviewRow(
+          listing,
+          listing.cultivarReferenceId
+            ? (matches?.[listing.cultivarReferenceId] ?? null)
+            : null,
+        ),
+      ),
+    [listings, matches],
   );
   return (
-    <>
+    <div
+      className={cn(
+        "mx-auto flex w-full min-w-0 flex-col gap-5 px-4 py-5 sm:gap-6 sm:px-6 lg:px-8",
+        starting ? "max-w-272 lg:py-10" : "max-w-7xl lg:py-6",
+      )}
+    >
+      {!editing && (
+        <header>
+          <div className="flex items-center justify-between gap-2">
+            <h1
+              className={cn(
+                "font-bold tracking-tight text-balance",
+                starting
+                  ? "text-2xl min-[360px]:text-3xl sm:text-5xl"
+                  : "text-2xl sm:text-3xl",
+              )}
+            >
+              <span className="sr-only">Daylily </span>Catalog Playground
+            </h1>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="ghost" aria-label="How saving works">
+                  <Info aria-hidden="true" />
+                  <span className="hidden sm:inline">How saving works</span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" collisionPadding={16}>
+                <h2 className="font-semibold">
+                  Your work stays in this browser
+                </h2>
+                <p className="mt-2 text-sm">
+                  Download a spreadsheet to keep a backup or move to another
+                  device. Use Upload file to open it again.
+                </p>
+              </PopoverContent>
+            </Popover>
+          </div>
+          {starting && (
+            <p className="text-muted-foreground mt-3 max-w-2xl text-pretty sm:text-lg">
+              Try prices and print cards without an account. Your work stays in
+              this browser and never changes your live catalog.
+            </p>
+          )}
+        </header>
+      )}
       {storageError && !editing ? (
         <Alert variant="destructive">
           <AlertTitle>Browser storage unavailable</AlertTitle>
@@ -513,53 +648,55 @@ export function TempListClient() {
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
-        <TempListInput
-          onSourceChange={clearReview}
-          disabled={!ready || !reviewReady || busy || writeBlocked}
-          remaining={remainingCapacity}
-          draft={draft}
-          onDraftChange={(change) =>
-            updateTempReview((current) => ({ ...current, ...change }))
-          }
-          checking={adding}
-          summary={reviewSummary}
-          onAdd={checkListings}
-          onSelect={(cultivar) => {
-            if (
-              listings.some(
-                (listing) =>
-                  listing.cultivarReferenceId === cultivar.cultivarReferenceId,
-              )
-            ) {
-              toast.info("Already in your list");
-              return;
+        {reviewSummary && (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-muted-foreground min-w-0 text-sm" role="status">
+              {reviewSummary}
+            </p>
+            <Button
+              variant="outline"
+              aria-expanded={inputOpen}
+              aria-controls="playground-input"
+              onClick={() => setInputOpen(!inputOpen)}
+            >
+              {inputOpen ? "Hide input" : "Show input"}
+            </Button>
+          </div>
+        )}
+        <div
+          id="playground-input"
+          hidden={Boolean(reviewSummary) && !inputOpen}
+        >
+          <TempListInput
+            onSourceChange={clearReview}
+            disabled={!ready || !reviewReady || busy || writeBlocked}
+            remaining={remainingCapacity}
+            draft={draft}
+            onDraftChange={(change) =>
+              updateTempReview((current) => ({ ...current, ...change }))
             }
-            if (listings.length >= MAX_TEMP_LISTINGS) {
-              setError(
-                `Each catalog can contain ${MAX_TEMP_LISTINGS} flowers.`,
-              );
-              return;
+            checking={adding}
+            reviewing={Boolean(reviewSummary)}
+            hasCatalog={listings.length > 0}
+            onAdd={checkListings}
+            onSelect={(cultivar) => addFlower(cultivar.displayName, cultivar)}
+            onAddUnlinked={addFlower}
+            onAddExamples={
+              starting &&
+              !draft.sheet &&
+              !draft.names.trim() &&
+              ready &&
+              reviewReady &&
+              !writeBlocked
+                ? addExamples
+                : undefined
             }
-            if (
-              !save(
-                [
-                  ...listings,
-                  {
-                    ...createTempListing(cultivar.displayName),
-                    cultivarReferenceId: cultivar.cultivarReferenceId,
-                  },
-                ],
-                [cultivar],
-                true,
-              )
-            )
-              return;
-            setError(null);
-            toast.success(`${cultivar.displayName} added`);
-          }}
-        />
-        {review.length > 0 || reviewIssues.length > 0 ? (
+            linkedIds={new Set(linked.map((row) => row.cultivarReferenceId!))}
+          />
+        </div>
+        {reviewSummary ? (
           <TempListVerify
+            reviewRef={reviewRef}
             rows={review}
             issues={reviewIssues}
             duplicates={duplicates}
@@ -619,45 +756,18 @@ export function TempListClient() {
         ) : null}
         {listings.length > 0 ? (
           <section
-            className="flex min-w-0 flex-col gap-4 border-t pt-6"
+            ref={catalogRef}
+            tabIndex={-1}
+            className="flex min-w-0 scroll-mt-4 flex-col gap-3 border-t pt-5 outline-none"
             aria-label="Your catalog"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-xl font-semibold">
-                  Your catalog{" "}
-                  <span className="text-muted-foreground font-normal">
-                    ({listings.length})
-                  </span>
-                </h2>
-                <p role="status" className="text-muted-foreground mt-1 text-sm">
-                  {!ready
-                    ? "Loading saved catalog…"
-                    : busy
-                      ? "Loading registered details…"
-                      : storageError
-                        ? "Changes are not saved."
-                        : "Saved in this browser"}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={!listings.length || busy}
-                  onClick={() => setResetOpen(true)}
-                >
-                  <RotateCcw data-icon="inline-start" />
-                  Reset catalog
-                </Button>
-              </div>
-            </div>
             <TempListPreview
+              showCards={listings.some((row) => exampleIds.includes(row.id))}
               rows={rows}
               storageError={storageError}
+              onReset={() => setResetOpen(true)}
               busy={!ready || busy || writeBlocked}
-              onEdit={setEditing}
+              onEdit={openEditor}
               onUpdate={updateTempListing}
               onRemove={removeTempListings}
               onAddToList={addTempListingsToList}
@@ -708,7 +818,7 @@ export function TempListClient() {
             <DialogDescription>
               {writeBlocked
                 ? "This removes the unreadable saved data from this browser. Download the saved data first to keep a copy."
-                : `This removes all ${listings.length} listings from this browser. Download a copy first to keep them.`}
+                : `This removes ${listings.length === 1 ? "1 listing" : `all ${listings.length} listings`} from Playground. Download a copy first to keep your work. Your live catalog stays unchanged.`}
             </DialogDescription>
           </DialogHeader>
           {storageError && !writeBlocked ? (
@@ -728,7 +838,10 @@ export function TempListClient() {
                   setResetOpen(false);
                   return;
                 }
-                if (!save([])) return;
+                if (!save([], [], true)) {
+                  toast.error("Could not reset the saved catalog. Try again.");
+                  return;
+                }
                 setResetOpen(false);
                 showUndo("List reset", () => restoreTempListings(listings));
               }}
@@ -738,6 +851,6 @@ export function TempListClient() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </>
+    </div>
   );
 }

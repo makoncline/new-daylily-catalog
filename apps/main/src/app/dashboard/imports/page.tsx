@@ -7,8 +7,8 @@ export default function DashboardImportsPage() {
   return (
     <div className="min-w-0">
       <PageHeader
-        heading="Importer"
-        text="Add new listings from a Playground export."
+        heading="Import catalog"
+        text="Select and create listings from a prepared import."
       />
       <DashboardCatalogImporterClient />
     </div>

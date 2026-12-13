@@ -5,13 +5,14 @@ import {
   DASHBOARD_LISTINGS_EXPORT_HEADERS,
 } from "@/app/dashboard/listings/_lib/dashboard-listings-export";
 import {
-  readTempListSheet,
-  suggestTempColumnMapping,
-} from "@/app/(public)/playground/_lib/temp-list-spreadsheet";
+  createCatalogImportRows,
+  getSourceColumns,
+  suggestColumnMapping,
+} from "@/lib/catalog-importer";
 import { parseCatalogImportFile } from "@/lib/catalog-importer-file";
 
 describe("dashboard listings export", () => {
-  it("round trips seller fields and cultivar identity through the Playground", async () => {
+  it("round trips seller fields and cultivar identity through the import builder", async () => {
     const listing = {
       ahsListing: {
         bloomHabit: "Reblooms",
@@ -35,10 +36,7 @@ describe("dashboard listings export", () => {
       cultivarReferenceNormalizedName: 'a "quoted" daylily',
       description: 'Rose flower, 6" bloom',
       images: [],
-      lists: [
-        { id: "list-1", title: "Front, display" },
-        { id: "list-2", title: "Sale" },
-      ],
+      lists: [{ id: "list-1", title: "Front, display" }],
       price: 25,
       privateNote: "Keep for fall",
       status: "ACTIVE",
@@ -51,31 +49,34 @@ describe("dashboard listings export", () => {
     Object.defineProperty(file, "text", {
       value: async () => csv,
     });
-    const {
-      sheets: [sheet],
-    } = await parseCatalogImportFile(file);
-    const { listings, issues } = readTempListSheet(
-      sheet!,
-      0,
-      suggestTempColumnMapping(sheet!, 0),
-    );
-    const { rows } = sheet!;
+    const spreadsheet = await parseCatalogImportFile(file);
+    const rows = spreadsheet.sheets[0]?.rows ?? [];
+    const columns = getSourceColumns(rows, 0);
+    const mapping = suggestColumnMapping(rows, 0, columns);
+    const importRows = createCatalogImportRows({
+      headerRowIndex: 0,
+      mapping,
+      rows,
+    });
 
     expect(rows[0]).toEqual([...DASHBOARD_LISTINGS_EXPORT_HEADERS]);
-    expect(issues).toEqual([]);
-    expect(listings).toMatchObject([
-      {
-        description: 'Rose flower, 6" bloom',
-        price: 25,
-        privateNote: "Keep for fall",
-        cultivarReferenceId: "cr-example-1",
-        name: 'Seller "A" Daylily',
-        lists: ["Front, display", "Sale"],
-      },
-    ]);
+    expect(mapping).toMatchObject({
+      cultivarReferenceId: 4,
+      description: 2,
+      price: 1,
+      privateNote: 3,
+      title: 0,
+    });
+    expect(importRows[0]).toMatchObject({
+      description: 'Rose flower, 6" bloom',
+      price: 25,
+      privateNote: "Keep for fall",
+      sourceCultivarReferenceId: "cr-example-1",
+      sourceTitle: 'Seller "A" Daylily',
+    });
     expect(rows[1]?.[6]).toBe(
       "https://daylilycatalog.com/cultivar/a-~22quoted~22-daylily",
     );
-    expect(rows[1]?.[8]).toBe("Front, display\nSale");
+    expect(rows[1]?.[8]).toBe("Front, display");
   });
 });

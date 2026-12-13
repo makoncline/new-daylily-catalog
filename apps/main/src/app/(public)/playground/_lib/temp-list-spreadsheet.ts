@@ -1,7 +1,5 @@
 import {
   cellToText,
-  isCatalogListingSpreadsheet,
-  parseCatalogListNames,
   suggestColumnMapping,
   type CatalogColumnMapping,
   type SpreadsheetSheet,
@@ -15,6 +13,11 @@ import {
   type TempInputBatch,
 } from "./temp-list";
 
+import {
+  isCatalogListingSpreadsheet,
+  parseCatalogListNames,
+} from "./temp-list-values";
+
 export type TempColumnMapping = CatalogColumnMapping & { lists: number | null };
 
 export function suggestTempColumnMapping(
@@ -22,12 +25,12 @@ export function suggestTempColumnMapping(
   header: number | null,
 ): TempColumnMapping {
   const mapping = suggestColumnMapping(sheet.rows, header);
-  const notes = getTempSheetColumns(sheet, header).filter(({ label }) =>
-    /^notes?$/i.test(label),
-  );
+  const columns = getTempSheetColumns(sheet, header);
+  const lists = columns.find(({ label }) => /^lists?$/i.test(label));
+  const notes = columns.filter(({ label }) => /^notes?$/i.test(label));
   if (mapping.privateNote === null && notes.length === 1)
     mapping.privateNote = notes[0]!.index;
-  return { ...mapping, lists: mapping.lists ?? null };
+  return { ...mapping, lists: lists?.index ?? null };
 }
 
 export function getTempSheetColumns(

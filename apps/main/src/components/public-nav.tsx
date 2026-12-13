@@ -34,8 +34,9 @@ export function PublicHeader() {
     pathname === "/" || isGrowerMarketingPage || pathname === "/cultivars";
   const isCultivarsActive =
     pathname === "/cultivars" || pathname.startsWith("/cultivar/");
-  const isPlaygroundActive =
-    pathname === "/playground" || pathname.startsWith("/playground/");
+  const isCatalogImporterActive =
+    pathname === "/catalog-importer" ||
+    pathname.startsWith("/catalog-importer/");
   const isCatalogsActive = pathname === "/catalogs";
   const isGrowersActive = isGrowerMarketingPage;
 
@@ -46,19 +47,19 @@ export function PublicHeader() {
   return (
     <header
       className={cn(
-        "public-header relative z-50 flex min-h-16 w-full shrink-0 items-center border-none bg-transparent px-3 py-2 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:-bottom-5 lg:h-20 lg:px-8 lg:py-0",
-        usesDarkHeroNav ? "text-white" : "text-public-ink",
+        "public-header relative z-50 flex min-h-16 w-full shrink-0 items-center border-none bg-transparent px-3 py-2 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:-bottom-5 before:z-[-1] before:[mask-image:linear-gradient(to_bottom,#000_0%,#000_calc(100%_-_20px),transparent_100%)] before:backdrop-blur-[5px] before:content-[''] before:[-webkit-mask-image:linear-gradient(to_bottom,#000_0%,#000_calc(100%_-_20px),transparent_100%)] lg:h-20 lg:px-8 lg:py-0",
+        usesDarkHeroNav ? "text-white" : "text-[#142118]",
       )}
     >
-      <nav className="mx-auto flex w-full max-w-256 items-center justify-between gap-2 py-1 lg:gap-4">
+      <nav className="mx-auto flex w-full max-w-[1024px] items-center justify-between gap-2 py-1 lg:gap-4">
         <Link
           href="/"
-          className="focus-visible:ring-public-gold-light flex shrink-0 items-center gap-1.5 text-current transition-opacity hover:opacity-80 focus-visible:ring-1 focus-visible:outline-none lg:gap-3"
+          className="flex shrink-0 items-center gap-1.5 text-current transition-opacity hover:opacity-80 focus-visible:ring-1 focus-visible:ring-[#f4c477] focus-visible:outline-none lg:gap-3"
         >
           <span
             className={cn(
               "flex h-7 w-7 items-center justify-center lg:h-8 lg:w-8",
-              usesDarkHeroNav ? "text-public-gold-light" : "text-public-gold",
+              usesDarkHeroNav ? "text-[#f4c477]" : "text-[#b7791f]",
             )}
           >
             <Flower2 className="h-5 w-5 lg:h-6 lg:w-6" />
@@ -76,23 +77,23 @@ export function PublicHeader() {
           <summary
             aria-label="Open public navigation"
             className={cn(
-              "focus-visible:ring-public-gold-light flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-md border bg-transparent transition-colors focus-visible:ring-1 focus-visible:outline-none [&::-webkit-details-marker]:hidden",
+              "flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-md border bg-transparent transition-colors focus-visible:ring-1 focus-visible:ring-[#f4c477] focus-visible:outline-none [&::-webkit-details-marker]:hidden",
               usesDarkHeroNav
                 ? "border-white/30 text-white hover:bg-white/10"
-                : "border-public-ink/20 text-public-ink hover:bg-public-ink/5",
+                : "border-[#142118]/20 text-[#142118] hover:bg-[#142118]/5",
             )}
           >
             <Menu className="size-4" />
             <span className="sr-only">Open public navigation</span>
           </summary>
-          <ul className="border-public-ink/10 text-public-ink absolute top-full right-0 mt-1 w-56 overflow-hidden rounded-md border bg-white/85 p-1 text-sm shadow-md backdrop-blur-xl">
+          <ul className="absolute top-[calc(100%+0.25rem)] right-0 w-56 overflow-hidden rounded-md border border-[#142118]/10 bg-white/85 p-1 text-sm text-[#142118] shadow-md backdrop-blur-xl">
             {cultivarSearchEnabled ? (
               <li>
                 <Link
                   href="/cultivars"
                   aria-current={isCultivarsActive ? "page" : undefined}
                   className={cn(
-                    "hover:bg-public-ink/8 block rounded-sm px-2 py-1.5",
+                    "block rounded-sm px-2 py-1.5 hover:bg-[#142118]/8",
                     isCultivarsActive && activeNavClassName,
                   )}
                 >
@@ -103,14 +104,14 @@ export function PublicHeader() {
             {catalogImporterDiscoveryEnabled ? (
               <li>
                 <Link
-                  href="/playground"
-                  aria-current={isPlaygroundActive ? "page" : undefined}
+                  href="/catalog-importer"
+                  aria-current={isCatalogImporterActive ? "page" : undefined}
                   className={cn(
-                    "hover:bg-public-ink/8 block rounded-sm px-2 py-1.5",
-                    isPlaygroundActive && activeNavClassName,
+                    "block rounded-sm px-2 py-1.5 hover:bg-[#142118]/8",
+                    isCatalogImporterActive && activeNavClassName,
                   )}
                 >
-                  Playground
+                  Import a catalog
                 </Link>
               </li>
             ) : null}
@@ -119,7 +120,7 @@ export function PublicHeader() {
                 href="/catalogs"
                 aria-current={isCatalogsActive ? "page" : undefined}
                 className={cn(
-                  "hover:bg-public-ink/8 block rounded-sm px-2 py-1.5",
+                  "block rounded-sm px-2 py-1.5 hover:bg-[#142118]/8",
                   isCatalogsActive && activeNavClassName,
                 )}
               >
@@ -131,17 +132,17 @@ export function PublicHeader() {
                 href="/start-membership"
                 aria-current={isGrowersActive ? "page" : undefined}
                 className={cn(
-                  "hover:bg-public-ink/8 block rounded-sm px-2 py-1.5",
+                  "block rounded-sm px-2 py-1.5 hover:bg-[#142118]/8",
                   isGrowersActive && activeNavClassName,
                 )}
               >
                 For growers
               </Link>
             </li>
-            <li className="border-public-ink/10 mt-1 border-t pt-1">
+            <li className="mt-1 border-t border-[#142118]/10 pt-1">
               <Link
                 href={SUBSCRIPTION_CONFIG.PATHS.DASHBOARD_SIGN_IN}
-                className="hover:bg-public-ink/8 block rounded-sm px-2 py-1.5"
+                className="block rounded-sm px-2 py-1.5 hover:bg-[#142118]/8"
               >
                 Dashboard
               </Link>
@@ -164,14 +165,14 @@ export function PublicHeader() {
           ) : null}
           {catalogImporterDiscoveryEnabled ? (
             <Link
-              href="/playground"
-              aria-current={isPlaygroundActive ? "page" : undefined}
+              href="/catalog-importer"
+              aria-current={isCatalogImporterActive ? "page" : undefined}
               className={cn(
                 "px-3 py-2 text-base text-current transition-opacity hover:opacity-70 focus-visible:ring-1 focus-visible:ring-current focus-visible:outline-none",
-                isPlaygroundActive && activeNavClassName,
+                isCatalogImporterActive && activeNavClassName,
               )}
             >
-              Playground
+              Import a catalog
             </Link>
           ) : null}
 
@@ -199,9 +200,13 @@ export function PublicHeader() {
 
           <form action={SUBSCRIPTION_CONFIG.PATHS.DASHBOARD_SIGN_IN}>
             <Button
-              className="ml-2"
-              variant={usesDarkHeroNav ? "public-inverse" : "public"}
-              size="nav"
+              className={cn(
+                "ml-2 h-10 rounded-md border bg-transparent px-5 text-sm shadow-none disabled:opacity-100",
+                usesDarkHeroNav
+                  ? "border-white/35 text-white hover:bg-white hover:text-[#142118]"
+                  : "border-[#142118]/25 text-[#142118] hover:bg-[#142118] hover:text-white",
+              )}
+              size="sm"
               type="submit"
             >
               Dashboard

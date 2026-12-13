@@ -26,7 +26,10 @@ export async function installPlaygroundSearchFixture() {
   try {
     await fs.writeFile(
       flagsPath,
-      JSON.stringify({ publicCultivarSearch: true }),
+      JSON.stringify({
+        publicCultivarSearch: true,
+        catalogImporterDiscovery: true,
+      }),
     );
     await promisify(execFile)(process.execPath, [
       "scripts/build-public-search-index.mjs",
@@ -44,25 +47,11 @@ export async function installPlaygroundSearchFixture() {
 
 export async function checkPlaygroundCsv(page: Page, csv: string) {
   const input = page.getByRole("region", { name: "Add flowers", exact: true });
-  await input.getByRole("tab", { name: "Spreadsheet", exact: true }).click();
+  await input.getByRole("tab", { name: "Upload file", exact: true }).click();
   await input.locator('input[type="file"]').setInputFiles({
     name: "source.csv",
     mimeType: "text/csv",
     buffer: Buffer.from(csv),
   });
   await input.getByRole("button", { name: "Check names", exact: true }).click();
-}
-
-export async function downloadPlaygroundWorkbook(page: Page) {
-  const download = page.waitForEvent("download");
-  await page
-    .getByRole("button", { name: "Download spreadsheet", exact: true })
-    .click();
-  const file = await download;
-  return {
-    name: file.suggestedFilename(),
-    mimeType:
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    buffer: await fs.readFile(await file.path()),
-  };
 }

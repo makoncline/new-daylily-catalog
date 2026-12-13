@@ -12,12 +12,12 @@ import { DataTableColumnHeader, TooltipCell } from "@/components/data-table";
 import { TableImagePreview } from "@/components/data-table/table-image-preview";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { CatalogInlineField } from "@/components/catalog-builder/catalog-inline-field";
-import { CatalogListSelect } from "@/components/catalog-builder/catalog-list-select";
+import { CatalogInlineField } from "./catalog-inline-field";
+import { CatalogListSelect } from "./catalog-list-select";
 import { createPublicCatalogSearchColumns } from "@/components/public-catalog-search/public-catalog-search-columns";
 import { buildPublicCatalogSearchColumnNames } from "@/components/public-catalog-search/public-catalog-search-registry";
 import { matchesTextContains } from "@/components/public-catalog-search/public-catalog-search-filter-utils";
-import { getCultivarImage } from "@/lib/catalog-presentation";
+import { getCultivarImage } from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
 import { formatPrice } from "@/lib/utils";
 import type { TempListing, TempPreviewRow } from "../_lib/temp-list";
 
@@ -44,9 +44,7 @@ export const tempListVisibleColumns = [
 
 export function getTempListColumns(
   onUpdate: (listing: TempListing) => boolean,
-  onRemove: (id: string) => void,
   lists: string[],
-  onEdit: ((listing: TempListing) => void) | undefined,
 ): ColumnDef<TempPreviewRow>[] {
   const columns: ColumnDef<TempPreviewRow>[] =
     createPublicCatalogSearchColumns<TempPreviewRow>().map((column) => ({
@@ -201,77 +199,80 @@ export function getTempListColumns(
       />
     ),
   });
-  columns.push(
-    {
-      id: "privateNote",
-      accessorFn: (row) => row.listing.privateNote,
-      header: ({ column }) => (
-        <DataTableColumnHeader
-          column={column}
-          title="Private notes"
-          enableFilter
-        />
-      ),
-      cell: ({ row }) => (
-        <CatalogInlineField
-          value={row.original.listing.privateNote}
-          label={`Private notes for ${row.original.listing.name}`}
-          field="privateNote"
-          onSave={(privateNote) =>
-            onUpdate({ ...row.original.listing, privateNote })
-          }
-        />
-      ),
-      filterFn: (row, id, value) =>
-        matchesTextContains(row.getValue(id), value),
-    },
-    {
-      id: "actions",
-      enableHiding: false,
-      enableSorting: false,
-      cell: ({ row }) => (
-        <div className="text-muted-foreground flex items-center">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={`Edit ${row.original.listing.name}`}
-            title="Edit listing"
-            disabled={!onEdit}
-            onClick={() => onEdit?.(row.original.listing)}
-          >
-            <Pencil aria-hidden="true" />
-          </Button>
-          {row.original.listing.cultivarReferenceId ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={`Unlink cultivar from ${row.original.listing.name}`}
-              title="Unlink cultivar"
-              onClick={() =>
-                onUpdate({ ...row.original.listing, cultivarReferenceId: null })
-              }
-            >
-              <Unlink aria-hidden="true" />
-            </Button>
-          ) : null}
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={`Delete ${row.original.listing.name}`}
-            title="Remove listing"
-            onClick={() => onRemove(row.original.listing.id)}
-          >
-            <Trash2 aria-hidden="true" />
-          </Button>
-        </div>
-      ),
-    },
-  );
+  columns.push({
+    id: "privateNote",
+    accessorFn: (row) => row.listing.privateNote,
+    header: ({ column }) => (
+      <DataTableColumnHeader
+        column={column}
+        title="Private notes"
+        enableFilter
+      />
+    ),
+    cell: ({ row }) => (
+      <CatalogInlineField
+        value={row.original.listing.privateNote}
+        label={`Private notes for ${row.original.listing.name}`}
+        field="privateNote"
+        onSave={(privateNote) =>
+          onUpdate({ ...row.original.listing, privateNote })
+        }
+      />
+    ),
+    filterFn: (row, id, value) => matchesTextContains(row.getValue(id), value),
+  });
   function columnPosition(column: ColumnDef<TempPreviewRow>) {
-    if (column.id === "actions") return columns.length;
     const index = tempListVisibleColumns.indexOf(column.id ?? "");
     return index === -1 ? tempListVisibleColumns.length : index;
   }
   return columns.sort((a, b) => columnPosition(a) - columnPosition(b));
+}
+
+export function getTempListActions(
+  onUpdate: (listing: TempListing) => boolean,
+  onRemove: (id: string) => void,
+  onEdit: ((listing: TempListing) => void) | undefined,
+): ColumnDef<TempPreviewRow> {
+  return {
+    id: "actions",
+    enableHiding: false,
+    enableSorting: false,
+    cell: ({ row }) => (
+      <div className="text-muted-foreground flex items-center">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={`Edit ${row.original.listing.name}`}
+          title="Edit listing"
+          disabled={!onEdit}
+          onClick={() => onEdit?.(row.original.listing)}
+        >
+          <Pencil aria-hidden="true" />
+        </Button>
+        {row.original.listing.cultivarReferenceId ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Unlink cultivar from ${row.original.listing.name}`}
+            title="Unlink cultivar"
+            onClick={() =>
+              onUpdate({ ...row.original.listing, cultivarReferenceId: null })
+            }
+          >
+            <Unlink aria-hidden="true" />
+          </Button>
+        ) : null}
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={`Delete ${row.original.listing.name}`}
+          title="Remove listing"
+          onClick={() => onRemove(row.original.listing.id)}
+        >
+          <Trash2 aria-hidden="true" />
+        </Button>
+      </div>
+    ),
+  };
 }

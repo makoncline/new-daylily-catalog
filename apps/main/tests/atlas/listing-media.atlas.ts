@@ -60,7 +60,11 @@ async function openListingMedia(
   return { editor, images };
 }
 
-async function checkPopulated(page: Page, viewport: typeof desktop) {
+async function capturePopulated(
+  page: Page,
+  viewport: typeof desktop,
+  stateId: string,
+) {
   const { images } = await openListingMedia(
     page,
     viewport,
@@ -68,9 +72,14 @@ async function checkPopulated(page: Page, viewport: typeof desktop) {
     9,
   );
   await expect(images.imageGrid()).toBeVisible();
+  await captureAtlasState(page, stateId);
 }
 
-async function checkEmpty(page: Page, viewport: typeof desktop) {
+async function captureEmpty(
+  page: Page,
+  viewport: typeof desktop,
+  stateId: string,
+) {
   const { images } = await openListingMedia(
     page,
     viewport,
@@ -83,9 +92,14 @@ async function checkEmpty(page: Page, viewport: typeof desktop) {
       exact: true,
     }),
   ).toBeVisible();
+  await captureAtlasState(page, stateId);
 }
 
-async function checkPreview(page: Page, viewport: typeof desktop) {
+async function capturePreview(
+  page: Page,
+  viewport: typeof desktop,
+  stateId: string,
+) {
   const { images } = await openListingMedia(
     page,
     viewport,
@@ -100,43 +114,43 @@ async function checkPreview(page: Page, viewport: typeof desktop) {
 
   await images.openImagePreviewById(firstImageId);
   await expect(page.getByRole("img", { name: "Gallery image" })).toBeVisible();
+  await captureAtlasState(page, stateId);
 }
 
-async function checkCrop(page: Page, viewport: typeof desktop) {
+async function captureCrop(
+  page: Page,
+  viewport: typeof desktop,
+  stateId: string,
+) {
   await openListingMedia(page, viewport, emptyListingTitle, 0);
   await page.locator("#image-upload-input").setInputFiles(uploadPath);
   await expect(page.getByRole("img", { name: "Crop preview" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Upload" })).toBeEnabled();
+  await captureAtlasState(page, stateId);
 }
 
 test("Desktop populated image grid", async ({ page }) => {
-  await checkPopulated(page, desktop);
-  await captureAtlasState(page, "listing-media-desktop-populated");
+  await capturePopulated(page, desktop, "listing-media-desktop-populated");
 });
 
 test("Mobile populated image grid", async ({ page }) => {
-  await checkPopulated(page, mobile);
-  await captureAtlasState(page, "listing-media-mobile-populated");
+  await capturePopulated(page, mobile, "listing-media-mobile-populated");
 });
 
 test("Desktop empty image manager", async ({ page }) => {
-  await checkEmpty(page, desktop);
-  await captureAtlasState(page, "listing-media-desktop-empty");
+  await captureEmpty(page, desktop, "listing-media-desktop-empty");
 });
 
 test("Mobile empty image manager", async ({ page }) => {
-  await checkEmpty(page, mobile);
-  await captureAtlasState(page, "listing-media-mobile-empty");
+  await captureEmpty(page, mobile, "listing-media-mobile-empty");
 });
 
 test("Desktop full-size preview", async ({ page }) => {
-  await checkPreview(page, desktop);
-  await captureAtlasState(page, "listing-media-desktop-preview");
+  await capturePreview(page, desktop, "listing-media-desktop-preview");
 });
 
 test("Mobile full-size preview", async ({ page }) => {
-  await checkPreview(page, mobile);
-  await captureAtlasState(page, "listing-media-mobile-preview");
+  await capturePreview(page, mobile, "listing-media-mobile-preview");
 });
 
 test("Delete image confirmation", async ({ page }) => {
@@ -185,11 +199,9 @@ test("Pointer reorder target", async ({ page }) => {
 });
 
 test("Desktop selected-file crop", async ({ page }) => {
-  await checkCrop(page, desktop);
-  await captureAtlasState(page, "listing-media-desktop-crop");
+  await captureCrop(page, desktop, "listing-media-desktop-crop");
 });
 
 test("Mobile selected-file crop", async ({ page }) => {
-  await checkCrop(page, mobile);
-  await captureAtlasState(page, "listing-media-mobile-crop");
+  await captureCrop(page, mobile, "listing-media-mobile-crop");
 });

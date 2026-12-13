@@ -38,38 +38,50 @@ afterEach(async () => {
 });
 
 it("defaults to single search, adds a selected result without another lookup, and retains batch entry", async () => {
-  const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (url) => {
-    if (
-      typeof url === "string" &&
-      url.startsWith("/api/v1/cultivars/search?")
-    ) {
-      return Response.json({
-        results: [
-          {
-            cultivarReferenceId: "cr-peaches",
-            name: "Millions of Peaches",
-            normalizedName: "millions of peaches",
-            imageAsset: null,
-            imageUrl: "/peaches.jpg",
-            listingSummary: { forSaleListings: 1 },
-            traits: {
-              hybridizer: "Smith",
-              year: 2020,
-              awards: [{ name: "Honorable Mention" }],
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockImplementation(async (url, init) => {
+      if (
+        typeof url === "string" &&
+        url.startsWith("/api/v1/cultivars/search?")
+      ) {
+        return Response.json({
+          results: [
+            {
+              cultivarReferenceId: "cr-peaches",
+              name: "Millions of Peaches",
+              normalizedName: "millions of peaches",
+              imageAsset: null,
+              imageUrl: "/peaches.jpg",
+              listingSummary: { forSaleListings: 1 },
+              traits: {
+                hybridizer: "Smith",
+                year: 2020,
+                awards: [{ name: "Honorable Mention" }],
+              },
             },
-          },
-        ],
+          ],
+        });
+      }
+      const { names } = JSON.parse(String(init?.body)) as { names: string[] };
+      return Response.json({
+        results: names.map((name) => ({
+          inputName: name,
+          exactMatch: null,
+          candidates: [],
+        })),
       });
-    }
-    const names = ["Goal", "Deep Impact"];
-    return Response.json({ results: names.map((name) => ({ inputName: name, exactMatch: null, candidates: [] })) });
-  });
+    });
   vi.stubGlobal("fetch", fetchMock);
   render(<TempListClient />);
   expect(screen.queryByLabelText("Cultivar names")).not.toBeInTheDocument();
   const input = screen.getByLabelText("Search cultivars");
   fireEvent.change(input, { target: { value: "mi" } });
-  expect(fetchMock).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(fetchMock.mock.calls[0]?.[1]?.body).toContain(
+    '"includeCandidates":false',
+  );
+  fetchMock.mockClear();
   fireEvent.change(input, { target: { value: "millions" } });
   fireEvent.click(
     await screen.findByRole("button", { name: "Add Millions of Peaches" }),
@@ -115,7 +127,7 @@ it("defaults to single search, adds a selected result without another lookup, an
       names: ["Goal", "Deep Impact"],
     }),
   );
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Single search" }), {
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Search" }), {
     button: 0,
     ctrlKey: false,
   });
@@ -162,6 +174,6 @@ it("refreshes a repeated cultivar search after an empty result", async () => {
   fireEvent.change(input, { target: { value: "coffee fre" } });
 
   expect(
-    await screen.findByRole("button", { name: "Add Coffee Frenzy" }),
+    await screen.findByRole("button", { name: "Link Coffee Frenzy" }),
   ).toBeVisible();
 });

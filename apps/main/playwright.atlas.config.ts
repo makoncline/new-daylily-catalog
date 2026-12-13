@@ -38,6 +38,7 @@ export default defineConfig({
         "public-catalog.atlas.ts",
         "cultivar-search.atlas.ts",
         "playground.atlas.ts",
+        "catalog-importer.atlas.ts",
         "onboarding-membership.atlas.ts",
         "buyer-inquiry.atlas.ts",
       ],

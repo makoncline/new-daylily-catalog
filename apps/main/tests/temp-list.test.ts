@@ -1,3 +1,8 @@
+import { parsePriceValue } from "@/app/(public)/playground/_lib/temp-list-values";
+import {
+  createCatalogImportRows,
+  suggestColumnMapping,
+} from "@/lib/catalog-importer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import writeExcelFile from "write-excel-file/node";
 import readExcelFile from "read-excel-file/node";
@@ -68,6 +73,26 @@ describe("temp list matching", () => {
 });
 
 describe("temp list spreadsheet", () => {
+  it("keeps literal sale names and cultivar links when opened in the original importer", () => {
+    const listings = [
+      { ...createTempListing("Seedling - 2"), lists: ["Sale", "Row 2"] },
+      { ...createTempListing("2026"), cultivarReferenceId: "reference-2" },
+    ];
+    const { rows } = createTempListSpreadsheet(
+      listings.map((listing) => toTempPreviewRow(listing, null)),
+    ).sheets[0]!;
+    const imported = createCatalogImportRows({
+      headerRowIndex: 0,
+      mapping: suggestColumnMapping(rows, 0),
+      rows,
+    });
+    expect(imported).toMatchObject([
+      { title: "Seedling - 2", sourceCultivarReferenceId: "" },
+      { title: "2026", sourceCultivarReferenceId: "reference-2" },
+    ]);
+    expect(rows[1]![rows[0]!.indexOf("Lists")]).toBe("Sale\nRow 2");
+  });
+
   it("exports restored browser fields without losing decimals, notes, or unlinked entries", async () => {
     const saved = JSON.stringify([
       {
@@ -113,5 +138,33 @@ describe("temp list spreadsheet", () => {
       "Keep",
       null,
     ]);
+  });
+});
+
+describe("Playground prices", () => {
+  it("accepts commas only as thousands separators in prices", () => {
+    expect(parsePriceValue("1,250")).toEqual({ price: 1250, warning: null });
+    expect(parsePriceValue("$1,250.50")).toEqual({
+      price: 1250.5,
+      warning: null,
+    });
+    for (const value of ["12,50", "12,345,67", "12.50,000", "1,,250"]) {
+      expect(parsePriceValue(value)).toEqual({
+        price: null,
+        warning: "Price is unclear. Use commas only as thousands separators.",
+      });
+    }
+  });
+
+  it("keeps zero and decimal prices and treats not-for-sale prices as blank", () => {
+    expect(parsePriceValue("0")).toMatchObject({ price: 0, warning: null });
+    expect(parsePriceValue("$12.50")).toMatchObject({
+      price: 12.5,
+      warning: null,
+    });
+    expect(parsePriceValue("NFS")).toMatchObject({
+      price: null,
+      warning: null,
+    });
   });
 });

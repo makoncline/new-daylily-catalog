@@ -31,11 +31,20 @@ async function openManageList(page: Page, viewport: typeof desktop) {
   return list;
 }
 
-async function checkListLibrary(page: Page, viewport: typeof desktop) {
+async function captureListLibrary(
+  page: Page,
+  viewport: typeof desktop,
+  stateId: string,
+) {
   await openLists(page, viewport);
+  await captureAtlasState(page, stateId);
 }
 
-async function checkCreateList(page: Page, viewport: typeof desktop) {
+async function captureCreateList(
+  page: Page,
+  viewport: typeof desktop,
+  stateId: string,
+) {
   const lists = await openLists(page, viewport);
   await lists.createListButton.click();
   const createSurface = lists.createSurface();
@@ -44,23 +53,38 @@ async function checkCreateList(page: Page, viewport: typeof desktop) {
   await expect(
     createSurface.getByRole("button", { name: "Create List" }),
   ).toBeEnabled();
+  await captureAtlasState(page, stateId);
 }
 
-async function checkPopulatedList(page: Page, viewport: typeof desktop) {
+async function capturePopulatedList(
+  page: Page,
+  viewport: typeof desktop,
+  stateId: string,
+) {
   const list = await openManageList(page, viewport);
   await expect(list.listingRow("A Little Bit Famous")).toBeVisible();
+  await captureAtlasState(page, stateId);
 }
 
-async function checkAddListing(page: Page, viewport: typeof desktop) {
+async function captureAddListing(
+  page: Page,
+  viewport: typeof desktop,
+  stateId: string,
+) {
   const list = await openManageList(page, viewport);
   await list.openAddListingsDialog();
   await list.searchAddListings("16-080");
   await expect(
     page.locator('[data-slot="command-item"]').filter({ hasText: "16-080" }),
   ).toHaveCount(1);
+  await captureAtlasState(page, stateId);
 }
 
-async function checkRemoveListing(page: Page, viewport: typeof desktop) {
+async function captureRemoveListing(
+  page: Page,
+  viewport: typeof desktop,
+  stateId: string,
+) {
   const list = await openManageList(page, viewport);
   await list.setGlobalSearch("Coffee Frenzy");
   await expect(list.rows()).toHaveCount(1);
@@ -69,54 +93,49 @@ async function checkRemoveListing(page: Page, viewport: typeof desktop) {
   await expect(
     page.getByRole("alertdialog").getByText("Remove Listings"),
   ).toBeVisible();
+  await captureAtlasState(page, stateId);
 }
 
 test("Desktop list library", async ({ page }) => {
-  await checkListLibrary(page, desktop);
-  await captureAtlasState(page, "list-management-desktop-library");
+  await captureListLibrary(page, desktop, "list-management-desktop-library");
 });
 
 test("Mobile list library", async ({ page }) => {
-  await checkListLibrary(page, mobile);
-  await captureAtlasState(page, "list-management-mobile-library");
+  await captureListLibrary(page, mobile, "list-management-mobile-library");
 });
 
 test("Desktop new list", async ({ page }) => {
-  await checkCreateList(page, desktop);
-  await captureAtlasState(page, "list-management-desktop-create");
+  await captureCreateList(page, desktop, "list-management-desktop-create");
 });
 
 test("Mobile new list", async ({ page }) => {
-  await checkCreateList(page, mobile);
-  await captureAtlasState(page, "list-management-mobile-create");
+  await captureCreateList(page, mobile, "list-management-mobile-create");
 });
 
 test("Desktop populated list", async ({ page }) => {
-  await checkPopulatedList(page, desktop);
-  await captureAtlasState(page, "list-management-desktop-populated");
+  await capturePopulatedList(
+    page,
+    desktop,
+    "list-management-desktop-populated",
+  );
 });
 
 test("Mobile populated list", async ({ page }) => {
-  await checkPopulatedList(page, mobile);
-  await captureAtlasState(page, "list-management-mobile-populated");
+  await capturePopulatedList(page, mobile, "list-management-mobile-populated");
 });
 
 test("Desktop add-listing results", async ({ page }) => {
-  await checkAddListing(page, desktop);
-  await captureAtlasState(page, "list-management-desktop-add");
+  await captureAddListing(page, desktop, "list-management-desktop-add");
 });
 
 test("Mobile add-listing results", async ({ page }) => {
-  await checkAddListing(page, mobile);
-  await captureAtlasState(page, "list-management-mobile-add");
+  await captureAddListing(page, mobile, "list-management-mobile-add");
 });
 
 test("Desktop remove confirmation", async ({ page }) => {
-  await checkRemoveListing(page, desktop);
-  await captureAtlasState(page, "list-management-desktop-remove");
+  await captureRemoveListing(page, desktop, "list-management-desktop-remove");
 });
 
 test("Mobile remove confirmation", async ({ page }) => {
-  await checkRemoveListing(page, mobile);
-  await captureAtlasState(page, "list-management-mobile-remove");
+  await captureRemoveListing(page, mobile, "list-management-mobile-remove");
 });

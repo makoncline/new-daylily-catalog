@@ -9,7 +9,7 @@ import {
   TEMP_LIST_STORAGE_KEY,
   MAX_TEMP_LISTINGS,
 } from "@/app/(public)/playground/_lib/temp-list";
-import { readDashboardImportFile } from "@/app/dashboard/imports/_components/dashboard-import-file";
+import readExcelFile from "read-excel-file/node";
 import type * as TempListStore from "@/app/(public)/playground/_lib/temp-list-store";
 
 let store: typeof TempListStore;
@@ -67,7 +67,7 @@ describe("temp list browser store", () => {
     expect(second.result.current.listings).toEqual([]);
   });
 
-  it("keeps unsaved rows and the warning after another tab saves, until the next save here", () => {
+  it("keeps unsaved rows without overwriting a save from another tab", () => {
     const view = renderHook(useSnapshot);
     const draft = createTempListing("Garden seedling");
     const write = vi
@@ -76,17 +76,16 @@ describe("temp list browser store", () => {
         throw new DOMException("Quota exceeded", "QuotaExceededError");
       });
     act(() => {
-      expect(store.writeTempList([draft], { keepUnsavedRows: true })).toBe(
-        false,
-      );
+      expect(store.writeTempList([draft])).toBe(true);
     });
     expect(view.result.current.listings).toEqual([draft]);
     expect(view.result.current.storageError).toContain("could not save");
     expect(store.getTempListSnapshot()).toBe(view.result.current);
 
     write.mockRestore();
+    const otherRow = createTempListing("Other tab seedling");
     act(() => {
-      const other = JSON.stringify([createTempListing("Other tab seedling")]);
+      const other = JSON.stringify([otherRow]);
       localStorage.setItem(TEMP_LIST_STORAGE_KEY, other);
       window.dispatchEvent(
         new StorageEvent("storage", {
@@ -97,20 +96,19 @@ describe("temp list browser store", () => {
       );
     });
     expect(view.result.current.listings).toEqual([draft]);
-    expect(view.result.current.storageError).toContain(
-      "Download it before you leave",
-    );
+    expect(view.result.current.storageError).toContain("Another tab saved");
 
     act(() => store.writeTempList([draft]));
-    expect(view.result.current.storageError).toBeNull();
+    expect(view.result.current.storageError).toContain("Another tab saved");
+    expect(view.result.current.listings).toEqual([draft]);
     expect(JSON.parse(localStorage.getItem(TEMP_LIST_STORAGE_KEY)!)).toEqual([
-      draft,
+      otherRow,
     ]);
   });
 });
 
 describe("catalog preservation", () => {
-  it("restores a removed row above capacity and exports all rows for the dashboard importer", async () => {
+  it("restores a removed row above capacity and keeps every row in the downloaded spreadsheet", async () => {
     const full = Array.from({ length: MAX_TEMP_LISTINGS }, (_, i) =>
       createTempListing(`Flower ${i}`),
     );
@@ -128,20 +126,16 @@ describe("catalog preservation", () => {
     expect(listings).toHaveLength(MAX_TEMP_LISTINGS + 1);
     expect(storageError).toBeNull();
 
-    const { fileName, sheets } = createTempListSpreadsheet(
+    const { sheets } = createTempListSpreadsheet(
       listings.map((listing) => toTempPreviewRow(listing, null)),
     );
     const buffer = await writeExcelFile(
       sheets.map(({ name, rows }) => ({ sheet: name, data: rows })),
     ).toBuffer();
-    const bytes = Uint8Array.from(buffer);
-    const file = Object.assign(new File([bytes], fileName), {
-      arrayBuffer: async () => bytes.buffer,
-    });
-    const imported = await readDashboardImportFile(file);
-    expect(
-      imported?.map((row) => ("listing" in row ? row.listing.title : null)),
-    ).toEqual(listings.map((listing) => listing.name));
+    const [sheet] = await readExcelFile(buffer);
+    expect(sheet?.data.slice(1).map((row) => row[0])).toEqual(
+      listings.map((listing) => listing.name),
+    );
   });
 
   it("blocks adds and edits to corrupt storage until an explicit reset", () => {

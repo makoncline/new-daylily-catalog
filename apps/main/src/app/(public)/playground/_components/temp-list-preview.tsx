@@ -1,8 +1,17 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import Link from "next/link";
-import { Download, Flower2, Pencil, ChevronDown } from "lucide-react";
+import { useMemo, useState, useRef } from "react";
+import {
+  Download,
+  Pencil,
+  ChevronDown,
+  RotateCcw,
+  Printer,
+  Check,
+  SlidersHorizontal,
+  LayoutGrid,
+  Table2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { CatalogListingCard } from "@/components/catalog-listing-card";
 import { CatalogListingGrid } from "@/components/catalog-listing-grid";
@@ -13,7 +22,7 @@ import {
 } from "@/components/public-catalog-search/public-catalog-search-registry";
 import type { PublicCatalogSearchMode } from "@/components/public-catalog-search/public-catalog-search-types";
 import type { RowSelectionState } from "@tanstack/react-table";
-import { CatalogListSelect } from "@/components/catalog-builder/catalog-list-select";
+import { CatalogListSelect } from "./catalog-list-select";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -30,15 +39,18 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { CatalogInlineField } from "./catalog-inline-field";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
-  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { getCandidateMeta, getCultivarImage } from "@/lib/catalog-presentation";
+import {
+  getCandidateMeta,
+  getCultivarImage,
+} from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
 import { useLocalStorage } from "@/hooks/use-local-storage";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useDataTable } from "@/hooks/use-data-table";
@@ -49,6 +61,7 @@ import {
 } from "@/components/data-table";
 import { DataTableLayout } from "@/components/data-table/data-table-layout";
 import {
+  getTempListActions,
   getTempListColumns,
   tempListColumnNames,
   tempListVisibleColumns,
@@ -60,24 +73,29 @@ import {
   type TempListing,
   type TempPreviewRow,
 } from "../_lib/temp-list";
+import styles from "../playground.module.css";
 import { TempCatalogPrint } from "./temp-catalog-print";
 
 export function TempListPreview({
   rows,
+  showCards,
   busy,
   storageError,
   onEdit,
   onUpdate,
   onRemove,
   onAddToList,
+  onReset,
 }: {
   rows: TempPreviewRow[];
+  showCards: boolean;
   busy: boolean;
   storageError: string | null;
   onEdit: (listing: TempListing) => void;
   onUpdate: (listing: TempListing) => boolean;
   onRemove: (ids: string[]) => boolean;
   onAddToList: (ids: string[], title: string) => boolean;
+  onReset: () => void;
 }) {
   const listNames = JSON.stringify(
     [...new Set(rows.flatMap((row) => row.listing.lists ?? []))].sort(),
@@ -87,15 +105,20 @@ export function TempListPreview({
     () => JSON.parse(listNames) as string[],
     [listNames],
   );
+  const fields = useMemo(
+    () => getTempListColumns(onUpdate, lists),
+    [onUpdate, lists],
+  );
   const columns = useMemo(
-    () =>
-      getTempListColumns(
+    () => [
+      ...fields,
+      getTempListActions(
         onUpdate,
         (id) => onRemove([id]),
-        lists,
         busy ? undefined : onEdit,
       ),
-    [onUpdate, onRemove, lists, onEdit, busy],
+    ],
+    [fields, onUpdate, onRemove, onEdit, busy],
   );
   const isMobile = useIsMobile();
   const [selection, setSelection] = useState<RowSelectionState>({});
@@ -107,15 +130,19 @@ export function TempListPreview({
   const viewingSelected = showSelected && selected.length > 0;
   const [addingToList, setAddingToList] = useState(false);
   const [targetList, setTargetList] = useState<string[]>([]);
-  const [view, setView] = useLocalStorage<"spreadsheet" | "listings">(
-    "temp-catalog-view",
-    "spreadsheet",
-  );
+  const [preferredView, setView] = useLocalStorage<
+    "spreadsheet" | "listings" | null
+  >("temp-catalog-view", null);
+  const view =
+    preferredView ?? (isMobile || showCards ? "listings" : "spreadsheet");
+  const [filtersOpen, setFiltersOpen] = useState(rows.length > 5);
   const [mode, setMode] = useLocalStorage<PublicCatalogSearchMode>(
     "temp-list-search-mode",
     "basic",
   );
   const [downloading, setDownloading] = useState(false);
+  const [previewRows, setPreviewRows] = useState<TempPreviewRow[] | null>(null);
+  const printButton = useRef<HTMLButtonElement>(null);
   const [shown, setShown] = useState(18);
   const facetOptions = useMemo(
     () => buildPublicCatalogSearchFacetOptions(rows),
@@ -147,11 +174,22 @@ export function TempListPreview({
       manualFiltering: viewingSelected,
     },
   });
-  const filtered = table.getSortedRowModel().rows.map((row) => row.original);
+  const sortedRows = table.getSortedRowModel().rows;
+  const filtered = useMemo(
+    () => sortedRows.map((row) => row.original),
+    [sortedRows],
+  );
+  const hasSubset = filtered.length !== rows.length;
+  const hasPrivateNotes = rows.some(({ listing }) =>
+    listing.privateNote.trim(),
+  );
   const visible = filtered.slice(0, shown);
   const missingDetails = filtered.some(
     ({ listing, match }) => listing.cultivarReferenceId && !match,
   );
+
+  const printDisabled = !filtered.length || busy || missingDetails;
+  const printing = previewRows === filtered;
 
   async function downloadSpreadsheet() {
     setDownloading(true);
@@ -160,7 +198,9 @@ export function TempListPreview({
         fileName: "playground-catalog.xlsx",
         spreadsheet: createTempListSpreadsheet(rows),
       });
-      toast.success("Spreadsheet downloaded.");
+      toast.success(
+        "Spreadsheet downloaded. Use Upload file to reopen it here.",
+      );
     } catch (error) {
       toast.error(
         error instanceof Error
@@ -172,38 +212,115 @@ export function TempListPreview({
     }
   }
 
-  if (!rows.length)
-    return (
-      <Empty>
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <Flower2 />
-          </EmptyMedia>
-          <EmptyTitle>Your Playground catalog is empty</EmptyTitle>
-        </EmptyHeader>
-      </Empty>
-    );
+  const filters = (
+    <PublicCatalogSearchAdvancedPanel
+      advancedSectionsColumns={3}
+      table={table}
+      listOptions={buildPublicCatalogSearchListOptions(
+        lists.map((title) => ({ id: title, title })),
+        rows,
+      )}
+      facetOptions={facetOptions}
+      mode={mode}
+      onModeChange={setMode}
+      collapsed={false}
+      onCollapsedChange={(collapsed) => setFiltersOpen(!collapsed)}
+      showCultivarFacets
+      toolbarFilterIds={["price", "hasPhoto", "lists"]}
+    />
+  );
 
   return (
     <section
-      className="flex min-w-0 flex-col gap-4"
+      className="flex min-w-0 flex-col gap-3"
       aria-label="Playground catalog preview"
     >
-      <div hidden={viewingSelected}>
-        <PublicCatalogSearchAdvancedPanel
-          advancedSectionsColumns={3}
-          table={table}
-          listOptions={buildPublicCatalogSearchListOptions(
-            lists.map((title) => ({ id: title, title })),
-            rows,
-          )}
-          facetOptions={facetOptions}
-          mode={mode}
-          onModeChange={setMode}
-          showCultivarFacets
-          toolbarFilterIds={["price", "hasPhoto", "lists"]}
-        />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">
+            Your catalog ({rows.length})
+          </h2>
+          <p
+            role="status"
+            className="text-muted-foreground mt-1 flex items-center gap-1.5 text-sm"
+          >
+            {storageError ? (
+              "Changes may be lost. Download a copy."
+            ) : (
+              <>
+                <Check aria-hidden="true" className="size-4" /> Saved in this
+                browser only
+              </>
+            )}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            className="max-sm:h-11"
+            aria-describedby={hasPrivateNotes ? "spreadsheet-notes" : undefined}
+            disabled={downloading}
+            onClick={() => void downloadSpreadsheet()}
+          >
+            <Download
+              className={hasSubset ? "max-sm:hidden" : "max-[360px]:hidden"}
+              aria-hidden="true"
+            />
+            {downloading ? (
+              "Preparing…"
+            ) : hasSubset ? (
+              <span>
+                Download all {rows.length}
+                <span className="max-sm:sr-only"> listings</span>
+              </span>
+            ) : (
+              <span>
+                Download<span className="max-sm:sr-only"> spreadsheet</span>
+              </span>
+            )}
+          </Button>
+          <Button
+            className="max-sm:h-11"
+            ref={printButton}
+            variant="outline"
+            disabled={!printing && printDisabled}
+            aria-expanded={printing}
+            aria-controls={printing ? "playground-print" : undefined}
+            onClick={() => setPreviewRows(printing ? null : filtered)}
+          >
+            <Printer
+              className={hasSubset ? "max-sm:hidden" : "max-[360px]:hidden"}
+              aria-hidden="true"
+            />
+            {hasSubset ? (
+              <span>
+                Print {filtered.length}
+                <span className="max-sm:sr-only">
+                  {" "}
+                  filtered {filtered.length === 1 ? "card" : "cards"}
+                </span>
+              </span>
+            ) : (
+              "Print cards"
+            )}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="max-sm:size-11"
+            aria-label="Reset catalog"
+            title="Reset catalog"
+            disabled={busy}
+            onClick={onReset}
+          >
+            <RotateCcw aria-hidden="true" />
+          </Button>
+        </div>
       </div>
+      {hasPrivateNotes ? (
+        <p id="spreadsheet-notes" className="text-sm font-medium">
+          This spreadsheet includes your private notes.
+        </p>
+      ) : null}
       {selected.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
           <DropdownMenu>
@@ -311,23 +428,71 @@ export function TempListPreview({
         }}
         className="min-w-0"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList>
-            <TabsTrigger value="spreadsheet">Spreadsheet</TabsTrigger>
-            <TabsTrigger value="listings">Cards</TabsTrigger>
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+          <TabsList
+            aria-label="Catalog view"
+            className="h-auto [&>button]:min-h-9"
+          >
+            <TabsTrigger value="listings">
+              <LayoutGrid
+                aria-hidden="true"
+                className="mr-2 hidden size-4 sm:block"
+              />
+              Cards
+            </TabsTrigger>
+            <TabsTrigger value="spreadsheet">
+              <Table2
+                aria-hidden="true"
+                className="mr-2 hidden size-4 sm:block"
+              />
+              Table
+            </TabsTrigger>
           </TabsList>
-          <div className="flex items-center gap-3">
-            <p
-              className="text-muted-foreground text-sm tabular-nums"
-              role="status"
-            >
-              {filtered.length} of {rows.length} listings
-            </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {hasSubset && (
+              <p
+                className="text-muted-foreground text-sm tabular-nums"
+                role="status"
+              >
+                {filtered.length} of {rows.length}{" "}
+                {rows.length === 1 ? "listing" : "listings"}
+              </p>
+            )}
+            {!viewingSelected && (
+              <Button
+                variant={filtersOpen ? "secondary" : "ghost"}
+                aria-expanded={filtersOpen}
+                aria-controls="playground-filters"
+                onClick={() => setFiltersOpen(!filtersOpen)}
+              >
+                <SlidersHorizontal aria-hidden="true" />
+                <span>
+                  <span className="max-sm:sr-only">Search and </span>
+                  <span className="max-sm:capitalize">filters</span>
+                </span>
+              </Button>
+            )}
             {view === "spreadsheet" ? (
               <DataTableViewOptions table={table} />
             ) : null}
           </div>
         </div>
+        <div
+          id="playground-filters"
+          hidden={viewingSelected || !filtersOpen}
+          className="mt-3"
+        >
+          {filters}
+        </div>
+        <TempCatalogPrint
+          open={printing}
+          disabled={printDisabled}
+          rows={filtered}
+          onClose={() => {
+            setPreviewRows(null);
+            printButton.current?.focus();
+          }}
+        />
         {filtered.length === 0 ? (
           <Empty className="mt-4">
             <EmptyHeader>
@@ -348,43 +513,78 @@ export function TempListPreview({
           </Empty>
         ) : null}
         <TabsContent value="listings" className="mt-4">
-          <CatalogListingGrid>
-            {visible.map(({ listing, match }) => (
-              <CatalogListingCard.Root key={listing.id}>
-                <CatalogListingCard.Action
-                  aria-label={`Edit ${listing.name}`}
-                  disabled={busy}
-                  onClick={() => onEdit(listing)}
-                />
-                <CatalogListingCard.Media
-                  image={getCultivarImage(match)}
-                  alt={listing.name}
+          <CatalogListingGrid className="gap-4 xl:grid-cols-4">
+            {visible.map(({ listing, match }) => {
+              const image = getCultivarImage(match);
+              return (
+                <CatalogListingCard.Root
+                  key={listing.id}
+                  className={styles.listing}
                 >
-                  <CatalogListingCard.Price price={listing.price} />
-                </CatalogListingCard.Media>
-                <CatalogListingCard.Content>
-                  <CatalogListingCard.Title title={listing.name} />
-                  <CatalogListingCard.Meta
-                    text={
-                      match
+                  <CatalogListingCard.Action
+                    aria-label={`Edit ${listing.name}`}
+                    disabled={busy}
+                    onClick={() => onEdit(listing)}
+                  />
+                  {image && (
+                    <CatalogListingCard.Media
+                      image={image}
+                      alt={listing.name}
+                    />
+                  )}
+                  <CatalogListingCard.Content
+                    className={
+                      image
+                        ? "min-w-0 gap-1 max-sm:p-0"
+                        : "col-span-2 min-w-0 gap-1 max-sm:p-0"
+                    }
+                  >
+                    <CatalogListingCard.Title title={listing.name} />
+                    <p className="text-muted-foreground text-sm">
+                      {match
                         ? getCandidateMeta(match) || "Linked cultivar"
                         : listing.cultivarReferenceId
                           ? "Details unavailable"
-                          : "No cultivar link"
+                          : "No cultivar link"}
+                    </p>
+                    <CatalogListingCard.Description
+                      lines={2}
+                      text={getTempDescription(listing, match)}
+                    />
+                  </CatalogListingCard.Content>
+                  <CatalogListingCard.Footer
+                    className={
+                      image
+                        ? "gap-2 max-sm:col-start-2 max-sm:mt-2 max-sm:p-0"
+                        : "col-span-2 gap-2 max-sm:mt-2 max-sm:p-0"
                     }
-                  />
-                  <CatalogListingCard.Description
-                    text={getTempDescription(listing, match)}
-                  />
-                </CatalogListingCard.Content>
-                <CatalogListingCard.Footer>
-                  <span className="text-muted-foreground flex items-center gap-1 text-sm">
-                    <Pencil className="size-3" aria-hidden="true" />
-                    Edit listing
-                  </span>
-                </CatalogListingCard.Footer>
-              </CatalogListingCard.Root>
-            ))}
+                  >
+                    <div className="relative z-20">
+                      <CatalogInlineField
+                        field="price"
+                        label={`Price for ${listing.name}`}
+                        emptyLabel="Add price"
+                        disabled={busy}
+                        value={listing.price?.toString() ?? ""}
+                        className="bg-muted rounded-lg text-center font-medium"
+                        onSave={(value) =>
+                          onUpdate({
+                            ...listing,
+                            price: value.trim() ? Number(value) : null,
+                          })
+                        }
+                      />
+                    </div>
+                    <span className="text-primary flex items-center gap-1.5 text-sm font-medium">
+                      <Pencil className="size-3" aria-hidden="true" />
+                      <span>
+                        Edit<span className="max-sm:sr-only"> listing</span>
+                      </span>
+                    </span>
+                  </CatalogListingCard.Footer>
+                </CatalogListingCard.Root>
+              );
+            })}
           </CatalogListingGrid>
         </TabsContent>
         {filtered.length > 0 ? (
@@ -409,40 +609,6 @@ export function TempListPreview({
           Show more ({filtered.length - visible.length} remaining)
         </Button>
       ) : null}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          disabled={busy || downloading}
-          onClick={() => void downloadSpreadsheet()}
-        >
-          <Download data-icon="inline-start" />
-          {downloading ? "Preparing spreadsheet…" : "Download spreadsheet"}
-        </Button>
-        <TempCatalogPrint
-          key={JSON.stringify(
-            filtered.map(({ listing, match }) => [
-              listing.id,
-              listing.name,
-              listing.description,
-              listing.price,
-              listing.cultivarReferenceId,
-              match?.normalizedName,
-            ]),
-          )}
-          rows={filtered}
-          disabled={!filtered.length || busy || missingDetails}
-        />
-      </div>
-      <p className="text-muted-foreground max-w-prose text-sm">
-        With a Pro membership, you can publish your catalog. Download the
-        spreadsheet, then{" "}
-        <Link
-          href="/dashboard/imports"
-          className="text-foreground underline underline-offset-4"
-        >
-          import it in your dashboard
-        </Link>
-        . Extra spreadsheet columns are not imported.
-      </p>
     </section>
   );
 }

@@ -44,7 +44,7 @@ export async function getMainSitemapEntries(baseUrl: string) {
 
   if (isCatalogImporterDiscoveryEnabled()) {
     entries.push({
-      url: `${baseUrl}/playground`,
+      url: `${baseUrl}/catalog-importer`,
       changeFrequency: "monthly",
       priority: 0.8,
     });

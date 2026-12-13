@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Download, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -23,12 +23,15 @@ import type { TempPreviewRow } from "../_lib/temp-list";
 
 export function TempCatalogPrint({
   rows,
+  open,
+  onClose,
   disabled,
 }: {
   rows: TempPreviewRow[];
+  open: boolean;
+  onClose: () => void;
   disabled: boolean;
 }) {
-  const [open, setOpen] = useState(false);
   const [variant, setVariant] = useLocalStorage<"print" | "share">(
     "temp-list-card-style",
     "print",
@@ -37,6 +40,37 @@ export function TempCatalogPrint({
     "temp-list-cards-per-page",
     1,
   );
+  if (!open) return null;
+  return (
+    <PrintableCardPreview
+      rows={rows}
+      disabled={disabled}
+      variant={variant}
+      setVariant={setVariant}
+      cardsPerPage={cardsPerPage}
+      setCardsPerPage={setCardsPerPage}
+      onClose={onClose}
+    />
+  );
+}
+
+function PrintableCardPreview({
+  rows,
+  disabled,
+  onClose,
+  variant,
+  setVariant,
+  cardsPerPage,
+  setCardsPerPage,
+}: {
+  rows: TempPreviewRow[];
+  disabled: boolean;
+  onClose: () => void;
+  variant: "print" | "share";
+  setVariant: (value: "print" | "share") => void;
+  cardsPerPage: 1 | 2 | 4;
+  setCardsPerPage: (value: 1 | 2 | 4) => void;
+}) {
   const [working, setWorking] = useState(false);
   const [completed, setCompleted] = useState(0);
   const [total, setTotal] = useState(0);
@@ -52,8 +86,13 @@ export function TempCatalogPrint({
     urls: [] as string[],
   });
 
+  const preview = useRef<HTMLElement>(null);
+  const generateFirstPage = useEffectEvent(() => void generate(false));
   useEffect(() => {
     const current = resources.current;
+    preview.current?.focus({ preventScroll: true });
+    preview.current?.scrollIntoView({ block: "start" });
+    generateFirstPage();
     return () => {
       current.controller?.abort();
       current.urls.forEach((url) => URL.revokeObjectURL(url));
@@ -122,23 +161,12 @@ export function TempCatalogPrint({
     }
   }
 
-  if (!open)
-    return (
-      <Button
-        variant="outline"
-        disabled={disabled || rows.length === 0}
-        onClick={() => {
-          setOpen(true);
-          void generate(false);
-        }}
-      >
-        Generate printable cards
-      </Button>
-    );
-
   return (
     <section
-      className="flex w-full min-w-0 flex-col gap-4"
+      ref={preview}
+      tabIndex={-1}
+      className="mt-4 flex w-full min-w-0 scroll-mt-4 flex-col gap-4 border-t pt-4 outline-none"
+      id="playground-print"
       aria-label="Printable cards"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -147,12 +175,7 @@ export function TempCatalogPrint({
           variant="ghost"
           size="icon"
           aria-label="Close printable cards"
-          onClick={() => {
-            cancel();
-            clearResult();
-            setError(null);
-            setOpen(false);
-          }}
+          onClick={onClose}
         >
           <X aria-hidden="true" />
         </Button>

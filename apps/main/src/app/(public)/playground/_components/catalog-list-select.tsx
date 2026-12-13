@@ -17,7 +17,7 @@ import {
   CommandGroup,
   CommandEmpty,
 } from "@/components/ui/command";
-import { CATALOG_IMPORT_BATCH_LIST_LIMIT } from "@/lib/catalog-import-rows";
+import { MAX_LISTS_PER_PLAYGROUND_FLOWER } from "../_lib/temp-list";
 import { cn } from "@/lib/utils";
 
 export interface CatalogListSelectProps {
@@ -61,7 +61,7 @@ export function CatalogListSelect({
     listKey(name).includes(listKey(search)),
   );
   const atLimit =
-    multiple && selectedKeys.size >= CATALOG_IMPORT_BATCH_LIST_LIMIT;
+    multiple && selectedKeys.size >= MAX_LISTS_PER_PLAYGROUND_FLOWER;
   const canCreate =
     !atLimit &&
     title.length > 0 &&

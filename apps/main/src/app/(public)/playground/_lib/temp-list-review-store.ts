@@ -1,6 +1,6 @@
 "use client";
 
-import type { CatalogInputDraft } from "@/lib/catalog-input";
+import type { CatalogInputDraft } from "./catalog-input";
 import { tempListingSchema, type TempImportIssue } from "./temp-list";
 import type { TempReviewRow } from "./temp-list-review";
 

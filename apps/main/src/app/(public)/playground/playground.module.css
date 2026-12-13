@@ -1,0 +1,80 @@
+/* Keep the garden colors local to the public workspace. */
+.workspace {
+  --primary: #234b35;
+  --primary-foreground: #fff;
+  --background: #fff;
+  --foreground: #142118;
+  --muted: #e9eee6;
+  --muted-foreground: #516153;
+  --accent: #e3eddf;
+  --accent-foreground: #183d28;
+  --secondary: #eaf0e5;
+  --secondary-foreground: #234b35;
+  --input: #bac8ba;
+  --border: #d4dfd1;
+  --ring: #386448;
+  width: 100%;
+  padding-bottom: calc(2rem + env(safe-area-inset-bottom));
+}
+
+.workspace :where(button:not(:disabled), summary) {
+  cursor: pointer;
+}
+
+.workspace .listing {
+  min-width: 0;
+  box-shadow: none;
+}
+
+@media (width < 40rem) {
+  .workspace .listing {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: calc(3 * var(--spacing));
+    padding: calc(3 * var(--spacing));
+  }
+
+  .listing > [data-slot="catalog-listing-card-media"] {
+    grid-row: span 2;
+    width: clamp(4.5rem, 24vw, 7.5rem);
+    align-self: start;
+    overflow: hidden;
+    border-radius: var(--radius);
+  }
+}
+
+.workspace .reviewTable {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.workspace .inlineField {
+  min-height: 0;
+  border: 0;
+  border-bottom: 1px solid var(--ring);
+  border-radius: 0;
+  padding: var(--spacing) calc(2 * var(--spacing));
+  box-shadow: none;
+}
+
+.workspace .inlineField[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+
+.workspace .inlineField[type="number"] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (width < 40rem) {
+  .workspace .reviewRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) calc(10 * var(--spacing));
+    gap: calc(3 * var(--spacing)) calc(2 * var(--spacing));
+    padding: calc(3 * var(--spacing));
+  }
+
+  .workspace .reviewRow > td {
+    padding: 0;
+  }
+}

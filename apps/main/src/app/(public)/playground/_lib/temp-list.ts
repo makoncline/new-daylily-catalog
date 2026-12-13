@@ -1,22 +1,18 @@
 import { z } from "zod";
 import { listingFormSchema } from "@/types/schemas/listing";
 import {
-  MAX_CULTIVAR_MATCH_NAME_LENGTH,
   CATALOG_LISTING_HEADERS,
-  createCatalogListingCells,
   normalizeCatalogListNames,
   parsePriceValue,
-  type CatalogImportPreparedListing,
+} from "./temp-list-values";
+import {
   type CultivarMatchCandidate,
   type CultivarNameMatchResult,
   type ParsedSpreadsheet,
 } from "@/lib/catalog-importer";
 import type { CatalogSearchListingRow } from "@/components/public-catalog-search/public-catalog-search-columns";
-import {
-  getCultivarImage,
-  getCultivarTraitSummary,
-} from "@/lib/catalog-presentation";
-import { CATALOG_IMPORT_BATCH_LIST_LIMIT } from "@/lib/catalog-import-rows";
+import { getCultivarImage } from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
+import { CATALOG_IMPORT_MATCH_BATCH_SIZE } from "@/config/catalog-importer";
 import { requestCultivarMatches } from "@/lib/catalog-importer-match-client";
 
 export const TEMP_TEXT_CARD_COLORS = {
@@ -48,6 +44,14 @@ export const TEMP_LIST_CULTIVAR_HEADERS = [
 
 export const TEMP_LIST_STORAGE_KEY = "daylily-catalog:temp-list";
 export const MAX_TEMP_LISTINGS = 5_000;
+export const MAX_LISTS_PER_PLAYGROUND_FLOWER = 100;
+const MAX_CULTIVAR_MATCH_NAME_LENGTH = 160;
+
+export function catalogCapacityMessage(remaining: number) {
+  if (remaining === 0) return "Your catalog is full.";
+  return `Room for ${remaining.toLocaleString("en-US")} more ${remaining === 1 ? "flower" : "flowers"}. The limit is ${MAX_TEMP_LISTINGS.toLocaleString("en-US")}.`;
+}
+
 export const tempListingSchema = z.object({
   id: z.string(),
   name: listingFormSchema.shape.title.unwrap(),
@@ -83,8 +87,8 @@ export const tempListingInputSchema = tempListingSchema.extend({
         .max(200, "Use 200 characters or fewer for each list name."),
     )
     .max(
-      CATALOG_IMPORT_BATCH_LIST_LIMIT,
-      `Use ${CATALOG_IMPORT_BATCH_LIST_LIMIT} lists or fewer for each row.`,
+      MAX_LISTS_PER_PLAYGROUND_FLOWER,
+      `Use ${MAX_LISTS_PER_PLAYGROUND_FLOWER} lists or fewer for each row.`,
     )
     .optional(),
 });
@@ -178,6 +182,7 @@ export interface TempInputBatch {
   preserveNames?: boolean;
 }
 export interface TempPreviewRow extends CatalogSearchListingRow {
+  lists: Array<{ id: string; title: string }>;
   listing: TempListing;
   match: CultivarMatchCandidate | null;
 }
@@ -206,6 +211,49 @@ export function createTempListing(name: string): TempListing {
   };
 }
 
+async function requestMatchBatches({
+  names,
+  cultivarReferenceIds,
+  includeCandidates,
+  signal,
+}: {
+  cultivarReferenceIds: Array<string | null>;
+  includeCandidates: boolean;
+  names: string[];
+  signal?: AbortSignal;
+}) {
+  const results: CultivarNameMatchResult[] = [];
+  for (let offset = 0; offset < names.length; ) {
+    let end = offset;
+    let characters = 0;
+    while (
+      end < names.length &&
+      end - offset < CATALOG_IMPORT_MATCH_BATCH_SIZE &&
+      characters + names[end]!.length <= 30_000
+    ) {
+      characters += names[end]!.length;
+      end++;
+    }
+    if (end === offset)
+      throw new Error("A name is too long to check. Shorten it and retry.");
+    signal?.throwIfAborted();
+    const chunk = await requestCultivarMatches({
+      names: names.slice(offset, end),
+      cultivarReferenceIds: cultivarReferenceIds.slice(offset, end),
+      includeCandidates,
+      signal,
+    });
+    if (chunk.length !== end - offset) {
+      throw new Error(
+        "The name check returned incomplete results. Select Check names to retry.",
+      );
+    }
+    results.push(...chunk);
+    offset = end;
+  }
+  return results;
+}
+
 export async function matchTempListings(
   listings: TempListing[],
   {
@@ -227,7 +275,7 @@ export async function matchTempListings(
           listing.name.length <= MAX_CULTIVAR_MATCH_NAME_LENGTH),
     );
   const results = queries.length
-    ? await requestCultivarMatches({
+    ? await requestMatchBatches({
         names: queries.map(({ listing }) =>
           listing.cultivarReferenceId ? "Linked cultivar" : listing.name,
         ),
@@ -257,7 +305,12 @@ export function getTempDescription(
 ) {
   return (
     listing.description ||
-    (match ? getCultivarTraitSummary(match).join(" · ") : "")
+    [
+      match?.bloomSizeIn ? `${match.bloomSizeIn}″ bloom` : null,
+      match?.scapeHeightIn ? `${match.scapeHeightIn}″ tall` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ")
   );
 }
 
@@ -294,19 +347,6 @@ export function toTempPreviewRow(
   };
 }
 
-function prepareTempCatalogListing(
-  listing: TempListing,
-): CatalogImportPreparedListing {
-  return {
-    title: listing.name,
-    cultivarReferenceId: listing.cultivarReferenceId,
-    price: listing.price,
-    description: listing.description || null,
-    privateNote: listing.privateNote || null,
-    lists: normalizeCatalogListNames(listing.lists ?? []),
-  };
-}
-
 export function createTempListSpreadsheet(
   rows: TempPreviewRow[],
 ): ParsedSpreadsheet {
@@ -326,10 +366,15 @@ export function createTempListSpreadsheet(
           [
             ...CATALOG_LISTING_HEADERS,
             ...TEMP_LIST_CULTIVAR_HEADERS,
+            "Lists",
             ...extraLabels.map((label) => `Imported: ${label}`),
           ],
           ...rows.map(({ listing, match }) => [
-            ...createCatalogListingCells(prepareTempCatalogListing(listing)),
+            listing.name,
+            listing.price,
+            listing.description || null,
+            listing.privateNote || null,
+            listing.cultivarReferenceId,
             match?.displayName ?? null,
             match?.hybridizer ?? null,
             match?.year ?? null,
@@ -349,6 +394,7 @@ export function createTempListSpreadsheet(
             match?.sculptedTypes ?? null,
             match?.awardNames ?? null,
             match?.flowerShow ?? null,
+            normalizeCatalogListNames(listing.lists ?? []).join("\n"),
             ...extraLabels.map(
               (label) =>
                 listing.extraFields?.find((field) => field.label === label)
