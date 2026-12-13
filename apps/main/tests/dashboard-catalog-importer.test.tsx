@@ -214,12 +214,8 @@ describe("DashboardCatalogImporter", () => {
     ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Import listings" }));
 
-    await waitFor(() => {
-      expect(mocks.importRows).toHaveBeenCalledTimes(1);
-    });
-
     expect(
-      screen.getByRole("heading", { name: "101 listings remain" }),
+      await screen.findByRole("heading", { name: "101 listings remain" }),
     ).toBeVisible();
     expect(screen.getByText("100 listings imported")).toBeVisible();
     expect(screen.getByText("101 listings remain.")).toBeVisible();
@@ -228,8 +224,9 @@ describe("DashboardCatalogImporter", () => {
     ).toBeVisible();
     expect(screen.getByText("100 of 100 selected.")).toBeVisible();
     expect(
-      screen.getByRole("button", { name: "Import 100 listings" }),
-    ).toBeVisible();
+      await screen.findByRole("button", { name: "Import 100 listings" }),
+    ).toBeEnabled();
+    expect(mocks.importRows).toHaveBeenCalledTimes(1);
   });
 
   it("records the completed catalog after the final database write", async () => {
