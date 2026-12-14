@@ -40,7 +40,7 @@ export function PublicShell({ children, mainClassName }: PublicShellProps) {
         id="main-content"
         className={cn(
           "w-full flex-1 scroll-mt-4 [&_[id]]:scroll-mt-4",
-          pathname === "/catalog-importer"
+          pathname === "/catalog-importer" || pathname === "/playground"
             ? "flex flex-col overflow-visible"
             : "overflow-hidden",
           overlapsHero && "-mt-16 lg:-mt-20",

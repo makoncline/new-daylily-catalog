@@ -98,6 +98,9 @@ describe("dashboardV2.userProfile slug namespace", () => {
     ).resolves.toEqual({
       available: false,
     });
+    await expect(caller.checkSlug({ slug: "playground" })).resolves.toEqual({
+      available: false,
+    });
     await expect(caller.checkSlug({ slug: "temp-list" })).resolves.toEqual({
       available: false,
     });

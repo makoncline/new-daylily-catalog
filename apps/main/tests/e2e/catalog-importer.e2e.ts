@@ -527,9 +527,10 @@ test("temp spreadsheet becomes a named list with its original values @local", as
     const file = await download;
     const filePath = await file.path();
     if (!filePath) throw new Error("Expected a downloaded spreadsheet.");
-    await page
-      .getByRole("link", { name: "Open importer", exact: true })
-      .click();
+    await expect(page.locator('main a[href="/dashboard/imports"]')).toHaveCount(
+      0,
+    );
+    await page.goto("/catalog-importer");
     await page.locator('input[type="file"]').setInputFiles({
       name: file.suggestedFilename(),
       mimeType:

@@ -10,7 +10,7 @@ import { createSpreadsheetCsv } from "@/lib/catalog-importer";
 export const MAX_CATALOG_IMPORT_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_CATALOG_IMPORT_ROWS_PER_SHEET = 5_000;
 
-function parseCsv(text: string): SpreadsheetCell[][] {
+function parseCsv(text: string, strict: boolean): SpreadsheetCell[][] {
   const rows: SpreadsheetCell[][] = [];
   let row: SpreadsheetCell[] = [];
   let cell = "";
@@ -50,6 +50,11 @@ function parseCsv(text: string): SpreadsheetCell[][] {
     cell += character;
   }
 
+  if (strict && inQuotes) {
+    throw new Error(
+      "This CSV has an unclosed quote. Close the quoted cell in your spreadsheet and upload the file again.",
+    );
+  }
   if (cell.length > 0 || row.length > 0) {
     row.push(cell);
     rows.push(row);
@@ -72,8 +77,8 @@ function trimEmptyTrailingRows(rows: SpreadsheetCell[][]) {
   return rows.slice(0, lastPopulatedIndex + 1);
 }
 
-function assertSheetSize(sheet: SpreadsheetSheet) {
-  if (sheet.rows.length > MAX_CATALOG_IMPORT_ROWS_PER_SHEET) {
+function assertSheetSize(sheet: SpreadsheetSheet, rowCount: number) {
+  if (rowCount > MAX_CATALOG_IMPORT_ROWS_PER_SHEET) {
     throw new Error(
       `${sheet.name} has more than ${MAX_CATALOG_IMPORT_ROWS_PER_SHEET.toLocaleString()} rows. Split the file into smaller sheets and try again.`,
     );
@@ -82,6 +87,10 @@ function assertSheetSize(sheet: SpreadsheetSheet) {
 
 export async function parseCatalogImportFile(
   file: File,
+  {
+    strictCsv = false,
+    countRows = (sheet: SpreadsheetSheet) => sheet.rows.length,
+  } = {},
 ): Promise<ParsedSpreadsheet> {
   if (file.size > MAX_CATALOG_IMPORT_FILE_BYTES) {
     throw new Error("Choose a spreadsheet smaller than 10 MB.");
@@ -94,7 +103,7 @@ export async function parseCatalogImportFile(
     sheets = [
       {
         name: "CSV",
-        rows: trimEmptyTrailingRows(parseCsv(await file.text())),
+        rows: trimEmptyTrailingRows(parseCsv(await file.text(), strictCsv)),
       },
     ];
   } else if (extension === "xlsx") {
@@ -115,7 +124,7 @@ export async function parseCatalogImportFile(
   }
 
   for (const sheet of sheets) {
-    assertSheetSize(sheet);
+    assertSheetSize(sheet, countRows(sheet));
   }
 
   return {

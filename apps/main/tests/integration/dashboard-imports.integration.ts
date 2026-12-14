@@ -1,8 +1,7 @@
 import path from "node:path";
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
 import { promisify } from "node:util";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { PrismaLibSql } from "@prisma/adapter-libsql";
 import { PrismaClient } from "@prisma/client";
 import type { Page } from "@playwright/test";
@@ -761,12 +760,9 @@ test("public preparation restores an interrupted match and clear rejects its lat
   page,
 }) => {
   test.setTimeout(90_000);
-  const candidateDirectory = path.resolve(".tmp/search");
-  const preservedDirectory = path.resolve(
-    `tests/.tmp/imports-search-${process.pid}`,
-  );
-  const hadCandidate = existsSync(candidateDirectory);
-  if (hadCandidate) await rename(candidateDirectory, preservedDirectory);
+  const candidateDirectory = process.env.INTEGRATION_SEARCH_DIRECTORY;
+  if (!candidateDirectory)
+    throw new Error("Run with the isolated integration runner.");
   const attempts = [0, 1, 2].map(() => ({
     started: deferred(),
     held: deferred(),
@@ -925,6 +921,5 @@ test("public preparation restores an interrupted match and clear rejects its lat
     for (const attempt of attempts) attempt.held.resolve();
     await page.unrouteAll({ behavior: "wait" });
     await rm(candidateDirectory, { recursive: true, force: true });
-    if (hadCandidate) await rename(preservedDirectory, candidateDirectory);
   }
 });

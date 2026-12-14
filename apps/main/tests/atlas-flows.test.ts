@@ -36,6 +36,7 @@ describe("Atlas flow contract", () => {
       expect.arrayContaining([
         "public-catalog",
         "cultivar-search",
+        "playground",
         "catalog-importer",
         "dashboard-catalog-importer",
         "onboarding-membership",
@@ -76,6 +77,7 @@ describe("Atlas flow contract", () => {
   });
 
   it.each([
+    ["playground", ["temp-list-input"]],
     ["dashboard-catalog-importer", ["dashboard-imports"]],
     ["profile-management", ["profile-workflow"]],
     ["listing-management", ["editor-save", "surface-history"]],

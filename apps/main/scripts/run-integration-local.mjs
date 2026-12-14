@@ -31,6 +31,7 @@ const databasePath = path.join(
   `integration-${runId}.sqlite`,
 );
 const databaseUrl = `file:${databasePath}`;
+const searchDirectory = path.join(appRoot, "tests", ".tmp", `search-${runId}`);
 const runtimeFlagsPath =
   process.env.RUNTIME_FEATURE_FLAGS_PATH ??
   path.join(appRoot, "tests", ".tmp", `integration-flags-${runId}.json`);
@@ -47,6 +48,7 @@ const integrationEnv = {
   APP_BASE_URL: appBaseUrl,
   INTEGRATION_PROVIDER_URL: providerUrl,
   DATABASE_URL: databaseUrl,
+  INTEGRATION_SEARCH_DIRECTORY: searchDirectory,
   RUNTIME_FEATURE_FLAGS_PATH: runtimeFlagsPath,
   DAYLILY_TRUST_PROXY_IP: "false",
   DAYLILY_MCP_OAUTH_CLIENT_ID: "integration-oauth-client",
@@ -144,6 +146,7 @@ try {
   console.error(error);
 } finally {
   removeIntegrationDatabaseFiles(databaseUrl);
+  fs.rmSync(searchDirectory, { recursive: true, force: true });
   if (!process.env.RUNTIME_FEATURE_FLAGS_PATH)
     fs.rmSync(runtimeFlagsPath, { force: true });
   if (evidence?.finish(exitCode, forwardedSignal)) {

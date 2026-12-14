@@ -21,6 +21,10 @@ const cultivarState = stateFor(
   "tests/atlas/cultivar-search.atlas.ts",
   "cultivar-search",
 );
+const playgroundState = stateFor(
+  "tests/atlas/playground.atlas.ts",
+  "playground",
+);
 const importerState = stateFor(
   "tests/atlas/catalog-importer.atlas.ts",
   "catalog-importer",
@@ -373,6 +377,177 @@ export const ATLAS_FLOWS = [
             "Mobile cultivar detail",
             "The canonical cultivar page at the phone-width mobile size.",
             "/cultivar/coffee-frenzy",
+          ),
+        ],
+      },
+    ],
+  },
+  {
+    id: "playground",
+    audience: "public",
+    title: "Daylily Catalog Playground",
+    description:
+      "Build and edit a catalog in the browser without an account. Download a spreadsheet or print catalog cards. This workspace is separate from onboarding.",
+    implementation: {
+      entryPoints: [
+        {
+          label: "Unlisted workspace for direct and temp-list visits",
+          path: "src/app/(public)/playground/page.tsx",
+        },
+        {
+          label: "Browser-only workspace and catalog changes",
+          path: "src/app/(public)/playground/_components/temp-list-client.tsx",
+        },
+        {
+          label: "Optional sample catalog with real cultivar links",
+          path: "src/app/(public)/playground/_components/playground-examples.tsx",
+        },
+        {
+          label: "Cultivar search, duplicate feedback and unlinked additions",
+          path: "src/app/(public)/playground/_components/temp-list-cultivar-search.tsx",
+        },
+        {
+          label: "Spreadsheet download and reset",
+          path: "src/app/(public)/playground/_components/temp-list-preview.tsx",
+        },
+        {
+          label: "Printable cards preview and generation",
+          path: "src/app/(public)/playground/_components/temp-catalog-print.tsx",
+        },
+        {
+          label: "Unfinished import storage",
+          path: "src/app/(public)/playground/_lib/temp-list-review-store.ts",
+        },
+        {
+          label: "Inline temp-list fields",
+          path: "src/app/(public)/playground/_components/catalog-inline-field.tsx",
+        },
+        {
+          label: "Local list picker",
+          path: "src/app/(public)/playground/_components/catalog-list-select.tsx",
+        },
+        {
+          label: "Shared dashboard table composition",
+          path: "src/app/(public)/playground/_components/temp-list-columns.tsx",
+        },
+        {
+          label: "Playground listing editor and local save",
+          path: "src/app/(public)/playground/_components/temp-list-editor.tsx",
+        },
+        {
+          label: "Listing name field used by Playground and the dashboard",
+          path: "src/components/forms/listing-details-fields.tsx",
+        },
+        {
+          label: "Dashboard CSV headers for list names",
+          path: "src/app/dashboard/listings/_lib/dashboard-listings-export.ts",
+        },
+        {
+          label: "Playground cultivar link panel",
+          path: "src/app/(public)/playground/_components/ahs-listing-link-panel.tsx",
+        },
+        {
+          label: "Cultivar details and image preview",
+          path: "src/components/ahs-listing-display.tsx",
+        },
+        {
+          label: "Review matching and duplicate rules",
+          path: "src/app/(public)/playground/_lib/temp-list-review.ts",
+        },
+        {
+          label: "Editable review rows",
+          path: "src/app/(public)/playground/_components/temp-list-review-rows.tsx",
+        },
+        {
+          label: "Batch review",
+          path: "src/app/(public)/playground/_components/temp-list-verify.tsx",
+        },
+        {
+          label: "Input choices",
+          path: "src/app/(public)/playground/_components/temp-list-input.tsx",
+        },
+        {
+          label: "Spreadsheet input",
+          path: "src/app/(public)/playground/_components/temp-list-spreadsheet-input.tsx",
+        },
+        {
+          label: "Spreadsheet rows",
+          path: "src/app/(public)/playground/_lib/temp-list-spreadsheet.ts",
+        },
+        {
+          label: "Playground price, list and column rules",
+          path: "src/app/(public)/playground/_lib/temp-list-values.ts",
+        },
+      ],
+      invariants: [
+        "Only /temp-list redirects to /playground. Keep the workspace out of navigation and the sitemap. Mark it noindex. Do not change onboarding drafts or account data.",
+        "Read the original browser list. Save edits and unfinished reviews locally. Keep failed additions available for retry. Block writes to unreadable storage until explicit reset. Never overwrite a different tab’s newer save.",
+        "Limit new additions to 5,000 rows. Match in batches of at most 250. Preserve restored rows above the limit. Undo restores removed IDs once.",
+        "Only exact matches link automatically. Keep sale names, donor details and extra columns. Skip repeated names on paste and exact duplicate spreadsheet rows. Keep invalid and unresolved entries for review.",
+        "Ask how to read commas in dashboard list names before checking the sheet. Keep the choice on reload. Preserve commas in Playground downloads.",
+        "Keep the active editor mounted when matches arrive. On phones, show cards first unless the grower chose a view. Keep Save Changes in reach.",
+        "Download the full catalog, including private notes, with the original importer’s first six columns. Print only the filtered rows. After download, explain how to reopen the file. Never start checkout.",
+      ],
+    },
+    tests: {
+      unit: [],
+      integration: [
+        testRef("integration", "tests/catalog-importer-file.test.ts"),
+        testRef("integration", "tests/catalog-importer.test.ts"),
+        testRef("integration", "tests/temp-list.test.ts"),
+        testRef("integration", "tests/temp-list-input.test.tsx"),
+        testRef("integration", "tests/temp-list-store.test.tsx"),
+        fullAppIntegrationRef(
+          "tests/integration/temp-list-input.integration.ts",
+        ),
+      ],
+      e2e: [],
+    },
+    steps: [
+      {
+        title: "Enter cultivar names",
+        states: [
+          playgroundState(
+            "playground-input",
+            "Playground input",
+            "Try a flower, add all examples, paste names, or upload a spreadsheet. The workspace stays separate from the live catalog.",
+            "/playground",
+          ),
+        ],
+      },
+      {
+        title: "Review the names",
+        states: [
+          playgroundState(
+            "playground-review",
+            "Name review",
+            "Check the matches and decide whether to keep unlinked names.",
+            "/playground",
+            false,
+          ),
+        ],
+      },
+      {
+        title: "Preview the saved catalog",
+        states: [
+          playgroundState(
+            "playground-catalog",
+            "Saved catalog",
+            "Preview linked and unlinked listings as cards.",
+            "/playground",
+            false,
+          ),
+        ],
+      },
+      {
+        title: "Download the catalog",
+        states: [
+          playgroundState(
+            "playground-download",
+            "Spreadsheet download",
+            "Download the spreadsheet and reopen it from Upload file.",
+            "/playground",
+            false,
           ),
         ],
       },

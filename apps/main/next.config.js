@@ -71,6 +71,11 @@ const config = {
         destination: "/sitemap.xml",
         permanent: true,
       },
+      {
+        source: "/temp-list",
+        destination: "/playground",
+        permanent: false,
+      },
     ];
   },
 
