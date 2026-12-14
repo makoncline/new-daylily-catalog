@@ -435,6 +435,14 @@ export const ATLAS_FLOWS = [
           path: "src/app/(public)/playground/_components/temp-list-editor.tsx",
         },
         {
+          label: "Listing name field used by Playground and the dashboard",
+          path: "src/components/forms/listing-details-fields.tsx",
+        },
+        {
+          label: "Dashboard CSV headers for list names",
+          path: "src/app/dashboard/listings/_lib/dashboard-listings-export.ts",
+        },
+        {
           label: "Playground cultivar link panel",
           path: "src/app/(public)/playground/_components/ahs-listing-link-panel.tsx",
         },
@@ -476,6 +484,7 @@ export const ATLAS_FLOWS = [
         "Read the original browser list. Save edits and unfinished reviews locally. Keep failed additions available for retry. Block writes to unreadable storage until explicit reset. Never overwrite a different tab’s newer save.",
         "Limit new additions to 5,000 rows. Match in batches of at most 250. Preserve restored rows above the limit. Undo restores removed IDs once.",
         "Only exact matches link automatically. Keep sale names, donor details and extra columns. Skip repeated names on paste and exact duplicate spreadsheet rows. Keep invalid and unresolved entries for review.",
+        "Ask how to read commas in dashboard list names before checking the sheet. Keep the choice on reload. Preserve commas in Playground downloads.",
         "Keep the active editor mounted when matches arrive. On phones, show cards first unless the grower chose a view. Keep Save Changes in reach.",
         "Download the full catalog, including private notes, with the original importer’s first six columns. Print only the filtered rows. After download, explain how to reopen the file. Never start checkout.",
       ],

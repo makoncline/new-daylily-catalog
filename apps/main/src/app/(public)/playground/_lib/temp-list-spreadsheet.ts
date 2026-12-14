@@ -1,3 +1,4 @@
+import { DASHBOARD_LISTINGS_EXPORT_HEADERS } from "@/app/dashboard/listings/_lib/dashboard-listings-export";
 import {
   cellToText,
   suggestColumnMapping,
@@ -56,10 +57,34 @@ export function isTempListExport(columns: { label: string }[]) {
   return isCatalogListingSpreadsheet(columns.map(({ label }) => label));
 }
 
+export function dashboardListExample(
+  sheet: SpreadsheetSheet,
+  header: number | null,
+  lists: number | null,
+) {
+  if (
+    header === null ||
+    lists !== DASHBOARD_LISTINGS_EXPORT_HEADERS.indexOf("Lists")
+  )
+    return;
+  const headers = sheet.rows[header];
+  if (
+    !DASHBOARD_LISTINGS_EXPORT_HEADERS.every(
+      (label, i) => headers?.[i] === label,
+    )
+  )
+    return;
+  for (let i = header + 1; i < sheet.rows.length; i++) {
+    const value = cellToText(sheet.rows[i]?.[lists]);
+    if (value.includes(", ")) return value;
+  }
+}
+
 export function readTempListSheet(
   sheet: SpreadsheetSheet,
   header: number | null,
   mapping: TempColumnMapping,
+  splitCommas = false,
 ): TempInputBatch {
   if (mapping.title === null)
     throw new Error("Choose the column with cultivar names.");
@@ -93,7 +118,9 @@ export function readTempListSheet(
             ? null
             : cellToText(row[mapping.cultivarReferenceId]) || null,
         lists:
-          listsColumn === null ? [] : parseCatalogListNames(row[listsColumn]),
+          listsColumn === null
+            ? []
+            : parseCatalogListNames(row[listsColumn], splitCommas),
         description:
           mapping.description === null
             ? ""

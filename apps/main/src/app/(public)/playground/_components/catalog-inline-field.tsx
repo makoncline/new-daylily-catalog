@@ -1,18 +1,16 @@
 "use client";
 
-import styles from "../playground.module.css";
 import { useId, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn, formatPrice } from "@/lib/utils";
-import { listingFormSchema } from "@/types/schemas/listing";
 
 export interface CatalogInlineFieldProps {
   value: string;
   label: string;
   emptyLabel?: string;
   field: "title" | "price" | "description" | "privateNote";
-  onSave: (value: string) => boolean;
+  onSave: (value: string) => string | null;
   disabled?: boolean;
   className?: string;
 }
@@ -38,27 +36,9 @@ export function CatalogInlineField({
 
   function commit(restoreFocus = false) {
     if (cancelRef.current) return;
-    const next = field === "title" ? draft.trim() : draft;
-    const candidate = numeric ? (next.trim() ? Number(next) : null) : next;
-    const schema =
-      field === "title"
-        ? listingFormSchema.shape.title.unwrap().max(200)
-        : multiline
-          ? listingFormSchema.shape.description.unwrap().unwrap().max(10_000)
-          : listingFormSchema.shape.price;
-    const parsed = schema.safeParse(candidate);
-    if (!parsed.success) {
-      setError(
-        numeric
-          ? Number.isFinite(candidate)
-            ? "Use 0 or more."
-            : "Enter a number."
-          : (parsed.error.issues[0]?.message ?? "Check this value."),
-      );
-      return;
-    }
-    if (next !== value && !onSave(next)) {
-      setError("Could not save this change. Try again.");
+    const failure = draft !== value ? onSave(draft) : null;
+    if (failure) {
+      setError(failure);
       return;
     }
     setError(null);
@@ -108,6 +88,7 @@ export function CatalogInlineField({
   }
 
   const props = {
+    "data-slot": "catalog-inline-field",
     "aria-label": label,
     "aria-invalid": Boolean(error),
     "aria-describedby": error ? errorId : undefined,
@@ -144,15 +125,10 @@ export function CatalogInlineField({
   return (
     <div className={cn("flex flex-col gap-0.5", width, className)}>
       {multiline ? (
-        <Textarea
-          {...props}
-          rows={2}
-          className={cn(styles.inlineField, "h-12 resize-none")}
-        />
+        <Textarea {...props} rows={2} className="h-12 resize-none" />
       ) : (
         <Input
           {...props}
-          className={styles.inlineField}
           type={numeric ? "number" : "text"}
           inputMode={numeric ? "decimal" : undefined}
           min={numeric ? 0 : undefined}

@@ -111,8 +111,11 @@ function isReviewDraft(value: unknown): value is TempReviewDraft {
     !isRecord(value.sheet.mapping)
   )
     return false;
-  const { workbook, index, header, mapping } = value.sheet;
+  const { workbook, index, header, mapping, listSeparator } = value.sheet;
   return (
+    (listSeparator === undefined ||
+      listSeparator === "comma" ||
+      listSeparator === "newline") &&
     typeof workbook.fileName === "string" &&
     Array.isArray(workbook.sheets) &&
     Number.isInteger(index) &&

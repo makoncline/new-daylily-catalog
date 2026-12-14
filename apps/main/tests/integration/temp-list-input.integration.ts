@@ -6,6 +6,8 @@ import type { Page } from "@playwright/test";
 import { PrismaLibSql } from "@prisma/adapter-libsql";
 import { PrismaClient } from "@prisma/client";
 import { expect, test } from "./fixtures";
+import { DASHBOARD_LISTINGS_EXPORT_HEADERS } from "@/app/dashboard/listings/_lib/dashboard-listings-export";
+import { createSpreadsheetCsv } from "@/lib/catalog-importer";
 
 import {
   checkPlaygroundCsv,
@@ -139,6 +141,13 @@ test("a visitor can try real flowers, edit a card and avoid adding a second copy
   const price = page.getByRole("spinbutton", {
     name: "Price for Happy Returns",
   });
+  await price.fill("-1");
+  await price.press("Enter");
+  await expect(price).toHaveAccessibleDescription("Use 0 or more.");
+  expect(await savedListings(page)).toMatchObject([
+    { price: null },
+    { price: null },
+  ]);
   await price.fill("12.50");
   await price.press("Enter");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -147,6 +156,11 @@ test("a visitor can try real flowers, edit a card and avoid adding a second copy
     .click();
   const save = page.getByRole("button", { name: "Save Changes", exact: true });
   await expect(save).toBeInViewport({ ratio: 1 });
+  const name = page.getByRole("textbox", { name: "Name", exact: true });
+  await name.fill("a".repeat(201));
+  await save.click();
+  await expect(name).toHaveAccessibleDescription(/Use 200 characters or fewer/);
+  await name.fill("Happy Returns");
   await page.getByLabel("Description", { exact: true }).fill("Two fans");
   await save.click();
   await expect(page.getByText("Two fans", { exact: true })).toBeVisible();
@@ -310,8 +324,15 @@ test("spreadsheet preserves donor rows, quantities and multiline notes through r
     {
       sheet: "Sale",
       data: [
-        ["Name", "Price", "Quantity", "Donor", "Private note"],
-        ["Integration Bloom", 12.5, 3, "Garden A", "Keep separate\nBed 2"],
+        ["Name", "Price", "Quantity", "Donor", "Private note", "Lists"],
+        [
+          "Integration Bloom",
+          12.5,
+          3,
+          "Garden A",
+          "Keep separate\nBed 2",
+          "Front, display\nSale",
+        ],
         ["Integration Bloom", 8, 2, "Garden B", "Other donor"],
       ],
     },
@@ -346,6 +367,7 @@ test("spreadsheet preserves donor rows, quantities and multiline notes through r
       name: "Integration Bloom",
       price: 12.5,
       privateNote: "Keep separate\nBed 2",
+      lists: ["Front, display", "Sale"],
       extraFields: [
         { label: "Quantity", value: "3" },
         { label: "Donor", value: "Garden A" },
@@ -445,6 +467,7 @@ test("spreadsheet preserves donor rows, quantities and multiline notes through r
       name: "Integration Bloom",
       price: 12.5,
       privateNote: "Keep separate\nBed 2",
+      lists: ["Front, display", "Sale"],
       extraFields: [
         { label: "Quantity", value: "3" },
         { label: "Donor", value: "Garden A" },
@@ -494,6 +517,52 @@ test("invalid input is kept for correction without adding partial rows", async (
   ]);
 });
 
+test("members can separate dashboard lists or keep a comma in a list name", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  async function upload(name: string) {
+    await page.getByRole("tab", { name: "Upload file" }).click();
+    const csv = createSpreadsheetCsv([
+      [...DASHBOARD_LISTINGS_EXPORT_HEADERS],
+      [name, 0, "", "Bed 1", "", "", "", 0, "Favorites, Spring Sale"],
+    ]);
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "listings.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(csv),
+    });
+  }
+  await upload("Garden seedling");
+  const check = page.getByRole("button", { name: "Check names", exact: true });
+  const split = page.getByRole("radio", { name: "Separate lists at commas" });
+  await expect(split).toBeVisible();
+  await capture(page, "dashboard-lists-phone");
+  await expect(check).toBeDisabled();
+  await page.getByRole("radio", { name: "Keep commas in list names" }).check();
+  await check.click();
+  const add = page.getByRole("button", { name: "Add ready", exact: true });
+  await add.click();
+  expect(await savedListings(page)).toMatchObject([
+    { lists: ["Favorites, Spring Sale"] },
+  ]);
+  await upload("Second seedling");
+  await split.check();
+  await page.reload();
+  await expect(split).toBeChecked();
+  await check.click();
+  await add.click();
+  expect(await savedListings(page)).toMatchObject([
+    { lists: ["Favorites, Spring Sale"] },
+    {
+      name: "Second seedling",
+      lists: ["Favorites", "Spring Sale"],
+      price: 0,
+      privateNote: "Bed 1",
+    },
+  ]);
+});
+
 test("spreadsheet match choices keep sale names, notes and extra fields in the local catalog", async ({
   page,
 }) => {
@@ -502,7 +571,7 @@ test("spreadsheet match choices keep sale names, notes and extra fields in the l
     name: "sizes.csv",
     mimeType: "text/csv",
     buffer: Buffer.from(
-      "Name,Price,Notes,Donor\nIntegration Bloom double fan,20,North bed,Garden A\nIntegration Bloom single fan,10,South bed,Garden B",
+      "Name,Price,Notes,Donor\nIntegration Bloom double fan,20.50,North bed,Garden A\nIntegration Bloom single fan,10,South bed,Garden B",
     ),
   });
   await expect(
@@ -513,6 +582,7 @@ test("spreadsheet match choices keep sale names, notes and extra fields in the l
     name: "Potential matches",
     exact: true,
   });
+  await expect(potential.getByText("$20.50", { exact: false })).toBeVisible();
   await expect(
     potential.getByText("North bed", { exact: false }),
   ).toBeVisible();
@@ -528,7 +598,7 @@ test("spreadsheet match choices keep sale names, notes and extra fields in the l
   expect(await savedListings(page)).toMatchObject([
     {
       name: "Integration Bloom double fan",
-      price: 20,
+      price: 20.5,
       privateNote: "North bed",
       cultivarReferenceId: "integration-cultivar-reference",
       extraFields: [{ label: "Donor", value: "Garden A" }],

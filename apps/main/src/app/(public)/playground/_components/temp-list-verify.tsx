@@ -36,7 +36,7 @@ function listingFields(listing: TempListing) {
     },
     { label: "Description", value: listing.description },
     { label: "Private note", value: listing.privateNote },
-    { label: "Lists", value: (listing.lists ?? []).join(", ") },
+    { label: "Lists", value: (listing.lists ?? []).join("\n") },
     ...(listing.extraFields ?? []),
   ].filter(({ value }) => value.trim());
 }

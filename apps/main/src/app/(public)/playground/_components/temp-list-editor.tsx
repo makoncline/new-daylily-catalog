@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useForm, useWatch } from "react-hook-form";
 import { ArrowLeft, ChevronsUpDown, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
-import { Input } from "@/components/ui/input";
+import { ListingNameField } from "@/components/forms/listing-details-fields";
 import { Textarea } from "@/components/ui/textarea";
 import { useAutoResizeTextArea } from "@/hooks/use-auto-resize-textarea";
 import {
@@ -42,7 +42,11 @@ import {
   getCandidateAhsDisplayListing,
   getCultivarImage,
 } from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
-import { tempListingInputSchema, type TempListing } from "../_lib/temp-list";
+import {
+  MAX_LISTS_PER_PLAYGROUND_FLOWER,
+  tempListingInputSchema,
+  type TempListing,
+} from "../_lib/temp-list";
 import { toCultivarRouteSegment } from "@/lib/utils/cultivar-utils";
 
 export function TempListEditor({
@@ -141,21 +145,7 @@ export function TempListEditor({
         })}
       >
         <FieldGroup>
-          <Field data-invalid={Boolean(form.formState.errors.title)}>
-            <FieldLabel htmlFor="temp-title">Name</FieldLabel>
-            <Input
-              id="temp-title"
-              {...form.register("title")}
-              aria-invalid={Boolean(form.formState.errors.title)}
-              aria-describedby={
-                form.formState.errors.title ? "temp-title-error" : undefined
-              }
-            />
-            <FieldError
-              id="temp-title-error"
-              errors={[form.formState.errors.title]}
-            />
-          </Field>
+          <ListingNameField form={form} disabled={false} />
           <Field data-invalid={Boolean(form.formState.errors.price)}>
             <FieldLabel htmlFor="temp-price">Price</FieldLabel>
             <InputGroup>
@@ -230,6 +220,7 @@ export function TempListEditor({
           <Field>
             <FieldTitle>Lists</FieldTitle>
             <CatalogListSelect
+              maxSelected={MAX_LISTS_PER_PLAYGROUND_FLOWER}
               inline={false}
               label="Lists"
               options={[

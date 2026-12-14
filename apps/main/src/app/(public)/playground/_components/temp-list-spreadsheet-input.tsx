@@ -6,11 +6,13 @@ import { FileUp } from "lucide-react";
 import { detectTempHeader, countTempSheetRows } from "../_lib/temp-list-values";
 import { useDropzone } from "react-dropzone";
 import { Button } from "@/components/ui/button";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Field,
   FieldError,
   FieldGroup,
   FieldLabel,
+  FieldTitle,
 } from "@/components/ui/field";
 import {
   Select,
@@ -33,6 +35,7 @@ import {
   type TempInputBatch,
 } from "../_lib/temp-list";
 import {
+  dashboardListExample,
   getTempSheetColumns,
   isTempListExport,
   readTempListSheet,
@@ -88,6 +91,9 @@ export function TempListSpreadsheetInput({
   const dataRows = sheet?.rows.slice((header ?? -1) + 1) ?? [];
   const sourceColumns = sheet ? getTempSheetColumns(sheet, header) : [];
   const exported = isTempListExport(sourceColumns);
+  const listExample =
+    sheet && mapping && dashboardListExample(sheet, header, mapping.lists);
+  const needsListChoice = Boolean(listExample && !sheetDraft?.listSeparator);
   const columns = sourceColumns
     .filter(
       ({ label }) =>
@@ -172,10 +178,15 @@ export function TempListSpreadsheetInput({
   });
 
   async function addSheet() {
-    if (!sheet || !mapping || busy) return;
+    if (!sheet || !mapping || busy || needsListChoice) return;
     setError(null);
     try {
-      const batch = readTempListSheet(sheet, header, mapping);
+      const batch = readTempListSheet(
+        sheet,
+        header,
+        mapping,
+        Boolean(listExample && sheetDraft?.listSeparator === "comma"),
+      );
       const count = batch.listings.length + (batch.issues?.length ?? 0);
       if (!count) throw new Error("There are no named entries in this sheet.");
       if (count > remaining) throw new Error(catalogCapacityMessage(remaining));
@@ -356,6 +367,37 @@ export function TempListSpreadsheetInput({
               ))}
             </TableBody>
           </Table>
+          {listExample && sheetDraft ? (
+            <Field>
+              <FieldTitle id={inputId}>
+                How should we read the Lists column?
+              </FieldTitle>
+              <p className="text-muted-foreground text-sm wrap-anywhere">
+                “{listExample}” could mean one list or several. Your choice
+                applies to all rows.
+              </p>
+              <RadioGroup
+                className="gap-0"
+                aria-labelledby={inputId}
+                value={sheetDraft.listSeparator ?? ""}
+                disabled={busy}
+                onValueChange={(value) => {
+                  if (value !== "comma" && value !== "newline") return;
+                  onSourceChange();
+                  onSheetChange({ ...sheetDraft, listSeparator: value });
+                }}
+              >
+                <FieldLabel className="min-h-11 w-full cursor-pointer items-center">
+                  <RadioGroupItem value="comma" />
+                  Separate lists at commas
+                </FieldLabel>
+                <FieldLabel className="min-h-11 w-full cursor-pointer items-center">
+                  <RadioGroupItem value="newline" />
+                  Keep commas in list names
+                </FieldLabel>
+              </RadioGroup>
+            </Field>
+          ) : null}
           {columns.some(({ field }) => field === "extra") ? (
             <p className="text-muted-foreground text-sm">
               “Download only” keeps the column in your spreadsheet without
@@ -364,7 +406,9 @@ export function TempListSpreadsheetInput({
           ) : null}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <Button
-              disabled={busy || Boolean(mappingHelp ?? capacityError)}
+              disabled={
+                busy || needsListChoice || Boolean(mappingHelp ?? capacityError)
+              }
               onClick={() => void addSheet()}
             >
               {checking ? "Checking…" : reading ? "Reading…" : "Check names"}
@@ -375,7 +419,7 @@ export function TempListSpreadsheetInput({
               className="text-muted-foreground text-sm"
             >
               {mappingHelp ??
-                (capacityError
+                (capacityError || needsListChoice
                   ? null
                   : `${rowCount} ${rowCount === 1 ? "row" : "rows"} ready to check`)}
             </p>

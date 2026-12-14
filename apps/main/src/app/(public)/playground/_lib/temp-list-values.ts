@@ -28,8 +28,13 @@ export function normalizeCatalogListNames(names: readonly string[]) {
   return [...namesByKey.values()];
 }
 
-export function parseCatalogListNames(value: SpreadsheetCell | undefined) {
-  return normalizeCatalogListNames(String(value ?? "").split(/\r\n|\n|\r/));
+export function parseCatalogListNames(
+  value: SpreadsheetCell | undefined,
+  splitCommas: boolean,
+) {
+  return normalizeCatalogListNames(
+    String(value ?? "").split(splitCommas ? /, |[\r\n]/ : /[\r\n]/),
+  );
 }
 
 export function isCatalogListingSpreadsheet(

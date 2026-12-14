@@ -48,7 +48,7 @@
   border-radius: var(--radius-md);
 }
 
-.workspace .inlineField {
+.workspace [data-slot="catalog-inline-field"] {
   min-height: 0;
   border: 0;
   border-bottom: 1px solid var(--ring);
@@ -57,11 +57,11 @@
   box-shadow: none;
 }
 
-.workspace .inlineField[aria-invalid="true"] {
+.workspace [data-slot="catalog-inline-field"][aria-invalid="true"] {
   border-color: var(--destructive);
 }
 
-.workspace .inlineField[type="number"] {
+.workspace [data-slot="catalog-inline-field"][type="number"] {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }

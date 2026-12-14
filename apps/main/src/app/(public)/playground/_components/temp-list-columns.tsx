@@ -12,14 +12,21 @@ import { DataTableColumnHeader, TooltipCell } from "@/components/data-table";
 import { TableImagePreview } from "@/components/data-table/table-image-preview";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { CatalogInlineField } from "./catalog-inline-field";
+import {
+  CatalogInlineField,
+  type CatalogInlineFieldProps,
+} from "./catalog-inline-field";
 import { CatalogListSelect } from "./catalog-list-select";
 import { createPublicCatalogSearchColumns } from "@/components/public-catalog-search/public-catalog-search-columns";
 import { buildPublicCatalogSearchColumnNames } from "@/components/public-catalog-search/public-catalog-search-registry";
 import { matchesTextContains } from "@/components/public-catalog-search/public-catalog-search-filter-utils";
 import { getCultivarImage } from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
-import { formatPrice } from "@/lib/utils";
-import type { TempListing, TempPreviewRow } from "../_lib/temp-list";
+import {
+  MAX_LISTS_PER_PLAYGROUND_FLOWER,
+  tempListingInputSchema,
+  type TempListing,
+  type TempPreviewRow,
+} from "../_lib/temp-list";
 
 export const tempListColumnNames: Record<string, string> = {
   ...buildPublicCatalogSearchColumnNames(),
@@ -41,6 +48,32 @@ export const tempListVisibleColumns = [
   "color",
   "actions",
 ];
+
+export function getTempInlineFieldProps(
+  listing: TempListing,
+  field: CatalogInlineFieldProps["field"],
+  onUpdate: (listing: TempListing) => boolean,
+): CatalogInlineFieldProps {
+  const key = field === "title" ? "name" : field;
+  return {
+    field,
+    label: `${tempListColumnNames[field]} for ${listing.name}`,
+    value: String(listing[key] ?? ""),
+    onSave(input) {
+      const value =
+        key === "price" ? (input.trim() ? Number(input) : null) : input;
+      const parsed = tempListingInputSchema.shape[key].safeParse(value);
+      if (!parsed.success) {
+        if (key === "price")
+          return Number.isFinite(value) ? "Use 0 or more." : "Enter a number.";
+        return parsed.error.issues[0]?.message ?? "Check this value.";
+      }
+      return onUpdate({ ...listing, [key]: parsed.data })
+        ? null
+        : "Could not save this change. Try again.";
+    },
+  };
+}
 
 export function getTempListColumns(
   onUpdate: (listing: TempListing) => boolean,
@@ -64,6 +97,7 @@ export function getTempListColumns(
         if (column.id === "lists")
           return (
             <CatalogListSelect
+              maxSelected={MAX_LISTS_PER_PLAYGROUND_FLOWER}
               options={lists}
               values={listing.lists ?? []}
               label={`Lists for ${listing.name}`}
@@ -75,27 +109,12 @@ export function getTempListColumns(
           column.id === "description" ||
           column.id === "price"
         ) {
-          const key = column.id === "title" ? "name" : column.id;
           return (
             <div className="flex flex-col">
               <CatalogInlineField
-                value={
-                  typeof value === "string" || typeof value === "number"
-                    ? String(value)
-                    : ""
-                }
-                label={`${tempListColumnNames[column.id]} for ${listing.name}`}
-                field={column.id}
-                onSave={(value) =>
-                  key === "price"
-                    ? onUpdate({
-                        ...listing,
-                        price: value.trim() ? Number(value) : null,
-                      })
-                    : onUpdate({ ...listing, [key]: value })
-                }
+                {...getTempInlineFieldProps(listing, column.id, onUpdate)}
               />
-              {key === "name" &&
+              {column.id === "title" &&
               row.original.match &&
               listing.name !== row.original.match.displayName ? (
                 <div className="text-muted-foreground flex w-48 cursor-default items-center gap-1 px-2 text-xs">
@@ -134,17 +153,13 @@ export function getTempListColumns(
           >
             <TooltipCell
               content={
-                value == null
-                  ? null
-                  : column.id === "price" && typeof value === "number"
-                    ? formatPrice(value)
-                    : typeof value === "string" || typeof value === "number"
-                      ? String(value)
-                      : typeof value === "boolean"
-                        ? value
-                          ? "Yes"
-                          : "No"
-                        : null
+                typeof value === "string" || typeof value === "number"
+                  ? String(value)
+                  : typeof value === "boolean"
+                    ? value
+                      ? "Yes"
+                      : "No"
+                    : null
               }
               lines={2}
               className="cursor-default text-sm leading-5 whitespace-normal"
@@ -211,12 +226,11 @@ export function getTempListColumns(
     ),
     cell: ({ row }) => (
       <CatalogInlineField
-        value={row.original.listing.privateNote}
-        label={`Private notes for ${row.original.listing.name}`}
-        field="privateNote"
-        onSave={(privateNote) =>
-          onUpdate({ ...row.original.listing, privateNote })
-        }
+        {...getTempInlineFieldProps(
+          row.original.listing,
+          "privateNote",
+          onUpdate,
+        )}
       />
     ),
     filterFn: (row, id, value) => matchesTextContains(row.getValue(id), value),

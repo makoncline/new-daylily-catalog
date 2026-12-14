@@ -7,6 +7,7 @@ export interface CatalogSpreadsheetInput {
   workbook: ParsedSpreadsheet;
   index: number;
   header: number | null;
+  listSeparator?: "comma" | "newline";
   mapping: CatalogColumnMapping & { lists: number | null };
 }
 

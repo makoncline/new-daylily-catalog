@@ -17,7 +17,6 @@ import {
   CommandGroup,
   CommandEmpty,
 } from "@/components/ui/command";
-import { MAX_LISTS_PER_PLAYGROUND_FLOWER } from "../_lib/temp-list";
 import { cn } from "@/lib/utils";
 
 export interface CatalogListSelectProps {
@@ -25,6 +24,7 @@ export interface CatalogListSelectProps {
   values: string[];
   onChange: (values: string[]) => void;
   label?: string;
+  maxSelected?: number;
   multiple?: boolean;
   inline?: boolean;
   disabled?: boolean;
@@ -39,6 +39,7 @@ export function CatalogListSelect({
   values,
   onChange,
   label = "Lists",
+  maxSelected,
   multiple = true,
   inline = true,
   disabled = false,
@@ -61,7 +62,7 @@ export function CatalogListSelect({
     listKey(name).includes(listKey(search)),
   );
   const atLimit =
-    multiple && selectedKeys.size >= MAX_LISTS_PER_PLAYGROUND_FLOWER;
+    multiple && maxSelected !== undefined && selectedKeys.size >= maxSelected;
   const canCreate =
     !atLimit &&
     title.length > 0 &&

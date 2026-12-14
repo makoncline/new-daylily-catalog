@@ -62,6 +62,7 @@ import {
 import { DataTableLayout } from "@/components/data-table/data-table-layout";
 import {
   getTempListActions,
+  getTempInlineFieldProps,
   getTempListColumns,
   tempListColumnNames,
   tempListVisibleColumns,
@@ -561,18 +562,10 @@ export function TempListPreview({
                   >
                     <div className="relative z-20">
                       <CatalogInlineField
-                        field="price"
-                        label={`Price for ${listing.name}`}
+                        {...getTempInlineFieldProps(listing, "price", onUpdate)}
                         emptyLabel="Add price"
                         disabled={busy}
-                        value={listing.price?.toString() ?? ""}
                         className="bg-muted rounded-lg text-center font-medium"
-                        onSave={(value) =>
-                          onUpdate({
-                            ...listing,
-                            price: value.trim() ? Number(value) : null,
-                          })
-                        }
                       />
                     </div>
                     <span className="text-primary flex items-center gap-1.5 text-sm font-medium">

@@ -2,6 +2,7 @@
 
 import styles from "../playground.module.css";
 import { X } from "lucide-react";
+import { formatPrice } from "@/lib/utils";
 import { getCandidateMeta } from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
 import { CultivarOption } from "./cultivar-option";
 import { Button } from "@/components/ui/button";
@@ -89,7 +90,7 @@ function MatchRow({
         </form>
         <p className="text-muted-foreground mt-2 text-sm whitespace-pre-wrap">
           {[
-            row.listing.price === null ? "" : `$${row.listing.price}`,
+            row.listing.price === null ? "" : formatPrice(row.listing.price),
             row.listing.description,
             row.listing.privateNote,
             ...(row.listing.extraFields ?? [])
