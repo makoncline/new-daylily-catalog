@@ -622,6 +622,44 @@ export const dashboardDbListingRouter = createTRPCRouter({
       });
     }),
 
+  setVisibility: protectedProcedure
+    .input(
+      z.object({
+        status: z.literal("HIDDEN").nullable(),
+        rows: z
+          .array(
+            z.object({ id: z.string().min(1), expectedUpdatedAt: z.int() }),
+          )
+          .min(1),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const versions = Object.fromEntries(
+        input.rows.map(({ id, expectedUpdatedAt }) => [id, expectedUpdatedAt]),
+      );
+      const updatedAt = input.rows.reduce(
+        (latest, row) => Math.max(latest, row.expectedUpdatedAt + 1),
+        Date.now(),
+      );
+
+      return ctx.db.$transaction(async (tx) => {
+        // One JSON parameter keeps large selections within SQLite's variable and expression limits.
+        const changed = await tx.$executeRaw`
+          UPDATE "Listing" SET "status" = ${input.status}, "updatedAt" = ${updatedAt}
+          WHERE "userId" = ${ctx.user.id}
+            AND ("id", "updatedAt") IN (SELECT key, value FROM json_each(${JSON.stringify(versions)}))
+        `;
+        if (changed !== input.rows.length) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "A listing changed. No visibility changes were saved. Refresh your catalog and try again.",
+          });
+        }
+        return { status: input.status, updatedAt: new Date(updatedAt) };
+      });
+    }),
+
   update: protectedProcedure
     .input(
       z.object({

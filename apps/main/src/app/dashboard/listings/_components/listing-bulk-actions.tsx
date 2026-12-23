@@ -63,8 +63,10 @@ export function ListingBulkActions({
   viewingSelected: boolean;
   onViewSelected: () => void;
 }) {
-  const { updateListing, deleteListing, addListingToList } = useDashboardDb();
+  const { setListingVisibility, deleteListing, addListingToList } =
+    useDashboardDb();
   const selected = table.getSelectedRowModel().rows;
+  const matches = table.getFilteredRowModel().rows;
   const hiddenCount =
     selected.length - table.getFilteredSelectedRowModel().rows.length;
   const [request, setRequest] = useState<{
@@ -83,19 +85,31 @@ export function ListingBulkActions({
         if (!request || (request.action === "Add to list" && !targetList))
           return;
         table.firstPage();
+        if (request.action === "Hide" || request.action === "Publish") {
+          const status = request.action === "Hide" ? "HIDDEN" : null;
+          const rows = request.rows
+            .filter((row) => row.status !== status)
+            .map((row) => ({
+              id: row.id,
+              expectedUpdatedAt: row.updatedAt.getTime(),
+            }));
+          if (rows.length) await setListingVisibility({ status, rows });
+          table.resetRowSelection();
+          const result = actions[request.action].result;
+          toast.success(
+            rows.length
+              ? `${rows.length} listing${rows.length === 1 ? "" : "s"} ${result}`
+              : `All selected listings are already ${result}.`,
+          );
+          return;
+        }
         let confirmed = 0;
         try {
           for (const row of request.rows) {
             if (request.action === "Add to list") {
               await addListingToList({ listId, listingId: row.id });
-            } else if (request.action === "Delete") {
-              await deleteListing({ id: row.id });
             } else {
-              await updateListing({
-                id: row.id,
-                expectedUpdatedAt: row.updatedAt.toISOString(),
-                data: { status: request.action === "Hide" ? "HIDDEN" : null },
-              });
+              await deleteListing({ id: row.id });
             }
             confirmed++;
             setCompleted(confirmed);
@@ -139,6 +153,22 @@ export function ListingBulkActions({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
+        {!viewingSelected &&
+          table.getPageCount() > 1 &&
+          !table.getIsAllRowsSelected() && (
+            <Button
+              size="sm"
+              variant="link"
+              disabled={isPending}
+              onClick={() =>
+                table.setRowSelection(
+                  Object.fromEntries(matches.map(({ id }) => [id, true])),
+                )
+              }
+            >
+              Select all {matches.length.toLocaleString()} matching listings
+            </Button>
+          )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -197,7 +227,9 @@ export function ListingBulkActions({
       </div>
       {isPending ? (
         <span role="status">
-          {completed} of {request?.rows.length} changes confirmed…
+          {request?.action === "Hide" || request?.action === "Publish"
+            ? "Saving visibility…"
+            : `${completed} of ${request?.rows.length} changes confirmed…`}
         </span>
       ) : hiddenCount > 0 ? (
         <p className="text-muted-foreground text-sm">

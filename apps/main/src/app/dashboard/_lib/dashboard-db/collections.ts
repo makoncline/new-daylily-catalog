@@ -200,6 +200,14 @@ function createSession(userId: string, getToken: GetSessionToken) {
         () => client.dashboardV2.listing.update.mutate(draft),
         (row) => listings.utils.writeUpsert(row),
       ),
+    setListingVisibility: (draft: Input["listing"]["setVisibility"]) =>
+      command(
+        () => client.dashboardV2.listing.setVisibility.mutate(draft),
+        (result) =>
+          listings.utils.writeUpdate(
+            draft.rows.map(({ id }) => ({ id, ...result })),
+          ),
+      ),
     deleteListing: (draft: Input["listing"]["delete"]) =>
       command(
         () => client.dashboardV2.listing.delete.mutate(draft),
