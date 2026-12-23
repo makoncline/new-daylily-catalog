@@ -2,6 +2,10 @@
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TRPCInternalContext } from "@/server/api/trpc";
+import {
+  createLocalE2ECheckoutSession,
+  LOCAL_E2E_CHECKOUT_EMAIL,
+} from "@/server/catalog-importer/local-checkout";
 import { withTempAppDb } from "@/lib/test-utils/app-test-db";
 import {
   CATALOG_IMPORTER_ENTRY_SOURCE,
@@ -17,6 +21,8 @@ process.env.NEXT_PUBLIC_CLOUDFLARE_URL ??= "https://example.com";
 
 const stripeMocks = vi.hoisted(() => ({
   checkoutCreate: vi.fn(),
+  customersList: vi.fn(),
+  clerkUser: vi.fn(),
   checkoutRetrieve: vi.fn(),
   lineItemsList: vi.fn(),
   pricesList: vi.fn(),
@@ -24,7 +30,7 @@ const stripeMocks = vi.hoisted(() => ({
 }));
 
 const subscriptionMocks = vi.hoisted(() => ({
-  getStripeSubscription: vi.fn(),
+  syncStripeSubscriptionToKV: vi.fn(),
 }));
 
 const posthogMocks = vi.hoisted(() => ({
@@ -35,8 +41,13 @@ const baseUrlMocks = vi.hoisted(() => ({
   canonicalBaseUrl: "https://daylilycatalog.test",
 }));
 
+vi.mock("@/server/clerk/sync-user", () => ({
+  syncClerkUserToKV: stripeMocks.clerkUser,
+}));
+
 vi.mock("@/server/stripe/client", () => ({
   getStripeClient: () => ({
+    customers: { list: stripeMocks.customersList },
     checkout: {
       sessions: {
         create: stripeMocks.checkoutCreate,
@@ -54,7 +65,7 @@ vi.mock("@/server/stripe/client", () => ({
 }));
 
 vi.mock("@/server/stripe/sync-subscription", () => ({
-  getStripeSubscription: subscriptionMocks.getStripeSubscription,
+  syncStripeSubscriptionToKV: subscriptionMocks.syncStripeSubscriptionToKV,
 }));
 
 vi.mock("@/server/analytics/posthog-server", () => ({
@@ -63,15 +74,6 @@ vi.mock("@/server/analytics/posthog-server", () => ({
 
 vi.mock("@/lib/utils/getBaseUrl", () => ({
   getCanonicalBaseUrl: () => baseUrlMocks.canonicalBaseUrl,
-  getRequestBaseUrl: (headers?: Headers | null) => {
-    const host = headers?.get("x-forwarded-host") ?? headers?.get("host");
-    if (!host) {
-      return baseUrlMocks.canonicalBaseUrl;
-    }
-
-    const protocol = headers?.get("x-forwarded-proto") ?? "http";
-    return `${protocol}://${host}`;
-  },
 }));
 
 type CatalogImporterRouterModule =
@@ -84,10 +86,25 @@ beforeAll(async () => {
   ));
 });
 
-function createPublicCaller(db: unknown, headers = new Headers()) {
+function importerCaller(verified = true) {
+  stripeMocks.clerkUser.mockResolvedValue({
+    email: "importer@example.com",
+    emailAddresses: [
+      {
+        emailAddress: "Importer@example.com",
+        verification: { status: verified ? "verified" : "unverified" },
+      },
+    ],
+  });
   return catalogImporterRouter.createCaller({
-    db: db as TRPCInternalContext["db"],
-    headers,
+    db: {} as TRPCInternalContext["db"],
+    headers: new Headers(),
+    _authUser: {
+      id: "user-importer",
+      clerkUserId: "clerk_importer",
+      stripeCustomerId: "cus_importer",
+      clerk: { email: "old@example.com" },
+    } as unknown as TRPCInternalContext["_authUser"],
   });
 }
 
@@ -102,9 +119,10 @@ function checkoutInput() {
 describe("catalog importer checkout", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    stripeMocks.customersList.mockReturnValue([]);
     baseUrlMocks.canonicalBaseUrl = "https://daylilycatalog.test";
     delete process.env.PLAYWRIGHT_LOCAL_E2E;
-    subscriptionMocks.getStripeSubscription.mockResolvedValue({
+    subscriptionMocks.syncStripeSubscriptionToKV.mockResolvedValue({
       status: "none",
     });
 
@@ -130,77 +148,43 @@ describe("catalog importer checkout", () => {
     });
   });
 
-  it("creates an attributed Stripe-hosted importer checkout without Clerk auth", async () => {
-    const caller = createPublicCaller({ user: {} });
-
-    const result = await caller.createCheckout(checkoutInput());
-
-    expect(result.url).toBe(
-      "https://checkout.stripe.com/c/pay/cs_test_importer",
-    );
-    expect(stripeMocks.checkoutCreate).toHaveBeenCalledWith({
-      mode: "subscription",
-      line_items: [{ price: "price_test_monthly", quantity: 1 }],
-      subscription_data: {
-        metadata: {
-          billing_choice: "stripe_checkout_upsell",
-          membership_currency: "usd",
-          membership_product_id: "prod_membership",
-          source: "catalog_importer",
-          import_id: checkoutInput().importId,
-          entry_source: CATALOG_IMPORTER_ENTRY_SOURCE,
-          return_to: CATALOG_IMPORTER_RETURN_PATH,
-        },
-      },
-      success_url:
-        "https://daylilycatalog.test/catalog-importer/checkout/success?session_id={CHECKOUT_SESSION_ID}",
-      cancel_url: `https://daylilycatalog.test/catalog-importer?checkout=canceled&import_id=${checkoutInput().importId}`,
-      metadata: {
-        billing_choice: "stripe_checkout_upsell",
-        membership_currency: "usd",
-        membership_product_id: "prod_membership",
-        source: "catalog_importer",
-        import_id: checkoutInput().importId,
-        entry_source: CATALOG_IMPORTER_ENTRY_SOURCE,
-        return_to: CATALOG_IMPORTER_RETURN_PATH,
-      },
-      client_reference_id: checkoutInput().importId,
+  it("requires sign-in and a verified account email before checkout", async () => {
+    const anonymous = catalogImporterRouter.createCaller({
+      db: {} as TRPCInternalContext["db"],
+      headers: new Headers(),
+      _authUser: null,
     });
-    const payload = stripeMocks.checkoutCreate.mock.calls[0]?.[0];
-    expect(payload).not.toHaveProperty("customer_email");
-    expect(payload).not.toHaveProperty("billing_option");
-    expect(payload.subscription_data).not.toHaveProperty("trial_period_days");
+    await expect(
+      anonymous.createSignedInCheckout(checkoutInput()),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(
+      importerCaller(false).createSignedInCheckout(checkoutInput()),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(stripeMocks.checkoutCreate).not.toHaveBeenCalled();
+  });
+
+  it("takes existing members directly to their import", async () => {
+    subscriptionMocks.syncStripeSubscriptionToKV.mockResolvedValue({
+      status: "active",
+    });
+    await expect(
+      importerCaller().createSignedInCheckout(checkoutInput()),
+    ).resolves.toEqual({
+      url: "/dashboard/imports?subscriptionSynced=1",
+    });
+    expect(stripeMocks.checkoutCreate).not.toHaveBeenCalled();
   });
 
   it("rejects client-supplied Stripe price IDs", async () => {
-    const caller = createPublicCaller({ user: {} });
+    const caller = importerCaller();
 
     await expect(
-      caller.createCheckout({
+      caller.createSignedInCheckout({
         ...checkoutInput(),
         priceId: "price_client_supplied",
       } as never),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(stripeMocks.checkoutCreate).not.toHaveBeenCalled();
-  });
-
-  it("uses the localhost request origin for checkout return URLs", async () => {
-    baseUrlMocks.canonicalBaseUrl = "http://localhost:3000";
-    const caller = createPublicCaller(
-      { user: {} },
-      new Headers({ host: "localhost:3007" }),
-    );
-
-    await caller.createCheckout(checkoutInput());
-
-    expect(stripeMocks.checkoutCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        success_url:
-          "http://localhost:3007/catalog-importer/checkout/success?session_id={CHECKOUT_SESSION_ID}",
-        cancel_url:
-          "http://localhost:3007/catalog-importer?checkout=canceled&import_id=123e4567-e89b-42d3-a456-426614174000",
-      }),
-    );
   });
 
   it("claims a local checkout without creating profile or listing data", async () => {
@@ -209,15 +193,11 @@ describe("catalog importer checkout", () => {
     await withTempAppDb(async () => {
       const { db } = await import("@/server/db");
       const { createCaller } = await import("@/server/api/root");
-      const publicCaller = createCaller(async () => ({
+      const { sessionId } = await createLocalE2ECheckoutSession({
         db,
-        headers: new Headers(),
-      }));
-      const checkout =
-        await publicCaller.catalogImporter.createCheckout(checkoutInput());
-      const sessionId = new URL(checkout.url).searchParams.get("session_id");
-      expect(sessionId).toBeTruthy();
-
+        importId: checkoutInput().importId,
+        email: LOCAL_E2E_CHECKOUT_EMAIL,
+      });
       const user = await db.user.create({
         data: { clerkUserId: "clerk_importer_user" },
       });
@@ -234,19 +214,17 @@ describe("catalog importer checkout", () => {
       }));
 
       await expect(
-        authedCaller.catalogImporter.claimCheckout({ sessionId: sessionId! }),
+        authedCaller.catalogImporter.claimCheckout({ sessionId }),
       ).resolves.toEqual({ ok: true });
 
-      expect(posthogMocks.captureEvent).toHaveBeenCalledWith(
-        expect.objectContaining({
-          event: "paid_activated",
-          properties: expect.objectContaining({
-            billing_option: "annual",
-            import_id: checkoutInput().importId,
-            source: "catalog_importer",
-          }),
-        }),
-      );
+      expect(posthogMocks.captureEvent.mock.calls[0]?.[0]).toMatchObject({
+        event: "paid_activated",
+        properties: {
+          billing_option: "annual",
+          import_id: checkoutInput().importId,
+          source: "catalog_importer",
+        },
+      });
 
       const updatedUser = await db.user.findUniqueOrThrow({
         where: { id: user.id },
@@ -268,13 +246,11 @@ describe("catalog importer checkout", () => {
     await withTempAppDb(async () => {
       const { db } = await import("@/server/db");
       const { createCaller } = await import("@/server/api/root");
-      const publicCaller = createCaller(async () => ({
+      const { sessionId } = await createLocalE2ECheckoutSession({
         db,
-        headers: new Headers(),
-      }));
-      const checkout =
-        await publicCaller.catalogImporter.createCheckout(checkoutInput());
-      const sessionId = new URL(checkout.url).searchParams.get("session_id")!;
+        importId: checkoutInput().importId,
+        email: LOCAL_E2E_CHECKOUT_EMAIL,
+      });
       const user = await db.user.create({
         data: { clerkUserId: "clerk_wrong_email" },
       });
@@ -355,6 +331,9 @@ describe("catalog importer checkout", () => {
       await expect(
         caller.catalogImporter.claimCheckout({ sessionId: "cs_test_claim" }),
       ).resolves.toEqual({ ok: true });
+      expect(subscriptionMocks.syncStripeSubscriptionToKV).toHaveBeenCalledWith(
+        "cus_claimed",
+      );
       expect(posthogMocks.captureEvent).toHaveBeenCalledWith({
         distinctId: "clerk_claim_stripe_checkout",
         event: "trial_started",
@@ -387,29 +366,17 @@ describe("catalog importer checkout", () => {
   });
 
   it("creates signed-in importer checkout through its own procedure", async () => {
-    const caller = catalogImporterRouter.createCaller({
-      db: {
-        user: {
-          update: vi.fn(),
-        },
-      } as unknown as TRPCInternalContext["db"],
-      headers: new Headers(),
-      _authUser: {
-        id: "user-importer",
-        stripeCustomerId: "cus_importer",
-        clerk: { email: "importer@example.com" },
-      } as unknown as TRPCInternalContext["_authUser"],
-    });
-    const input = {
-      importId: "123e4567-e89b-42d3-a456-426614174000",
-      entrySource: CATALOG_IMPORTER_ENTRY_SOURCE,
-      returnTo: CATALOG_IMPORTER_RETURN_PATH,
-    } as const;
+    const caller = importerCaller();
+    const input = checkoutInput();
 
     await caller.createSignedInCheckout(input);
 
+    expect(stripeMocks.customersList).toHaveBeenCalledWith({
+      email: "importer@example.com",
+    });
     expect(stripeMocks.checkoutCreate).toHaveBeenCalledWith(
       expect.objectContaining({
+        customer: "cus_importer",
         cancel_url:
           "https://daylilycatalog.test/catalog-importer?checkout=canceled&import_id=123e4567-e89b-42d3-a456-426614174000",
         metadata: {

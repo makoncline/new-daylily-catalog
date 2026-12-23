@@ -18,19 +18,33 @@ process.env.NEXT_PUBLIC_CLOUDFLARE_URL ??= "https://example.com";
 
 const stripeMocks = vi.hoisted(() => ({
   customersCreate: vi.fn(),
+  customersList: vi.fn(),
   checkoutCreate: vi.fn(),
   billingPortalCreate: vi.fn(),
   pricesList: vi.fn(),
 }));
 
 const subscriptionMocks = vi.hoisted(() => ({
-  getStripeSubscription: vi.fn(),
+  syncStripeSubscriptionToKV: vi.fn(),
+}));
+
+vi.mock("@/server/clerk/sync-user", () => ({
+  syncClerkUserToKV: async () => ({
+    email: "new-user@example.com",
+    emailAddresses: [
+      {
+        emailAddress: "new-user@example.com",
+        verification: { status: "verified" },
+      },
+    ],
+  }),
 }));
 
 vi.mock("@/server/stripe/client", () => ({
   getStripeClient: () => ({
     customers: {
       create: stripeMocks.customersCreate,
+      list: stripeMocks.customersList,
     },
     checkout: {
       sessions: {
@@ -49,7 +63,7 @@ vi.mock("@/server/stripe/client", () => ({
 }));
 
 vi.mock("@/server/stripe/sync-subscription", () => ({
-  getStripeSubscription: subscriptionMocks.getStripeSubscription,
+  syncStripeSubscriptionToKV: subscriptionMocks.syncStripeSubscriptionToKV,
 }));
 
 vi.mock("@/lib/utils/getBaseUrl", () => ({
@@ -90,6 +104,7 @@ function createCaller(
     db: db as unknown as TRPCInternalContext["db"],
     _authUser: {
       id: user.id,
+      clerkUserId: user.id,
       stripeCustomerId: user.stripeCustomerId,
       clerk: {
         email: user.clerkEmail ?? "test@example.com",
@@ -102,7 +117,8 @@ function createCaller(
 describe("stripe.generateCheckout", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    subscriptionMocks.getStripeSubscription.mockResolvedValue({
+    stripeMocks.customersList.mockReturnValue([]);
+    subscriptionMocks.syncStripeSubscriptionToKV.mockResolvedValue({
       status: "none",
     });
     stripeMocks.checkoutCreate.mockResolvedValue({
@@ -138,7 +154,7 @@ describe("stripe.generateCheckout", () => {
 
     expect(stripeMocks.customersCreate).not.toHaveBeenCalled();
     expect(db.user.update).not.toHaveBeenCalled();
-    expect(subscriptionMocks.getStripeSubscription).toHaveBeenCalledWith(
+    expect(subscriptionMocks.syncStripeSubscriptionToKV).toHaveBeenCalledWith(
       "cus_existing",
     );
 
@@ -166,9 +182,9 @@ describe("stripe.generateCheckout", () => {
         cancel_url: "https://daylilycatalog.com/dashboard",
       }),
     );
-    expect(
-      stripeMocks.checkoutCreate.mock.calls[0]?.[0].subscription_data,
-    ).not.toHaveProperty("trial_period_days");
+    expect(stripeMocks.checkoutCreate.mock.calls[0]?.[0]).not.toHaveProperty(
+      "subscription_data.trial_period_days",
+    );
   });
 
   it("creates the same hosted checkout for a new Stripe customer", async () => {
@@ -215,6 +231,29 @@ describe("stripe.generateCheckout", () => {
     );
   });
 
+  it.each(["active", "past_due"])(
+    "blocks an unclaimed %s membership without linking it by email",
+    async (status) => {
+      const db = createMockDb();
+      stripeMocks.customersList.mockReturnValue([{ id: "cus_guest" }]);
+      subscriptionMocks.syncStripeSubscriptionToKV.mockResolvedValue({
+        status,
+      });
+      await expect(
+        createCaller(db, {
+          id: "user-2",
+          stripeCustomerId: null,
+        }).generateCheckout(),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(subscriptionMocks.syncStripeSubscriptionToKV).toHaveBeenCalledWith(
+        "cus_guest",
+      );
+      expect(stripeMocks.customersCreate).not.toHaveBeenCalled();
+      expect(stripeMocks.checkoutCreate).not.toHaveBeenCalled();
+      expect(db.user.update).not.toHaveBeenCalled();
+    },
+  );
+
   it("ignores untrusted request hosts when generating checkout URLs", async () => {
     const db = createMockDb();
     const caller = createCaller(
@@ -258,6 +297,7 @@ describe("stripe.generateCheckout", () => {
 describe("stripe.getPortalSession", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    stripeMocks.customersList.mockReturnValue([]);
     stripeMocks.billingPortalCreate.mockResolvedValue({
       url: "https://billing.stripe.com/p/session/test",
     });

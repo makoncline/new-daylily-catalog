@@ -1,12 +1,14 @@
 "use client";
 
-import { SignIn, useAuth } from "@clerk/nextjs";
+import { SignOutButton, useAuth } from "@clerk/nextjs";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
+import { withSubscribeSuccessSyncedParam } from "@/lib/utils/safe-redirect";
 import { api } from "@/trpc/react";
+import { CheckoutSignIn } from "../checkout-sign-in";
 import { CheckoutStatusPage } from "../checkout-status-page";
 import {
   CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
@@ -31,7 +33,7 @@ export function CheckoutSuccessPageClient({
   const { isLoaded, userId } = useAuth();
   const claimCheckout = api.catalogImporter.claimCheckout.useMutation();
   const hasStartedClaim = useRef(false);
-  const autoClaimedSessionId = useRef<string | null>(null);
+  const lastClaim = useRef<{ sessionId: string; userId: string } | null>(null);
   const activeSessionId = status?.isActive ? status.sessionId : null;
   const returnTo = status
     ? `/catalog-importer/checkout/success?session_id=${encodeURIComponent(
@@ -51,7 +53,11 @@ export function CheckoutSuccessPageClient({
       },
       {
         onSuccess: () => {
-          router.replace(CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH);
+          router.replace(
+            withSubscribeSuccessSyncedParam(
+              CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
+            ),
+          );
         },
         onError: () => {
           hasStartedClaim.current = false;
@@ -65,11 +71,14 @@ export function CheckoutSuccessPageClient({
       return;
     }
 
-    if (autoClaimedSessionId.current === activeSessionId) {
+    if (
+      lastClaim.current?.sessionId === activeSessionId &&
+      lastClaim.current.userId === userId
+    ) {
       return;
     }
 
-    autoClaimedSessionId.current = activeSessionId;
+    lastClaim.current = { sessionId: activeSessionId, userId };
     claimCheckoutAndContinue();
   }, [activeSessionId, claimCheckoutAndContinue, isLoaded, userId]);
 
@@ -101,9 +110,7 @@ export function CheckoutSuccessPageClient({
             <Link href={CATALOG_IMPORTER_RETURN_PATH}>Retry checkout</Link>
           </Button>
           <Button asChild variant="outline">
-            <Link href="mailto:support@daylilycatalog.com">
-              Contact support
-            </Link>
+            <Link href="mailto:admin@daylilycatalog.com">Contact support</Link>
           </Button>
         </div>
       </CheckoutShell>
@@ -111,6 +118,36 @@ export function CheckoutSuccessPageClient({
   }
 
   if (isLoaded && userId) {
+    const code = claimCheckout.error?.data?.code;
+    if (code === "FORBIDDEN" || code === "CONFLICT") {
+      return (
+        <CheckoutShell
+          eyebrow={
+            status.status === "trialing"
+              ? "Membership active"
+              : "Payment received"
+          }
+          title={
+            code === "CONFLICT"
+              ? "We couldn’t connect your membership"
+              : "Sign in with the email you used at checkout"
+          }
+          description={
+            code === "CONFLICT"
+              ? "This account or payment already has different billing details. Do not pay again. Switch accounts or contact support."
+              : "You signed in with a different email. Do not pay again. Switch accounts to return to this checkout and continue your import."
+          }
+        >
+          <SignOutButton redirectUrl={returnTo}>
+            <Button type="button">Switch accounts</Button>
+          </SignOutButton>
+          <Button asChild variant="outline">
+            <Link href="mailto:admin@daylilycatalog.com">Contact support</Link>
+          </Button>
+        </CheckoutShell>
+      );
+    }
+
     return (
       <CheckoutShell
         eyebrow={SUBSCRIPTION_CONFIG.COPY.STATUS.ACTIVE_EYEBROW}
@@ -133,19 +170,7 @@ export function CheckoutSuccessPageClient({
     );
   }
 
-  return (
-    <CheckoutAuthShell data-testid="checkout-clerk-sign-in">
-      <SignIn
-        routing="virtual"
-        forceRedirectUrl={returnTo}
-        fallbackRedirectUrl={returnTo}
-        signUpForceRedirectUrl={returnTo}
-        signUpFallbackRedirectUrl={returnTo}
-        initialValues={{ emailAddress: status.email }}
-        withSignUp
-      />
-    </CheckoutAuthShell>
-  );
+  return <CheckoutSignIn returnTo={returnTo} paidEmail={status.email} />;
 }
 
 function CheckoutShell({
@@ -167,42 +192,5 @@ function CheckoutShell({
       testId="catalog-importer-checkout-success"
       actions={children}
     />
-  );
-}
-
-function CheckoutAuthShell({
-  children,
-  "data-testid": testId,
-}: {
-  children: React.ReactNode;
-  "data-testid"?: string;
-}) {
-  return (
-    <div
-      className="bg-muted/20"
-      data-testid="catalog-importer-checkout-success"
-    >
-      <div className="mx-auto grid w-full max-w-6xl gap-10 px-4 py-10 sm:gap-12 sm:py-16 lg:grid-cols-[minmax(0,1fr)_28rem] lg:px-8">
-        <div className="flex max-w-2xl flex-col gap-3">
-          <p className="text-xs font-semibold tracking-wide text-[#b7791f] uppercase">
-            {SUBSCRIPTION_CONFIG.COPY.STATUS.ACTIVE_EYEBROW}
-          </p>
-          <h1 className="text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-4xl">
-            Verify your email to continue.
-          </h1>
-          <p className="text-muted-foreground max-w-xl text-base leading-7">
-            Use the email from checkout. We will send your one-time login code.
-            Your spreadsheet and progress remain in this browser.
-          </p>
-        </div>
-
-        <div
-          className="w-full max-w-md lg:justify-self-end"
-          data-testid={testId}
-        >
-          {children}
-        </div>
-      </div>
-    </div>
   );
 }

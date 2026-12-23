@@ -186,7 +186,7 @@ describe("CatalogImporterWorkbench", () => {
       "ResizeObserver",
       class {
         constructor(private readonly callback: ResizeObserverCallback) {}
-        disconnect() {}
+        disconnect = vi.fn();
         observe(target: Element) {
           this.callback(
             [
@@ -201,7 +201,7 @@ describe("CatalogImporterWorkbench", () => {
             this as unknown as ResizeObserver,
           );
         }
-        unobserve() {}
+        unobserve = vi.fn();
       },
     );
     window.localStorage.clear();
@@ -1242,7 +1242,7 @@ describe("CatalogImporterWorkbench", () => {
       class {
         constructor(private readonly callback: IntersectionObserverCallback) {}
 
-        disconnect() {}
+        disconnect = vi.fn();
         observe(target: Element) {
           this.callback(
             [
@@ -1258,7 +1258,7 @@ describe("CatalogImporterWorkbench", () => {
         takeRecords() {
           return [];
         }
-        unobserve() {}
+        unobserve = vi.fn();
         root = null;
         rootMargin = "0px";
         thresholds = [0.5];
@@ -1558,9 +1558,7 @@ describe("CatalogImporterWorkbench", () => {
     expect(
       screen.queryByRole("button", { name: "Not ready for Pro? Tell us why" }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Continue to secure checkout" }),
-    ).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Sign up now" })).toHaveAttribute(
       "data-ph-capture-attribute-action",
       "start-stripe-checkout",
     );
@@ -1729,9 +1727,7 @@ describe("CatalogImporterWorkbench", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(await readCatalogImporterDraft()).toEqual(draftBeforeFeedback);
-    expect(
-      screen.getByRole("button", { name: "Continue to secure checkout" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Sign up now" })).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "Download prepared import file" }),
     ).toBeEnabled();

@@ -1,3 +1,4 @@
+import { SUBSCRIPTION_CONFIG } from "../../src/config/subscription-config";
 import { test, expect } from "./fixtures/app-fixtures";
 import { setStripeSubscriptionStatus } from "./utils/stripe";
 import { withTempE2EDb } from "../../src/lib/test-utils/e2e-db";
@@ -316,7 +317,7 @@ test.describe("dashboard setup journey @local", () => {
       });
       await expect(
         page
-          .getByText("$12.99", { exact: true })
+          .getByText(SUBSCRIPTION_CONFIG.OFFER.MONTHLY_USD, { exact: true })
           .first()
           .or(usdCurrency)
           .first(),
@@ -325,7 +326,9 @@ test.describe("dashboard setup journey @local", () => {
         await usdCurrency.click();
       }
       await expect(
-        page.getByText("$12.99", { exact: true }).first(),
+        page
+          .getByText(SUBSCRIPTION_CONFIG.OFFER.MONTHLY_USD, { exact: true })
+          .first(),
       ).toBeVisible();
       const annualBilling = page.getByRole("switch", {
         name: /annual billing/i,
@@ -334,7 +337,9 @@ test.describe("dashboard setup journey @local", () => {
       await annualBilling.click();
       await expect(annualBilling).toBeChecked();
       await expect(
-        page.getByText("$79.99", { exact: true }).first(),
+        page
+          .getByText(SUBSCRIPTION_CONFIG.OFFER.ANNUAL_USD, { exact: true })
+          .first(),
       ).toBeVisible();
       await expect(
         page.getByText("Billed annually", { exact: true }),

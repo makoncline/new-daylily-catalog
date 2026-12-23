@@ -64,9 +64,7 @@ test("feedback appears at importer finish and leaves checkout and downloads avai
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
   await expect(readyHeading).toHaveText(readySummary);
-  await expect(
-    page.getByRole("button", { name: "Continue to secure checkout" }),
-  ).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Sign up now" })).toBeEnabled();
   await expect(
     page.getByRole("button", { name: "Download prepared import file" }),
   ).toBeEnabled();

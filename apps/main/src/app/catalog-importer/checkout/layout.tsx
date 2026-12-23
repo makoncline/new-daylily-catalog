@@ -1,6 +1,10 @@
 import { AuthProviders } from "@/components/auth-providers";
 import { PublicShell } from "@/components/public-shell";
 
+export const metadata = {
+  robots: { index: false, follow: false, nocache: true },
+};
+
 export default function CatalogImporterCheckoutLayout({
   children,
 }: {

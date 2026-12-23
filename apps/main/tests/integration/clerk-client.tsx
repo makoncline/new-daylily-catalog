@@ -1,6 +1,12 @@
 "use client";
 
-import { type ReactNode, useSyncExternalStore } from "react";
+import {
+  cloneElement,
+  type ReactElement,
+  type ReactNode,
+  useSyncExternalStore,
+} from "react";
+import { importerUser } from "./importer-user";
 
 const clerkUser = {
   id: "user_integration_seller",
@@ -75,6 +81,11 @@ const otherAuth: AuthSnapshot = {
   sessionId: "session_integration_other",
   getToken: async () => "integration-session-other",
 };
+const importerAuth: AuthSnapshot = {
+  ...signedInAuth,
+  userId: importerUser.id,
+  sessionId: "session_integration_importer",
+};
 const unloadedUser: UserSnapshot = {
   isLoaded: false,
   isSignedIn: undefined,
@@ -96,6 +107,8 @@ const otherUser: UserSnapshot = {
   user: { ...clerkUser, id: "user_integration_other" },
 };
 
+const signedUpUser: UserSnapshot = { ...signedInUser, user: importerUser };
+
 export function ClerkProvider({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
@@ -108,7 +121,9 @@ export function useAuth() {
         ? anonymousAuth
         : account() === "other-member"
           ? otherAuth
-          : signedInAuth,
+          : account() === "importer"
+            ? importerAuth
+            : signedInAuth,
     () => unloadedAuth,
   );
 }
@@ -121,21 +136,51 @@ export function useUser() {
         ? anonymousUser
         : account() === "other-member"
           ? otherUser
-          : signedInUser,
+          : account() === "importer"
+            ? signedUpUser
+            : signedInUser,
     () => unloadedUser,
   );
 }
 
-export function SignOutButton({ children }: { children: ReactNode }) {
-  return <>{children}</>;
+export function SignOutButton({
+  children,
+  redirectUrl = "/",
+}: {
+  children: ReactElement<{ onClick?: () => void }>;
+  redirectUrl?: string;
+}) {
+  return cloneElement(children, {
+    onClick: () => {
+      document.cookie = "integration-auth=anonymous; path=/";
+      window.location.assign(redirectUrl);
+    },
+  });
 }
 
 export function SignInButton({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-export function SignIn() {
-  return null;
+export function SignIn({
+  withSignUp,
+  signUpForceRedirectUrl,
+}: {
+  withSignUp?: boolean;
+  signUpForceRedirectUrl?: string;
+}) {
+  if (!withSignUp || !signUpForceRedirectUrl) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        document.cookie = "integration-auth=importer; path=/";
+        window.location.assign(signUpForceRedirectUrl);
+      }}
+    >
+      Verify {importerUser.primaryEmailAddress.emailAddress}
+    </button>
+  );
 }
 
 export function UserProfile() {
