@@ -72,8 +72,19 @@ export async function createSubscriptionCheckout({
   }
 
   // Guest purchases can have a different Stripe customer. Never grant access by email alone.
-  for await (const customer of stripe.customers.list({ email })) {
+  for await (const customer of stripe.customers.list({
+    email,
+    expand: ["data.subscriptions"],
+    limit: 100,
+  })) {
     if (customer.id === stripeCustomerId) continue;
+    const { subscriptions } = customer;
+    if (
+      subscriptions &&
+      !subscriptions.has_more &&
+      subscriptions.data.length === 0
+    )
+      continue;
     const { status } = await syncStripeSubscriptionToKV(customer.id);
     if (hasActiveSubscription(status) || needsBillingAttention(status)) {
       throw new TRPCError({

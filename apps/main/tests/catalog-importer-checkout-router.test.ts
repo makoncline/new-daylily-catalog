@@ -373,6 +373,8 @@ describe("catalog importer checkout", () => {
 
     expect(stripeMocks.customersList).toHaveBeenCalledWith({
       email: "importer@example.com",
+      expand: ["data.subscriptions"],
+      limit: 100,
     });
     expect(stripeMocks.checkoutCreate).toHaveBeenCalledWith(
       expect.objectContaining({

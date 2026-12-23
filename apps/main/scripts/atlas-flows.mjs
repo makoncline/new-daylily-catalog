@@ -913,6 +913,10 @@ export const ATLAS_FLOWS = [
           path: "src/app/catalog-importer/checkout/page.tsx",
         },
         {
+          label: "Check for existing memberships before checkout",
+          path: "src/server/stripe/create-subscription-checkout.ts",
+        },
+        {
           label: "Recover existing guest payments",
           path: "src/app/catalog-importer/checkout/success/checkout-success-page-client.tsx",
         },
@@ -947,6 +951,7 @@ export const ATLAS_FLOWS = [
           "integration",
           "tests/catalog-importer-checkout-router.test.ts",
         ),
+        testRef("integration", "tests/stripe-router-generate-checkout.test.ts"),
         testRef("integration", "tests/use-pro.test.tsx"),
         fullAppIntegrationRef(
           "tests/integration/catalog-importer-checkout-provider-boundaries.integration.ts",
