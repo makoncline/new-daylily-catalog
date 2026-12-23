@@ -200,6 +200,19 @@ function createSession(userId: string, getToken: GetSessionToken) {
         () => client.dashboardV2.listing.update.mutate(draft),
         (row) => listings.utils.writeUpsert(row),
       ),
+    setListingVisibility: (draft: Input["listing"]["setVisibility"]) =>
+      command(
+        () => client.dashboardV2.listing.setVisibility.mutate(draft),
+        async ({ changedIds, status, updatedAt }) => {
+          const updates = changedIds.flatMap((id) => {
+            const current = listings.get(id);
+            return current && current.updatedAt < updatedAt
+              ? [{ id, status, updatedAt }]
+              : [];
+          });
+          if (updates.length) await listings.utils.writeUpdate(updates);
+        },
+      ),
     deleteListing: (draft: Input["listing"]["delete"]) =>
       command(
         () => client.dashboardV2.listing.delete.mutate(draft),

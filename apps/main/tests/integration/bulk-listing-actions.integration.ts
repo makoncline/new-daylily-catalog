@@ -625,7 +625,111 @@ test("seller creates a first list from bulk selection before confirming its memb
   }
 });
 
-test("a conflicting bulk save stops after the confirmed rows", async ({
+test("seller hides and publishes all matching listings across pages in one request each", async ({
+  page,
+  dashboardListings,
+}) => {
+  const prefix = "across-pages-";
+  const match = { id: { startsWith: prefix } };
+  const original = new Date("2026-01-01T00:00:00Z");
+  await withTempE2EDb(
+    async (db) => {
+      await db.listing.createMany({
+        data: Array.from({ length: 206 }, (_, index) => ({
+          id: index === 205 ? "outside-search" : prefix + index,
+          userId: "integration-user",
+          title:
+            index === 205 ? "Spring Bloom Unpriced" : `Spring Bloom ${index}`,
+          price: index === 205 ? null : 10,
+          slug: prefix + index,
+          status: index === 0 ? "HIDDEN" : null,
+          updatedAt: original,
+        })),
+      });
+    },
+    { clearFirst: false },
+  );
+
+  try {
+    await page.goto(
+      "/dashboard/listings?size=20&query=Spring%20Bloom%20Unpriced",
+    );
+    await dashboardListings.isReady();
+    await dashboardListings
+      .listingRow("Spring Bloom Unpriced")
+      .getByRole("checkbox", { name: "Select row" })
+      .check();
+    await page.getByTestId("advanced-filter-for-sale").click();
+    await dashboardListings.setGlobalSearch("Spring Bloom");
+    await expect(
+      page.getByText("Hidden by your filters: 1 selected.", { exact: true }),
+    ).toBeVisible();
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        request.url().includes("dashboardV2.listing.")
+      )
+        writes.push(new URL(request.url()).pathname);
+    });
+
+    for (const [action, selectedCount, message] of [
+      ["Hide", 21, "204 listings hidden"],
+      ["Hide", 20, "All selected listings are already hidden."],
+      ["Publish", 20, "205 listings published"],
+    ] as const) {
+      await page
+        .getByRole("checkbox", { name: "Select all on this page" })
+        .check();
+      await expect(
+        page.getByRole("button", { name: `Bulk actions (${selectedCount})` }),
+      ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Select all 205 matching listings" })
+        .click();
+      await expect(
+        page.getByRole("button", { name: "Bulk actions (205)" }),
+      ).toBeVisible();
+      await openBulkAction(page, action);
+      const dialog = page.getByRole("alertdialog");
+      await expect(dialog.getByRole("listitem")).toHaveCount(205);
+      await dialog.getByRole("button", { name: action, exact: true }).click();
+      await expect(page.getByText(message, { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: /^Bulk actions/ }),
+      ).toBeHidden();
+      expect(writes.splice(0)).toHaveLength(1);
+      await withTempE2EDb(
+        async (db) => {
+          expect(
+            await db.listing.count({
+              where: { ...match, status: action === "Hide" ? "HIDDEN" : null },
+            }),
+          ).toBe(205);
+          expect(
+            await db.listing.findUnique({ where: { id: "outside-search" } }),
+          ).toMatchObject({ status: null, updatedAt: original });
+          if (action === "Hide") {
+            expect(
+              await db.listing.findUnique({ where: { id: prefix + "0" } }),
+            ).toMatchObject({ updatedAt: original });
+          }
+        },
+        { clearFirst: false },
+      );
+    }
+  } finally {
+    await withTempE2EDb(
+      (db) =>
+        db.listing.deleteMany({
+          where: { userId: "integration-user", slug: { startsWith: prefix } },
+        }),
+      { clearFirst: false },
+    );
+  }
+});
+
+test("a stale listing that already looks hidden blocks the entire hide action", async ({
   page,
   dashboardListings,
 }) => {
@@ -637,6 +741,7 @@ test("a conflicting bulk save stops after the confirmed rows", async ({
           userId: "integration-user",
           title: `Bulk Conflict ${index}`,
           slug: `bulk-conflict-${index}`,
+          status: index === 1 ? "HIDDEN" : null,
         })),
       });
     },
@@ -654,6 +759,7 @@ test("a conflicting bulk save stops after the confirmed rows", async ({
         where: { id: "bulk-conflict-1" },
         data: {
           title: "Changed in another tab",
+          status: null,
           updatedAt: new Date(Date.now() + 1000),
         },
       });
@@ -664,14 +770,18 @@ test("a conflicting bulk save stops after the confirmed rows", async ({
     .getByRole("alertdialog")
     .getByRole("button", { name: "Hide", exact: true })
     .click();
-  await expect(page.getByText(/1 of 3 changes were confirmed/)).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: /Notifications/ })
+      .getByText(/No visibility changes were saved/),
+  ).toBeVisible();
   await page.reload();
   await dashboardListings.isReady();
   await withTempE2EDb(
     async (db) => {
       expect(
         await db.listing.findUnique({ where: { id: "bulk-conflict-0" } }),
-      ).toMatchObject({ status: "HIDDEN" });
+      ).toMatchObject({ status: null });
       expect(
         await db.listing.findUnique({ where: { id: "bulk-conflict-1" } }),
       ).toMatchObject({ status: null, title: "Changed in another tab" });

@@ -89,6 +89,84 @@ describe("member read bounds", () => {
     });
   });
 
+  it("updates a large selection in one statement and rejects mixed owners", async () => {
+    await withTempAppDb(async ({ user }) => {
+      const { createCaller } = await import("@/server/api/root");
+      const { database, events } = queryClient();
+      try {
+        const member = await database.user.findUniqueOrThrow({
+          where: { id: user.id },
+        });
+        const { listing } = createCaller({
+          db: database,
+          headers: new Headers({ "x-dashboard-member-id": user.id }),
+          _authUser: { ...member, clerk: null },
+        }).dashboardV2;
+        const other = await database.user.create({ data: {} });
+        const updatedAt = new Date();
+        const rows = Array.from({ length: 1001 }, (_, i) => ({
+          id: `bulk-${i}`,
+          expectedUpdatedAt: updatedAt.getTime(),
+        }));
+        await database.listing.createMany({
+          data: rows.map(({ id }, index) => ({
+            id,
+            title: id,
+            slug: id,
+            updatedAt,
+            userId: index === 1000 ? other.id : user.id,
+          })),
+        });
+        await expect(
+          listing.setVisibility({ rows, status: "HIDDEN" }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+        expect(
+          await database.listing.count({ where: { status: "HIDDEN" } }),
+        ).toBe(0);
+
+        const owned = rows.slice(0, 1000);
+        await expect(
+          listing.setVisibility({
+            rows: [owned[0]!, owned[0]!],
+            status: "HIDDEN",
+          }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+        events.length = 0;
+        const saved = await listing.setVisibility({
+          rows: owned,
+          status: "HIDDEN",
+        });
+        const writes = events.filter(({ query }) => /^\s*UPDATE/i.test(query));
+        expect(writes).toHaveLength(1);
+        const plan = await explain(database, writes[0]!);
+        expect(plan).toContain("Listing_userId_id_idx (userId=? AND id=?)");
+        expect(plan).not.toContain("SCAN Listing");
+        await expect(
+          listing.setVisibility({ rows: owned, status: "HIDDEN" }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+        events.length = 0;
+        const unchanged = await listing.setVisibility({
+          rows: owned.map(({ id }) => ({
+            id,
+            expectedUpdatedAt: saved.updatedAt.getTime(),
+          })),
+          status: "HIDDEN",
+        });
+        expect(unchanged.changedIds).toEqual([]);
+        expect(events.some(({ query }) => /^\s*UPDATE/i.test(query))).toBe(
+          false,
+        );
+        expect(
+          await database.listing.count({
+            where: { userId: user.id, status: "HIDDEN" },
+          }),
+        ).toBe(1000);
+      } finally {
+        await database.$disconnect();
+      }
+    });
+  });
+
   it("caps exact cultivar candidates and pages past empty windows without foreign rows", async () => {
     await withTempAppDb(async ({ user }) => {
       const { database, events } = queryClient();
