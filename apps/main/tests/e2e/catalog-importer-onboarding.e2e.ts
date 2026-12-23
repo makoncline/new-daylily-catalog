@@ -2,7 +2,6 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures/app-fixtures";
 import { deleteClerkUserByEmail, getClerkUserIdByEmail } from "./utils/clerk";
 import { withTempE2EDb } from "../../src/lib/test-utils/e2e-db";
-import { SUBSCRIPTION_CONFIG } from "../../src/config/subscription-config";
 import { mockCultivarMatches } from "./utils/catalog-importer";
 import { LOCAL_E2E_CHECKOUT_EMAIL } from "../../src/server/catalog-importer/local-checkout";
 
@@ -27,46 +26,18 @@ const MATCHED_SAMPLE_CULTIVAR_REFERENCES = MATCHED_SAMPLE_CULTIVAR_NAMES.map(
   },
 );
 
-function getPendingCheckoutCustomerId(value: string | null | undefined) {
-  if (!value) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(value) as { customerId?: unknown };
-    return typeof parsed.customerId === "string" ? parsed.customerId : null;
-  } catch {
-    return null;
-  }
-}
-
-async function cleanupLocalOnboardingState({
-  checkoutSessionId,
-  clerkUserId,
-}: {
-  checkoutSessionId: string | null;
-  clerkUserId: string | null;
-}) {
+async function cleanupLocalOnboardingState(clerkUserId: string | null) {
   await withTempE2EDb(
     async (db) => {
       await db.$transaction(async (tx) => {
-        const checkoutKey = checkoutSessionId
-          ? `catalog-importer-checkout:${checkoutSessionId}`
-          : null;
-        const pendingCheckout = checkoutKey
-          ? await tx.keyValue.findUnique({ where: { key: checkoutKey } })
-          : null;
         const user = clerkUserId
           ? await tx.user.findUnique({
               where: { clerkUserId },
               select: { id: true, stripeCustomerId: true },
             })
           : null;
-        const stripeCustomerId =
-          user?.stripeCustomerId ??
-          getPendingCheckoutCustomerId(pendingCheckout?.value);
+        const stripeCustomerId = user?.stripeCustomerId;
         const keys = [
-          checkoutKey,
           clerkUserId ? `clerk:user:${clerkUserId}` : null,
           stripeCustomerId ? `stripe:customer:${stripeCustomerId}` : null,
         ].filter((key): key is string => Boolean(key));
@@ -87,7 +58,7 @@ async function completeClerkEmailCodeFlow(page: Page, email: string) {
   const clerkPanel = page.getByTestId("checkout-clerk-sign-in");
   const emailInput = clerkPanel.getByLabel(/email/i).first();
   await expect(emailInput).toBeVisible({ timeout: 15_000 });
-  await expect(emailInput).toHaveValue(email);
+  await emailInput.fill(email);
   await clerkPanel.getByRole("button", { name: /continue/i }).click();
 
   const signUpLink = clerkPanel.getByRole("link", { name: /sign up/i });
@@ -114,7 +85,6 @@ test.describe("importer-first seller onboarding @local", () => {
     test.slow();
 
     const email = LOCAL_E2E_CHECKOUT_EMAIL;
-    let checkoutSessionId: string | null = null;
     let clerkUserId: string | null = null;
 
     await deleteClerkUserByEmail(email);
@@ -157,17 +127,17 @@ test.describe("importer-first seller onboarding @local", () => {
         page.getByRole("region", { name: "Catalog preview ready" }),
       ).toBeVisible();
 
+      await expect(page.getByText("$12.99/month or $79.99/year")).toBeVisible();
       await page
         .getByRole("button", {
-          name: SUBSCRIPTION_CONFIG.COPY.CTA.CONTINUE_TO_CHECKOUT,
+          name: "Sign up now",
         })
         .first()
         .click();
-      await expect(page).toHaveURL(
-        /\/catalog-importer\/checkout\/success\?session_id=cs_test_catalog_importer_/,
-        { timeout: 45_000 },
-      );
-      checkoutSessionId = new URL(page.url()).searchParams.get("session_id");
+      await expect(page).toHaveURL(/\/catalog-importer\/checkout\?import_id=/, {
+        timeout: 45_000,
+      });
+      await expect(page.getByText(/go straight to Stripe/)).toBeVisible();
 
       await completeClerkEmailCodeFlow(page, email);
       await expect(page).toHaveURL(/\/dashboard\/imports$/, {
@@ -239,10 +209,7 @@ test.describe("importer-first seller onboarding @local", () => {
     } finally {
       clerkUserId ??= await getClerkUserIdByEmail(email).catch(() => null);
       try {
-        await cleanupLocalOnboardingState({
-          checkoutSessionId,
-          clerkUserId,
-        });
+        await cleanupLocalOnboardingState(clerkUserId);
       } finally {
         try {
           await withTempE2EDb(

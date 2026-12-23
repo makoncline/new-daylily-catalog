@@ -1,7 +1,11 @@
 import { http, HttpResponse } from "msw";
 
 const capturedEmails = [];
-let catalogImporterImportId = "integration-catalog-import";
+const customerId = "cus_integration_checkout";
+let customerEmail = "";
+let checkoutSuccessUrl = "";
+let checkoutCancelUrl = "";
+let paid = false;
 
 function queryValues(params, prefix) {
   return [...params.entries()]
@@ -83,18 +87,69 @@ export const integrationNetworkHandlers = [
       has_more: false,
     });
   }),
+  http.delete("*/__checkout", () => {
+    customerEmail = checkoutSuccessUrl = checkoutCancelUrl = "";
+    paid = false;
+    return new HttpResponse(null, { status: 204 });
+  }),
+  http.get("*/v1/customers", () =>
+    HttpResponse.json({ object: "list", data: [], has_more: false }),
+  ),
+  http.post("*/v1/customers", async ({ request }) => {
+    const body = await request.formData();
+    customerEmail = String(body.get("email") ?? "");
+    return HttpResponse.json({
+      id: customerId,
+      object: "customer",
+      email: customerEmail,
+    });
+  }),
   http.post("*/v1/checkout/sessions", async ({ request }) => {
     const body = await request.formData();
-
-    const importId = body.get("metadata[import_id]");
-    if (typeof importId === "string" && importId.length > 0) {
-      catalogImporterImportId = importId;
+    if (!customerEmail || body.get("customer") !== customerId) {
+      return HttpResponse.json(
+        { error: "Missing checkout customer" },
+        { status: 400 },
+      );
     }
-
+    checkoutCancelUrl = String(body.get("cancel_url") ?? "");
+    checkoutSuccessUrl = String(body.get("success_url") ?? "");
     return HttpResponse.json({
-      id: "cs_test_integration_catalog_importer",
+      id: "cs_test_checkout",
       object: "checkout.session",
-      url: `${process.env.APP_BASE_URL ?? "http://localhost:3210"}/catalog-importer/checkout/success?session_id=cs_test_integration_catalog_importer`,
+      url: new URL("/checkout", request.url).href,
+    });
+  }),
+  http.get("*/checkout", () => {
+    if (!checkoutSuccessUrl) return new HttpResponse(null, { status: 404 });
+    return HttpResponse.html(
+      `<p>${customerEmail.replaceAll("<", "&lt;")}</p><form method="post"><button>Pay</button></form><a href="${checkoutCancelUrl}">Cancel</a>`,
+    );
+  }),
+  http.post("*/checkout", () => {
+    paid = true;
+    return new HttpResponse(null, {
+      status: 303,
+      headers: { Location: checkoutSuccessUrl },
+    });
+  }),
+  http.get("*/v1/subscriptions", ({ request }) => {
+    const customer = new URL(request.url).searchParams.get("customer");
+    const active =
+      (paid && customer === customerId) ||
+      customer === "cus_integration_catalog_importer";
+    return HttpResponse.json({
+      object: "list",
+      data: active
+        ? [
+            {
+              id: "sub_integration_checkout",
+              status: "active",
+              items: { data: [{ price: { id: "price_integration_monthly" } }] },
+            },
+          ]
+        : [],
+      has_more: false,
     });
   }),
   http.get("*/v1/checkout/sessions/cs_test_integration_catalog_importer", () =>
@@ -105,12 +160,12 @@ export const integrationNetworkHandlers = [
       customer: {
         id: "cus_integration_catalog_importer",
         object: "customer",
-        email: "integration-stripe-success@example.com",
+        email: "importer@example.test",
       },
       metadata: {
         billing_choice: "stripe_checkout_upsell",
         entry_source: "catalog_importer",
-        import_id: catalogImporterImportId,
+        import_id: "integration-catalog-import",
         membership_currency: "usd",
         membership_product_id: "prod_integration_membership",
         return_to: "/catalog-importer",

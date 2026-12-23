@@ -6,7 +6,15 @@ import { api } from "@/trpc/react";
 
 export function usePro() {
   const { data: subscription, isLoading } = usePersistedSubscriptionQuery();
-  const createCheckout = api.stripe.generateCheckout.useMutation();
+  const createCheckout = api.stripe.generateCheckout.useMutation({
+    onError: (error) =>
+      toast.error(
+        error.data?.code === "CONFLICT" ||
+          error.data?.code === "PRECONDITION_FAILED"
+          ? error.message
+          : "Checkout did not open. Try again.",
+      ),
+  });
 
   const subscriptionStatus = subscription?.status ?? null;
   const isPro = hasActiveSubscription(subscription?.status);
@@ -21,7 +29,6 @@ export function usePro() {
       window.location.assign(checkout.url);
     } catch {
       capturePosthogEvent("checkout_failed", analyticsProperties);
-      toast.error("Checkout did not open. Try again.");
     }
   };
 

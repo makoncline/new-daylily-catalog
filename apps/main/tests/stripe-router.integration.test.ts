@@ -14,10 +14,23 @@ const mockStripeCheckoutSessionsCreate = vi.hoisted(() => vi.fn());
 const mockStripeSubscriptionsList = vi.hoisted(() => vi.fn());
 const mockStripePricesList = vi.hoisted(() => vi.fn());
 
+vi.mock("@/server/clerk/sync-user", () => ({
+  syncClerkUserToKV: async () => ({
+    email: "new-user@example.com",
+    emailAddresses: [
+      {
+        emailAddress: "new-user@example.com",
+        verification: { status: "verified" },
+      },
+    ],
+  }),
+}));
+
 vi.mock("@/server/stripe/client", () => ({
   getStripeClient: () => ({
     customers: {
       create: mockStripeCustomersCreate,
+      list: () => [],
     },
     checkout: {
       sessions: {
@@ -45,7 +58,10 @@ async function createAuthedCaller(userId: string) {
     return {
       db,
       headers: new Headers(),
-      _authUser: user as unknown as TRPCInternalContext["_authUser"],
+      _authUser: {
+        ...user,
+        clerkUserId: "clerk_test",
+      } as unknown as TRPCInternalContext["_authUser"],
     } satisfies TRPCInternalContext;
   });
 
@@ -125,90 +141,39 @@ describe("stripe router integration", () => {
     });
   });
 
-  it("generateCheckout blocks users who already have an active subscription", async () => {
-    await withTempAppDb(async ({ user }) => {
-      const { db, caller } = await createAuthedCaller(user.id);
-
-      await db.user.update({
-        where: { id: user.id },
-        data: { stripeCustomerId: "cus_active_user" },
+  it.each(["active", "past_due"])(
+    "checks Stripe despite stale unpaid cache for %s subscriptions",
+    async (status) => {
+      await withTempAppDb(async ({ user }) => {
+        const { db, caller } = await createAuthedCaller(user.id);
+        await db.user.update({
+          where: { id: user.id },
+          data: { stripeCustomerId: "cus_existing" },
+        });
+        await db.keyValue.create({
+          data: {
+            key: "stripe:customer:cus_existing",
+            value: JSON.stringify({ status: "none" }),
+          },
+        });
+        mockStripeSubscriptionsList.mockResolvedValue({
+          data: [
+            {
+              id: "sub_existing",
+              status,
+              items: { data: [{ price: { id: "price_pro" } }] },
+            },
+          ],
+        });
+        await expect(caller.stripe.generateCheckout()).rejects.toMatchObject({
+          code: "CONFLICT",
+        });
+        expect(mockStripeCustomersCreate).not.toHaveBeenCalled();
+        expect(mockStripeCheckoutSessionsCreate).not.toHaveBeenCalled();
+        expect(mockStripeSubscriptionsList).toHaveBeenCalledTimes(1);
       });
-
-      const activeSub = {
-        subscriptionId: "sub_active",
-        status: "active",
-        priceId: "price_pro",
-        currentPeriodStart: 1700000000,
-        currentPeriodEnd: 1702592000,
-        cancelAtPeriodEnd: false,
-        paymentMethod: null,
-      };
-
-      await db.keyValue.upsert({
-        where: { key: "stripe:customer:cus_active_user" },
-        update: {
-          value: JSON.stringify(activeSub),
-        },
-        create: {
-          key: "stripe:customer:cus_active_user",
-          value: JSON.stringify(activeSub),
-        },
-      });
-
-      await expect(caller.stripe.generateCheckout()).rejects.toMatchObject({
-        code: "CONFLICT",
-      });
-
-      expect(mockStripeCustomersCreate).not.toHaveBeenCalled();
-      expect(mockStripeCheckoutSessionsCreate).not.toHaveBeenCalled();
-      expect(mockStripeSubscriptionsList).not.toHaveBeenCalled();
-    });
-  });
-
-  it("generateCheckout blocks users whose subscription needs billing attention", async () => {
-    await withTempAppDb(async ({ user }) => {
-      const { db, caller } = await createAuthedCaller(user.id);
-
-      await db.user.update({
-        where: { id: user.id },
-        data: { stripeCustomerId: "cus_past_due_user" },
-      });
-
-      const pastDueSub = {
-        subscriptionId: "sub_past_due",
-        status: "past_due",
-        priceId: "price_pro",
-        currentPeriodStart: 1700000000,
-        currentPeriodEnd: 1702592000,
-        cancelAtPeriodEnd: false,
-        paymentMethod: {
-          brand: "visa",
-          last4: "4242",
-        },
-      };
-
-      await db.keyValue.upsert({
-        where: { key: "stripe:customer:cus_past_due_user" },
-        update: {
-          value: JSON.stringify(pastDueSub),
-        },
-        create: {
-          key: "stripe:customer:cus_past_due_user",
-          value: JSON.stringify(pastDueSub),
-        },
-      });
-
-      await expect(caller.stripe.generateCheckout()).rejects.toMatchObject({
-        code: "CONFLICT",
-        message:
-          "This account already has a subscription that needs a billing update.",
-      });
-
-      expect(mockStripeCustomersCreate).not.toHaveBeenCalled();
-      expect(mockStripeCheckoutSessionsCreate).not.toHaveBeenCalled();
-      expect(mockStripeSubscriptionsList).not.toHaveBeenCalled();
-    });
-  });
+    },
+  );
 
   it("getSubscription uses Stripe's default non-canceled subscription list", async () => {
     await withTempAppDb(async ({ user }) => {

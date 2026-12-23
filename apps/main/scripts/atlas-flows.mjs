@@ -908,6 +908,14 @@ export const ATLAS_FLOWS = [
           path: "src/app/(public)/catalog-importer/_components/catalog-importer-publish-actions.tsx",
         },
         {
+          label: "Verify the account before Stripe checkout",
+          path: "src/app/catalog-importer/checkout/page.tsx",
+        },
+        {
+          label: "Recover existing guest payments",
+          path: "src/app/catalog-importer/checkout/success/checkout-success-page-client.tsx",
+        },
+        {
           label: "Optional Pro feedback",
           path: "src/components/pro-membership-feedback.tsx",
         },
@@ -919,6 +927,8 @@ export const ATLAS_FLOWS = [
       invariants: [
         "Offer feedback at the importer finish step, after the prepared catalog. Open it only on an explicit click. Keep downloads and checkout independent of the answer.",
         "Use the active PostHog API survey and existing SDK identity. Keep support available when feedback is unavailable.",
+        "Keep previews and downloads public. Start account verification only after the paid checkout action. Continue directly to account-bound Stripe checkout or skip payment for active members.",
+        "If the sign-in email differs from the checkout email, let the member switch accounts and return to the same checkout without paying again.",
       ],
     },
     tests: {

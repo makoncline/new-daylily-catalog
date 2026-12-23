@@ -1,5 +1,4 @@
 import type { Page } from "@playwright/test";
-import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
 import { captureAtlasState, expect, test } from "./atlas-test";
 
 async function mockCultivarMatches(page: Page) {
@@ -105,11 +104,9 @@ test("Download or publish", async ({ page }) => {
   ).toBeVisible();
   await expect(
     page.getByRole("button", {
-      name: SUBSCRIPTION_CONFIG.COPY.CTA.CONTINUE_TO_CHECKOUT,
+      name: "Sign up now",
     }),
   ).toBeVisible();
-  await expect(
-    page.getByText("Choose monthly or yearly securely in Stripe."),
-  ).toBeVisible();
+  await expect(page.getByText("$12.99/month or $79.99/year")).toBeVisible();
   await captureAtlasState(page, "onboarding-importer-choice");
 });

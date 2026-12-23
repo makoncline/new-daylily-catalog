@@ -13,6 +13,8 @@ export const SUBSCRIPTION_CONFIG = {
   },
   OFFER: {
     PRODUCT_NAME: "Daylily Catalog Pro",
+    MONTHLY_USD: "$12.99",
+    ANNUAL_USD: "$79.99",
   },
   COPY: {
     CTA: {

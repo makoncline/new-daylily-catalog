@@ -9,16 +9,13 @@ import {
   CATALOG_IMPORTER_RETURN_PATH,
   catalogImporterCheckoutSourceSchema,
 } from "@/lib/catalog-importer-membership";
-import { getCanonicalBaseUrl, getRequestBaseUrl } from "@/lib/utils/getBaseUrl";
+import { withSubscribeSuccessSyncedParam } from "@/lib/utils/safe-redirect";
 import { captureServerPosthogEvent } from "@/server/analytics/posthog-server";
 import type { TRPCInternalContext } from "@/server/api/trpc";
 import { getStripeClient } from "@/server/stripe/client";
 import { createSubscriptionCheckout } from "@/server/stripe/create-subscription-checkout";
-import {
-  getCheckoutSessionBillingOption,
-  getMembershipCheckoutPrice,
-  HOSTED_BILLING_CHOICE,
-} from "@/server/stripe/membership-checkout-price";
+import { getCheckoutSessionBillingOption } from "@/server/stripe/membership-checkout-price";
+import { syncStripeSubscriptionToKV } from "@/server/stripe/sync-subscription";
 import { hasActiveSubscription } from "@/server/stripe/subscription-utils";
 import {
   createLocalE2ECheckoutSession,
@@ -27,9 +24,6 @@ import {
 } from "./local-checkout";
 
 const checkoutSessionIdSchema = z.string().trim().min(1).max(255);
-
-export const catalogImporterCheckoutInputSchema =
-  catalogImporterCheckoutSourceSchema;
 
 export const signedInCatalogImporterCheckoutInputSchema =
   catalogImporterCheckoutSourceSchema;
@@ -153,101 +147,6 @@ async function getCheckoutDetails(db: PrismaClient, sessionId: string) {
   return getStripeCheckoutDetails(sessionId);
 }
 
-function isLocalBaseUrl(value: string) {
-  try {
-    const { hostname } = new URL(value);
-    return (
-      hostname === "localhost" ||
-      hostname === "127.0.0.1" ||
-      hostname === "[::1]"
-    );
-  } catch {
-    return false;
-  }
-}
-
-function getCheckoutBaseUrl(headers?: Headers | null) {
-  const canonicalBaseUrl = getCanonicalBaseUrl();
-  const requestBaseUrl = getRequestBaseUrl(headers);
-
-  if (isLocalBaseUrl(canonicalBaseUrl) && isLocalBaseUrl(requestBaseUrl)) {
-    return requestBaseUrl;
-  }
-
-  return canonicalBaseUrl;
-}
-
-export async function createCatalogImporterCheckout({
-  db,
-  headers,
-  input,
-}: {
-  db: PrismaClient;
-  headers?: Headers | null;
-  input: z.infer<typeof catalogImporterCheckoutInputSchema>;
-}) {
-  const baseUrl = getCheckoutBaseUrl(headers);
-
-  if (isLocalE2ECheckoutEnabled()) {
-    const session = await createLocalE2ECheckoutSession({
-      db,
-      importId: input.importId,
-    });
-
-    return {
-      url: `${baseUrl}/catalog-importer/checkout/success?session_id=${encodeURIComponent(
-        session.sessionId,
-      )}`,
-    };
-  }
-
-  const sourceMetadata = {
-    source: "catalog_importer",
-    import_id: input.importId,
-    entry_source: input.entrySource,
-    return_to: input.returnTo,
-  };
-  const stripe = getStripeClient();
-  const checkoutPrice = await getMembershipCheckoutPrice();
-  const session = await stripe.checkout.sessions.create({
-    mode: "subscription",
-    line_items: [
-      {
-        price: checkoutPrice.priceId,
-        quantity: 1,
-      },
-    ],
-    subscription_data: {
-      metadata: {
-        billing_choice: HOSTED_BILLING_CHOICE,
-        membership_currency: checkoutPrice.currency,
-        membership_product_id: checkoutPrice.productId,
-        ...sourceMetadata,
-      },
-    },
-    success_url: `${baseUrl}/catalog-importer/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${baseUrl}${CATALOG_IMPORTER_RETURN_PATH}?checkout=canceled&import_id=${encodeURIComponent(
-      input.importId,
-    )}`,
-    metadata: {
-      billing_choice: HOSTED_BILLING_CHOICE,
-      membership_currency: checkoutPrice.currency,
-      membership_product_id: checkoutPrice.productId,
-      ...sourceMetadata,
-    },
-    client_reference_id: input.importId,
-  });
-
-  if (!session.url) {
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: "We could not start checkout. Please try again.",
-    });
-  }
-
-  return { url: session.url };
-}
-
 export async function createSignedInCatalogImporterCheckout({
   db,
   input,
@@ -257,6 +156,23 @@ export async function createSignedInCatalogImporterCheckout({
   input: z.infer<typeof signedInCatalogImporterCheckoutInputSchema>;
   user: AuthenticatedUser;
 }) {
+  const importUrl = withSubscribeSuccessSyncedParam(
+    CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
+  );
+  if (
+    isLocalE2ECheckoutEnabled() &&
+    !user.stripeCustomerId &&
+    user.clerk?.email
+  ) {
+    await createLocalE2ECheckoutSession({
+      db,
+      importId: input.importId,
+      email: user.clerk.email,
+      userId: user.id,
+    });
+    return { url: importUrl };
+  }
+
   const metadata = {
     source: "catalog_importer",
     import_id: input.importId,
@@ -264,6 +180,7 @@ export async function createSignedInCatalogImporterCheckout({
   };
 
   return createSubscriptionCheckout({
+    activeSubscriptionPath: importUrl,
     cancelPath: `${input.returnTo}?checkout=canceled&import_id=${encodeURIComponent(
       input.importId,
     )}`,
@@ -341,6 +258,9 @@ export async function claimCatalogImporterCheckout({
       data: { stripeCustomerId: details.customerId },
     });
   }
+
+  if (!isLocalE2ECheckoutEnabled())
+    await syncStripeSubscriptionToKV(details.customerId);
 
   const activationEvent =
     details.status === "trialing"

@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { importerUser } from "./importer-user";
 
 const clerkUser = {
   id: "user_integration_seller",
@@ -23,6 +24,7 @@ const anonymousAuthResult = {
 
 function authResultForCookie(value: string | undefined) {
   if (value === "anonymous") return anonymousAuthResult;
+  if (value === "importer") return { ...authResult, userId: importerUser.id };
   return value === "other-member"
     ? { ...authResult, userId: "user_integration_other" }
     : authResult;
@@ -78,7 +80,8 @@ export async function clerkClient() {
           : { isAuthenticated: false },
     }),
     users: {
-      getUser: async () => clerkUser,
+      getUser: async (id: string) =>
+        id === importerUser.id ? importerUser : clerkUser,
     },
   };
 }

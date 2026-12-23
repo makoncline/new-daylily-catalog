@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { ArrowRight, Check, Sparkles } from "lucide-react";
 import {
   ProUpgrade,
@@ -21,12 +21,9 @@ import { Spinner } from "@/components/ui/spinner";
 import { ProMembershipFeedback } from "@/components/pro-membership-feedback";
 import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
 import {
-  createCatalogImporterCheckoutSource,
   type CatalogImporterViewerResolution,
   type CatalogImporterViewerState,
 } from "@/lib/catalog-importer-membership";
-import { capturePosthogEvent } from "@/lib/analytics/posthog";
-import { getTrpcClient } from "@/trpc/client";
 import type { CatalogImporterWorkbenchController } from "@/app/(public)/catalog-importer/_hooks/use-catalog-importer-workbench";
 
 interface CatalogImporterPublishActionsProps {
@@ -159,17 +156,28 @@ function CatalogImporterMembershipPrompt({
           </ProUpgradeFeatures>
         </ProUpgradeDetails>
         <ProUpgradeActions className="gap-2">
+          <p className="text-center text-lg font-semibold">
+            {SUBSCRIPTION_CONFIG.OFFER.MONTHLY_USD}/month or{" "}
+            {SUBSCRIPTION_CONFIG.OFFER.ANNUAL_USD}/year
+          </p>
+          <p className="text-muted-foreground text-center text-sm">
+            {viewerState === "anonymous"
+              ? "Verify your email, then choose your plan and pay in Stripe."
+              : "Choose your plan and pay in Stripe."}{" "}
+            Prices in USD.
+          </p>
           <CatalogImporterMembershipButton
             controller={controller}
             ctaId={ctaId}
-            viewerState={viewerState}
+            label={
+              viewerState === "anonymous"
+                ? "Sign up now"
+                : SUBSCRIPTION_CONFIG.COPY.CTA.CONTINUE_TO_CHECKOUT
+            }
           />
           {placement === "finish" && viewerState === "anonymous" ? (
             <CatalogImporterLoginButton controller={controller} />
           ) : null}
-          <p className="text-muted-foreground text-center text-xs">
-            Choose monthly or yearly securely in Stripe.
-          </p>
           {placement === "finish" ? <ProMembershipFeedback /> : null}
           {placement === "preview" ? (
             <Link
@@ -220,51 +228,30 @@ function CatalogImporterLoginButton({
 function CatalogImporterMembershipButton({
   controller,
   ctaId,
-  viewerState,
+  label,
 }: {
   controller: CatalogImporterWorkbenchController;
   ctaId: string;
-  viewerState: Exclude<CatalogImporterViewerState, "pro">;
+  label: string;
 }) {
+  const router = useRouter();
   const [leaving, setLeaving] = useState(false);
-  const [startError, setStartError] = useState(false);
-  const startInProgressRef = useRef(false);
 
   const openCheckout = async () => {
-    if (startInProgressRef.current) {
+    setLeaving(true);
+    await controller.flushDraft();
+    if (
+      controller.storageWarning &&
+      !window.confirm(
+        "Your progress isn’t saved. Download a copy first, or continue without saving?",
+      )
+    ) {
+      setLeaving(false);
       return;
     }
-
-    startInProgressRef.current = true;
-    setLeaving(true);
-    setStartError(false);
-    try {
-      const checkoutSource = createCatalogImporterCheckoutSource(
-        controller.projectId,
-      );
-      await controller.flushDraft();
-      const analyticsProperties = {
-        source: "catalog_importer",
-        import_id: checkoutSource.importId,
-        entry_source: checkoutSource.entrySource,
-      };
-      capturePosthogEvent("checkout_started", analyticsProperties);
-      const catalogImporter = getTrpcClient().catalogImporter;
-      const checkout =
-        viewerState === "anonymous"
-          ? await catalogImporter.createCheckout.mutate(checkoutSource)
-          : await catalogImporter.createSignedInCheckout.mutate(checkoutSource);
-      capturePosthogEvent("checkout_redirect_ready", analyticsProperties);
-      window.location.assign(checkout.url);
-    } catch {
-      startInProgressRef.current = false;
-      setLeaving(false);
-      setStartError(true);
-      capturePosthogEvent("checkout_failed", {
-        source: "catalog_importer",
-        import_id: controller.projectId,
-      });
-    }
+    router.push(
+      `/catalog-importer/checkout?import_id=${encodeURIComponent(controller.projectId)}`,
+    );
   };
 
   return (
@@ -282,13 +269,12 @@ function CatalogImporterMembershipButton({
         ) : (
           <Sparkles data-icon="inline-start" />
         )}
-        {SUBSCRIPTION_CONFIG.COPY.CTA.CONTINUE_TO_CHECKOUT}
+        {label}
       </Button>
-      {startError ? (
+      {controller.storageWarning ? (
         <p className="text-destructive text-center text-xs" role="alert">
-          {controller.storageWarning
-            ? "Checkout did not open. Keep this page open and try again."
-            : "Checkout did not open. Your catalog is still saved. Try again."}
+          Download your files before leaving. This browser could not save your
+          progress.
         </p>
       ) : null}
     </>

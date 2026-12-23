@@ -45,10 +45,14 @@ export function isLocalE2ECheckoutEnabled() {
 
 export async function createLocalE2ECheckoutSession({
   db,
+  email,
   importId,
+  userId,
 }: {
   db: PrismaClient;
+  email: string;
   importId: string;
+  userId?: string;
 }) {
   const sessionId = `cs_test_catalog_importer_${randomUUID()}`;
   const customerId = `cus_e2e_${randomUUID().replace(/-/g, "").slice(0, 24)}`;
@@ -57,7 +61,7 @@ export async function createLocalE2ECheckoutSession({
   const pendingSession: PendingCatalogImporterCheckout = {
     sessionId,
     customerId,
-    email: LOCAL_E2E_CHECKOUT_EMAIL,
+    email,
     importId,
     billingOption,
     source: "catalog_importer",
@@ -75,14 +79,19 @@ export async function createLocalE2ECheckoutSession({
   };
 
   await Promise.all([
-    db.keyValue.upsert({
-      where: { key: getPendingSessionKey(sessionId) },
-      update: { value: JSON.stringify(pendingSession) },
-      create: {
-        key: getPendingSessionKey(sessionId),
-        value: JSON.stringify(pendingSession),
-      },
-    }),
+    userId
+      ? db.user.update({
+          where: { id: userId, AND: { stripeCustomerId: null } },
+          data: { stripeCustomerId: customerId },
+        })
+      : db.keyValue.upsert({
+          where: { key: getPendingSessionKey(sessionId) },
+          update: { value: JSON.stringify(pendingSession) },
+          create: {
+            key: getPendingSessionKey(sessionId),
+            value: JSON.stringify(pendingSession),
+          },
+        }),
     db.keyValue.upsert({
       where: { key: getStripeCustomerKey(customerId) },
       update: { value: JSON.stringify(subscriptionSnapshot) },

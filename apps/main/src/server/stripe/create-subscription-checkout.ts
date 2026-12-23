@@ -10,17 +10,20 @@ import {
   hasActiveSubscription,
   needsBillingAttention,
 } from "@/server/stripe/subscription-utils";
-import { getStripeSubscription } from "@/server/stripe/sync-subscription";
+import { syncClerkUserToKV } from "@/server/clerk/sync-user";
+import { syncStripeSubscriptionToKV } from "@/server/stripe/sync-subscription";
 
 type AuthenticatedUser = NonNullable<TRPCInternalContext["_authUser"]>;
 
 export async function createSubscriptionCheckout({
+  activeSubscriptionPath,
   cancelPath,
   db,
   metadata,
   successPath,
   user,
 }: {
+  activeSubscriptionPath?: string;
   cancelPath: string;
   db: TRPCInternalContext["db"];
   metadata: Record<string, string>;
@@ -29,13 +32,30 @@ export async function createSubscriptionCheckout({
 }) {
   const baseUrl = getCanonicalBaseUrl();
   const stripe = getStripeClient();
-  const checkoutPrice = await getMembershipCheckoutPrice();
+  const clerk = user.clerkUserId
+    ? await syncClerkUserToKV(user.clerkUserId)
+    : null;
+  const email = clerk?.email.toLowerCase();
+  if (
+    !email ||
+    !clerk?.emailAddresses?.some(
+      (address) =>
+        address.emailAddress.toLowerCase() === email &&
+        address.verification?.status === "verified",
+    )
+  ) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "Verify your account email before starting checkout.",
+    });
+  }
   let stripeCustomerId = user.stripeCustomerId;
 
   if (stripeCustomerId) {
-    const subscription = await getStripeSubscription(stripeCustomerId);
+    const subscription = await syncStripeSubscriptionToKV(stripeCustomerId);
 
     if (hasActiveSubscription(subscription.status)) {
+      if (activeSubscriptionPath) return { url: activeSubscriptionPath };
       throw new TRPCError({
         code: "CONFLICT",
         message: "An active subscription already exists for this account.",
@@ -51,10 +71,24 @@ export async function createSubscriptionCheckout({
     }
   }
 
+  // Guest purchases can have a different Stripe customer. Never grant access by email alone.
+  for await (const customer of stripe.customers.list({ email })) {
+    if (customer.id === stripeCustomerId) continue;
+    const { status } = await syncStripeSubscriptionToKV(customer.id);
+    if (hasActiveSubscription(status) || needsBillingAttention(status)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "This email already has a membership. Please don’t pay again. Use your original checkout link or contact support.",
+      });
+    }
+  }
+
+  const checkoutPrice = await getMembershipCheckoutPrice();
   if (!stripeCustomerId) {
     const customer = await stripe.customers.create(
       {
-        email: user.clerk?.email,
+        email,
         metadata: {
           userId: user.id,
         },
