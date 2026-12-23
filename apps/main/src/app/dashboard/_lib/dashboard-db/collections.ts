@@ -203,10 +203,15 @@ function createSession(userId: string, getToken: GetSessionToken) {
     setListingVisibility: (draft: Input["listing"]["setVisibility"]) =>
       command(
         () => client.dashboardV2.listing.setVisibility.mutate(draft),
-        (result) =>
-          listings.utils.writeUpdate(
-            draft.rows.map(({ id }) => ({ id, ...result })),
-          ),
+        async ({ changedIds, status, updatedAt }) => {
+          const updates = changedIds.flatMap((id) => {
+            const current = listings.get(id);
+            return current && current.updatedAt < updatedAt
+              ? [{ id, status, updatedAt }]
+              : [];
+          });
+          if (updates.length) await listings.utils.writeUpdate(updates);
+        },
       ),
     deleteListing: (draft: Input["listing"]["delete"]) =>
       command(

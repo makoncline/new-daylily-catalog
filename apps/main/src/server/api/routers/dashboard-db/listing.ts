@@ -628,9 +628,13 @@ export const dashboardDbListingRouter = createTRPCRouter({
         status: z.literal("HIDDEN").nullable(),
         rows: z
           .array(
-            z.object({ id: z.string().min(1), expectedUpdatedAt: z.int() }),
+            z.object({
+              id: z.string().min(1).max(200),
+              expectedUpdatedAt: z.int(),
+            }),
           )
-          .min(1),
+          .min(1)
+          .max(25_000),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -644,19 +648,35 @@ export const dashboardDbListingRouter = createTRPCRouter({
 
       return ctx.db.$transaction(async (tx) => {
         // One JSON parameter keeps large selections within SQLite's variable and expression limits.
-        const changed = await tx.$executeRaw`
-          UPDATE "Listing" SET "status" = ${input.status}, "updatedAt" = ${updatedAt}
+        const selected = await tx.$queryRaw<
+          { id: string; status: string | null }[]
+        >`
+          SELECT "id", "status" FROM "Listing"
           WHERE "userId" = ${ctx.user.id}
             AND ("id", "updatedAt") IN (SELECT key, value FROM json_each(${JSON.stringify(versions)}))
         `;
-        if (changed !== input.rows.length) {
+        if (selected.length !== input.rows.length) {
           throw new TRPCError({
             code: "CONFLICT",
             message:
               "A listing changed. No visibility changes were saved. Refresh your catalog and try again.",
           });
         }
-        return { status: input.status, updatedAt: new Date(updatedAt) };
+        const changedIds = selected
+          .filter((row) => row.status !== input.status)
+          .map((row) => row.id);
+        if (changedIds.length) {
+          await tx.$executeRaw`
+            UPDATE "Listing" SET "status" = ${input.status}, "updatedAt" = ${updatedAt}
+            WHERE "userId" = ${ctx.user.id}
+              AND "id" IN (SELECT value FROM json_each(${JSON.stringify(changedIds)}))
+          `;
+        }
+        return {
+          changedIds,
+          status: input.status,
+          updatedAt: new Date(updatedAt),
+        };
       });
     }),
 

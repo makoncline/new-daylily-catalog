@@ -124,14 +124,38 @@ describe("member read bounds", () => {
           await database.listing.count({ where: { status: "HIDDEN" } }),
         ).toBe(0);
 
+        const owned = rows.slice(0, 1000);
+        await expect(
+          listing.setVisibility({
+            rows: [owned[0]!, owned[0]!],
+            status: "HIDDEN",
+          }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
         events.length = 0;
-        await listing.setVisibility({
-          rows: rows.slice(0, 1000),
+        const saved = await listing.setVisibility({
+          rows: owned,
           status: "HIDDEN",
         });
-        expect(
-          events.filter(({ query }) => /^\s*UPDATE/i.test(query)),
-        ).toHaveLength(1);
+        const writes = events.filter(({ query }) => /^\s*UPDATE/i.test(query));
+        expect(writes).toHaveLength(1);
+        const plan = await explain(database, writes[0]!);
+        expect(plan).toContain("Listing_userId_id_idx (userId=? AND id=?)");
+        expect(plan).not.toContain("SCAN Listing");
+        await expect(
+          listing.setVisibility({ rows: owned, status: "HIDDEN" }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+        events.length = 0;
+        const unchanged = await listing.setVisibility({
+          rows: owned.map(({ id }) => ({
+            id,
+            expectedUpdatedAt: saved.updatedAt.getTime(),
+          })),
+          status: "HIDDEN",
+        });
+        expect(unchanged.changedIds).toEqual([]);
+        expect(events.some(({ query }) => /^\s*UPDATE/i.test(query))).toBe(
+          false,
+        );
         expect(
           await database.listing.count({
             where: { userId: user.id, status: "HIDDEN" },

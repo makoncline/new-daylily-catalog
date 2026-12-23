@@ -87,18 +87,19 @@ export function ListingBulkActions({
         table.firstPage();
         if (request.action === "Hide" || request.action === "Publish") {
           const status = request.action === "Hide" ? "HIDDEN" : null;
-          const rows = request.rows
-            .filter((row) => row.status !== status)
-            .map((row) => ({
+          const { changedIds } = await setListingVisibility({
+            status,
+            rows: request.rows.map((row) => ({
               id: row.id,
               expectedUpdatedAt: row.updatedAt.getTime(),
-            }));
-          if (rows.length) await setListingVisibility({ status, rows });
+            })),
+          });
+          const count = changedIds.length;
           table.resetRowSelection();
           const result = actions[request.action].result;
           toast.success(
-            rows.length
-              ? `${rows.length} listing${rows.length === 1 ? "" : "s"} ${result}`
+            count
+              ? `${count} listing${count === 1 ? "" : "s"} ${result}`
               : `All selected listings are already ${result}.`,
           );
           return;
