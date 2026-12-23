@@ -245,3 +245,5 @@ check current code before applying them.
 - [2026-11-08] Local Chrome reload loop: A Turbopack reload loop can abort dashboard requests before a browser assertion. Confirm repeated Fast Refresh in the trace. For a local proof, use a temporary Playwright wrapper that intercepts only `/_next/webpack-hmr`. Keep app requests and persistence real. Report the wrapper with the evidence.
 
 - [2026-11-08] Prisma in a managed checkout: Prisma can fail while it updates the timestamp of its cached schema engine. If the matching engine is already in the user cache, set `PRISMA_SCHEMA_ENGINE_BINARY` to its path and run `pnpm main db:generate` directly. The root Turbo task filters this variable.
+
+- [2026-12-23] Named catalog imports: Prisma nested connect generated a chain of OR conditions that exceeded the production SQLite expression depth of 100. Keep bulk membership writes in the import transaction. Check the generated SQL with node:sqlite at exprDepth 100 because local SQLite accepts deeper expressions by default.

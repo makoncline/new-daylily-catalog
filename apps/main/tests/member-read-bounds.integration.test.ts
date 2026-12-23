@@ -1,5 +1,6 @@
 // @vitest-environment node
 
+import { DatabaseSync } from "node:sqlite";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import { describe, expect, it } from "vitest";
@@ -31,6 +32,63 @@ async function explain(database: PrismaClient, event: Prisma.QueryEvent) {
 }
 
 describe("member read bounds", () => {
+  it("keeps a full named import within the production SQLite expression limit", async () => {
+    await withTempAppDb(async ({ user }) => {
+      const { createCaller } = await import("@/server/api/root");
+      const { database, events } = queryClient();
+      const options = { readOnly: true, limits: { exprDepth: 100 } };
+      const sqlite = new DatabaseSync(
+        process.env.DATABASE_URL!.replace(/^file:/, ""),
+        options,
+      );
+      try {
+        const member = await database.user.findUniqueOrThrow({
+          where: { id: user.id },
+        });
+        const caller = createCaller({
+          db: database,
+          headers: new Headers({ "x-dashboard-member-id": user.id }),
+          _authUser: { ...member, clerk: null },
+          _confirmedActiveMembership: true,
+        });
+        const input = {
+          list: { key: "full-batch", title: "Spring" },
+          rows: Array.from({ length: 100 }, (_, i) => ({
+            importKey: `spring:${i}`,
+            title: `Bloom ${i}`,
+            cultivarReferenceId: null,
+            description: null,
+            privateNote: null,
+            price: null,
+          })),
+        };
+        const first = await caller.dashboardV2.listing.importRows(input);
+        const retry = await caller.dashboardV2.listing.importRows(input);
+        expect(first.createdCount).toBe(100);
+        expect(retry).toMatchObject({
+          listId: first.listId,
+          createdCount: 0,
+          existingCount: 100,
+        });
+        expect(
+          await database.listing.count({
+            where: { lists: { some: { id: first.listId! } } },
+          }),
+        ).toBe(100);
+        expect(events.length).toBeGreaterThan(0);
+        for (const { query } of events) {
+          expect(
+            () => sqlite.prepare(query),
+            query.slice(0, 160),
+          ).not.toThrow();
+        }
+      } finally {
+        sqlite.close();
+        await database.$disconnect();
+      }
+    });
+  });
+
   it("caps exact cultivar candidates and pages past empty windows without foreign rows", async () => {
     await withTempAppDb(async ({ user }) => {
       const { database, events } = queryClient();

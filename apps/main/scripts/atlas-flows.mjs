@@ -771,7 +771,7 @@ export const ATLAS_FLOWS = [
         "Keep the prepared draft and source rows across reloads and rejected writes.",
         "Create eligible, selected rows in batches of at most 100. Block a second submission before render and until refresh finishes.",
         "Keep native temp-list names, prices, notes, and explicit cultivar links through import.",
-        "Save an optional named list atomically with its listings and reuse exact owned matches.",
+        "Save up to 100 listings and their optional named list atomically. Reuse exact owned matches and keep retries idempotent.",
         "Advance the saved list version for each import batch so incremental sync includes its membership.",
         "After a saved write, retry a failed dashboard refresh without writing the rows again.",
       ],
@@ -780,6 +780,7 @@ export const ATLAS_FLOWS = [
       unit: [],
       integration: [
         testRef("integration", "tests/dashboard-import-table.test.tsx"),
+        testRef("integration", "tests/member-read-bounds.integration.test.ts"),
         testRef("integration", "tests/dashboard-catalog-importer.test.tsx"),
         testRef(
           "integration",
