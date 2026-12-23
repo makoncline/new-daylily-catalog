@@ -259,17 +259,23 @@ export const dashboardDbListingRouter = createTRPCRouter({
           ]),
         ];
         if (listId && input.list) {
-          const listings = { connect: listingIds.map((id) => ({ id })) };
           await tx.list.upsert({
             where: { id: listId },
             create: {
               id: listId,
               title: input.list.title,
               userId: ctx.user.id,
-              listings,
             },
-            update: { listings, updatedAt: listUpdatedAt },
+            update: { updatedAt: listUpdatedAt },
           });
+          // Prisma's nested connect exceeds Turso's expression depth at 100 listings.
+          await tx.$executeRaw`
+            INSERT INTO "_ListToListing" ("A", "B")
+            SELECT ${listId}, "id" FROM "Listing"
+            WHERE "userId" = ${ctx.user.id}
+              AND "id" IN (SELECT value FROM json_each(${JSON.stringify(listingIds)}))
+            ON CONFLICT ("A", "B") DO NOTHING
+          `;
         }
 
         return {

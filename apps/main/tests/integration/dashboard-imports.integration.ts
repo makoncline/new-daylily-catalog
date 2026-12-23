@@ -78,6 +78,9 @@ test.beforeEach(async ({ page }) => {
     }),
   );
   await subscription(true);
+  await db.list.deleteMany({
+    where: { userId: "integration-user", title: "Spring collection" },
+  });
   await db.listing.deleteMany({ where: { importKey: { not: null } } });
   await db.cultivarReference.deleteMany({
     where: { id: { startsWith: "imports-ref-" } },
@@ -283,6 +286,11 @@ for (const [device, viewport] of [
     await page
       .getByRole("checkbox", { name: "Include Reference Bloom 1", exact: true })
       .click();
+    if (device === "desktop") {
+      await page
+        .getByLabel("Save together in a named list (optional)")
+        .fill("Spring collection");
+    }
     const button = page.getByRole("button", {
       name: "Import 100 listings",
       exact: true,
@@ -460,6 +468,16 @@ for (const [device, viewport] of [
       orderBy: { title: "asc" },
     });
     expect(saved).toHaveLength(105);
+    if (device === "desktop") {
+      const lists = await db.list.findMany({
+        where: { userId: "integration-user", title: "Spring collection" },
+        select: { listings: { select: { id: true } } },
+      });
+      expect(lists).toHaveLength(1);
+      expect(lists[0]!.listings.map(({ id }) => id).sort()).toEqual(
+        saved.map(({ id }) => id).sort(),
+      );
+    }
     expect(new Set(saved.map((row) => row.importKey)).size).toBe(105);
     expect(
       saved.find((row) => row.title === "Reference Bloom 1"),

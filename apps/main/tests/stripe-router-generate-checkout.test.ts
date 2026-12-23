@@ -191,6 +191,9 @@ describe("stripe.generateCheckout", () => {
     stripeMocks.customersCreate.mockResolvedValue({
       id: "cus_new",
     });
+    stripeMocks.customersList.mockReturnValue([
+      { id: "cus_abandoned", subscriptions: { data: [], has_more: false } },
+    ]);
     const db = createMockDb();
     const caller = createCaller(db, {
       id: "user-2",
@@ -200,6 +203,7 @@ describe("stripe.generateCheckout", () => {
 
     await caller.generateCheckout();
 
+    expect(subscriptionMocks.syncStripeSubscriptionToKV).not.toHaveBeenCalled();
     expect(stripeMocks.customersCreate).toHaveBeenCalledWith(
       {
         email: "new-user@example.com",
@@ -231,11 +235,20 @@ describe("stripe.generateCheckout", () => {
     );
   });
 
-  it.each(["active", "past_due"])(
-    "blocks an unclaimed %s membership without linking it by email",
-    async (status) => {
+  it.each([
+    {
+      status: "active",
+      subscriptions: { data: [{ status: "active" }], has_more: false },
+    },
+    { status: "past_due", subscriptions: undefined },
+  ])(
+    "blocks an unclaimed $status membership without linking it by email",
+    async ({ status, subscriptions }) => {
       const db = createMockDb();
-      stripeMocks.customersList.mockReturnValue([{ id: "cus_guest" }]);
+      stripeMocks.customersList.mockReturnValue([
+        { id: "cus_abandoned", subscriptions: { data: [], has_more: false } },
+        { id: "cus_guest", subscriptions },
+      ]);
       subscriptionMocks.syncStripeSubscriptionToKV.mockResolvedValue({
         status,
       });
@@ -245,6 +258,9 @@ describe("stripe.generateCheckout", () => {
           stripeCustomerId: null,
         }).generateCheckout(),
       ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(
+        subscriptionMocks.syncStripeSubscriptionToKV,
+      ).toHaveBeenCalledTimes(1);
       expect(subscriptionMocks.syncStripeSubscriptionToKV).toHaveBeenCalledWith(
         "cus_guest",
       );
