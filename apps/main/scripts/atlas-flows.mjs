@@ -569,10 +569,15 @@ export const ATLAS_FLOWS = [
           label: "Browser draft persistence",
           path: "src/hooks/use-catalog-importer-session.ts",
         },
+        {
+          label: "Restore and migrate saved catalogs",
+          path: "src/lib/catalog-importer-draft.ts",
+        },
       ],
       invariants: [
         "Cancel obsolete file, preparation, row-candidate, search, and saved-ID requests independently. Ignore their late results.",
         "Keep row inclusion, identity, issue repairs, undo, and browser drafts separate from preparation progress.",
+        "Keep the saved import ID across reloads. A failed read or migration must not clear the saved catalog.",
         "Preserve edits made during saved-ID rematching and clear prepared data when the source changes.",
       ],
     },
