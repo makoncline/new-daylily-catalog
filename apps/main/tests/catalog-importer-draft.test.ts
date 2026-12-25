@@ -8,6 +8,7 @@ import {
   clearCatalogImporterDraft,
   migrateLegacyCatalogImporterDraft,
   readCatalogImporterDraft,
+  replaceCatalogImporterDraft,
   writeCatalogImporterDraft,
   type CatalogImporterDraft,
 } from "@/lib/catalog-importer-draft";
@@ -123,6 +124,37 @@ describe("catalog importer browser draft", () => {
     expect(restored?.projectId).toEqual(expect.any(String));
   });
 
+  it("only replaces the draft the grower agreed to replace", async () => {
+    const original = { ...savedCatalog(), projectId: "spring" };
+    const otherTab = { ...savedCatalog(), projectId: "fall" };
+    const replacement = { ...savedCatalog(), projectId: "playground-new" };
+    await expect(replaceCatalogImporterDraft(original, null)).resolves.toBe(
+      "saved",
+    );
+    const approved = await readCatalogImporterDraft();
+    const edit = { ...original, importListTitle: "Updated in another tab" };
+    await writeCatalogImporterDraft(edit);
+    await expect(
+      replaceCatalogImporterDraft(replacement, approved),
+    ).resolves.toBe("changed");
+    expect(await readCatalogImporterDraft()).toMatchObject(edit);
+    await writeCatalogImporterDraft(otherTab);
+    await expect(replaceCatalogImporterDraft(replacement, null)).resolves.toBe(
+      "changed",
+    );
+    await expect(
+      replaceCatalogImporterDraft(replacement, approved),
+    ).resolves.toBe("changed");
+    const confirmed = await readCatalogImporterDraft();
+    expect(confirmed?.projectId).toBe(otherTab.projectId);
+    await expect(
+      replaceCatalogImporterDraft(replacement, confirmed),
+    ).resolves.toBe("saved");
+    expect((await readCatalogImporterDraft())?.projectId).toBe(
+      replacement.projectId,
+    );
+  });
+
   it("realigns cultivar IDs from existing manual catalog drafts", async () => {
     const storage = createStorage();
     const draft: CatalogImporterDraft = {
@@ -209,9 +241,9 @@ describe("catalog importer browser draft", () => {
         title: 0,
       },
       parsedSpreadsheet: { fileName: "legacy.csv" },
-      projectId: expect.any(String),
       version: 3,
     });
+    expect(migrated?.projectId).toEqual(expect.any(String));
     expect(
       window.localStorage.getItem(CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY),
     ).toBeNull();
@@ -231,13 +263,13 @@ describe("catalog importer browser draft", () => {
       },
       rows: [["name"], ["Vanguard 2"]],
     });
-    const {
-      linkProvenance: _linkProvenance,
-      linkState: _linkState,
-      outputState: _outputState,
-      rowKind: _rowKind,
-      ...legacyRow
-    } = currentRow!;
+    const legacyRow: Partial<NonNullable<typeof currentRow>> = {
+      ...currentRow,
+    };
+    delete legacyRow.linkProvenance;
+    delete legacyRow.linkState;
+    delete legacyRow.outputState;
+    delete legacyRow.rowKind;
     const match = {
       bloomSizeIn: null,
       bloomSeason: null,

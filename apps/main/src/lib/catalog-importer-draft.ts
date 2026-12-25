@@ -1,4 +1,4 @@
-import { del, get, set } from "idb-keyval";
+import { del, get, set, update } from "idb-keyval";
 import {
   CATALOG_IMPORT_DRAFT_STORAGE_KEY,
   CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY,
@@ -363,6 +363,37 @@ export async function writeCatalogImporterDraft(
     return "saved";
   } catch {
     return "unavailable";
+  }
+}
+
+export async function replaceCatalogImporterDraft(
+  draft: CatalogImporterDraft,
+  expectedDraft: CatalogImporterDraft | null,
+): Promise<"saved" | "changed" | "unavailable"> {
+  const changed = new Error("The saved import changed.");
+  try {
+    await update<unknown>(CATALOG_IMPORT_DRAFT_STORAGE_KEY, (current) => {
+      if (current === undefined) {
+        if (
+          expectedDraft !== null ||
+          window.localStorage.getItem(CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY)
+        ) {
+          throw changed;
+        }
+      } else if (
+        !expectedDraft ||
+        !isCatalogImporterDraft(current) ||
+        current.projectId !== expectedDraft.projectId ||
+        JSON.stringify(normalizeCatalogImporterDraft(current)) !==
+          JSON.stringify(expectedDraft)
+      ) {
+        throw changed;
+      }
+      return draft;
+    });
+    return "saved";
+  } catch (error) {
+    return error === changed ? "changed" : "unavailable";
   }
 }
 
