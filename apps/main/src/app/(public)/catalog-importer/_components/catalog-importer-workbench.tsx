@@ -1,5 +1,6 @@
 "use client";
 
+import { PrivateCatalog } from "@/components/private-catalog";
 import { useState } from "react";
 import { CircleAlert, Info } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -58,7 +59,7 @@ export function CatalogImporterWorkbench({
   );
 
   return (
-    <div
+    <PrivateCatalog
       id="catalog-importer-workbench"
       data-ph-capture-attribute-flow="catalog-importer"
       data-ph-capture-attribute-import_id={controller.projectId}
@@ -194,6 +195,6 @@ export function CatalogImporterWorkbench({
       >
         {controller.liveAnnouncement}
       </div>
-    </div>
+    </PrivateCatalog>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCatalogCaptureBlock } from "@/components/private-catalog";
 import { cn } from "@/lib/utils";
 
 interface TruncatedTextProps {
@@ -16,6 +17,7 @@ export function TruncatedText({
   className,
   onTruncated,
 }: TruncatedTextProps) {
+  const privateCatalog = useCatalogCaptureBlock();
   const ref = useRef<HTMLDivElement | null>(null);
   const [isTruncated, setIsTruncated] = useState(false);
 
@@ -78,6 +80,7 @@ export function TruncatedText({
       ref={ref}
       className={cn(baseClasses, truncateClasses, className)}
       style={styleVars}
+      data-sentry-element={privateCatalog ? "CatalogText" : undefined}
       title={isTruncated ? text : undefined}
     >
       {text}

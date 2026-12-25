@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Image from "next/image";
+import { useCatalogCaptureBlock } from "@/components/private-catalog";
 import { cn } from "@/lib/utils";
 import { reportError } from "@/lib/error-utils";
 import {
@@ -270,6 +271,9 @@ function OptimizedImageInner({
 
   return (
     <Image
+      data-sentry-element={
+        useCatalogCaptureBlock() ? "CatalogImage" : undefined
+      }
       alt={alt}
       src={currentSrc}
       width={dimension}

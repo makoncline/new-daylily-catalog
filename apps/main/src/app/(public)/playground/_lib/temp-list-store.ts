@@ -66,13 +66,17 @@ export function getTempListSnapshot() {
 
 export function writeTempList(
   listings: TempListing[],
-  { requirePersistence = false } = {},
+  { requirePersistence = false, onlyIfEmpty = false } = {},
 ) {
-  if (getTempListSnapshot().writeBlocked) {
+  const raw = JSON.stringify(listings);
+  const current = getTempListSnapshot();
+  if (
+    current.writeBlocked ||
+    (onlyIfEmpty && (current.listings.length > 0 || current.storageError))
+  ) {
     listeners.forEach((listener) => listener());
     return false;
   }
-  const raw = JSON.stringify(listings);
   try {
     if (memoryOnly && localStorage.getItem(TEMP_LIST_STORAGE_KEY) !== lastRaw) {
       snapshot = {

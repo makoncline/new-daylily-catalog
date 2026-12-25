@@ -119,6 +119,7 @@ function CatalogImporterListingCard({
 
   return (
     <CatalogListingCard.Root
+      data-sentry-element="CatalogListing"
       aria-label={match.displayName}
       className={cn(
         "motion-reduce:transition-none",
@@ -126,6 +127,7 @@ function CatalogImporterListingCard({
       )}
     >
       <CatalogListingCard.Action
+        data-sentry-element="OpenCatalogListing"
         aria-label={openLabel ?? `View details for ${match.displayName}`}
         onClick={onOpen}
       />
@@ -470,6 +472,7 @@ export function CatalogImporterCatalogPreview({
                   return (
                     <div
                       key={row.id}
+                      data-sentry-element="CatalogRow"
                       id={getCatalogPreviewRowId(row.id)}
                       className="scroll-mt-24"
                     >

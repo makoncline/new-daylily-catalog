@@ -142,7 +142,10 @@ export function createPlaygroundImportDraft({
   });
 }
 
-function canResume(previous: CatalogImporterDraft, next: CatalogImporterDraft) {
+export function canResumePlaygroundImport(
+  previous: CatalogImporterDraft,
+  next: CatalogImporterDraft,
+) {
   const savedRows = previous.parsedSpreadsheet?.sheets[0]?.rows;
   const nextRows = next.parsedSpreadsheet?.sheets[0]?.rows;
   if (!savedRows || savedRows.length !== nextRows?.length) {
@@ -171,7 +174,7 @@ function canResume(previous: CatalogImporterDraft, next: CatalogImporterDraft) {
   );
 }
 
-async function resolveDestination(
+export async function resolvePlaygroundDestination(
   intent: PlaygroundHandoffIntent,
   projectId?: string,
 ) {
@@ -202,12 +205,15 @@ export async function preparePlaygroundHandoff(
 ) {
   const existing = approvedDraft ?? (await readCatalogImporterDraft());
   const fresh = createPlaygroundImportDraft(selection);
-  const resume = existing && canResume(existing, fresh);
+  const resume = existing && canResumePlaygroundImport(existing, fresh);
   if (existing && !approvedDraft && !resume) {
     return { status: "confirm-overwrite", draft: existing } as const;
   }
   const draft = resume ? existing : fresh;
-  const destination = await resolveDestination(intent, draft.projectId);
+  const destination = await resolvePlaygroundDestination(
+    intent,
+    draft.projectId,
+  );
   const current = getTempListSnapshot();
   if (
     current.writeBlocked ||

@@ -509,6 +509,7 @@ export const ATLAS_FLOWS = [
         testRef("integration", "tests/temp-list-input.test.tsx"),
         testRef("integration", "tests/temp-list-store.test.tsx"),
         testRef("integration", "tests/playground-import.test.tsx"),
+        testRef("integration", "tests/preview-edit-privacy.test.tsx"),
         fullAppIntegrationRef(
           "tests/integration/playground-handoff.integration.ts",
         ),
@@ -577,8 +578,20 @@ export const ATLAS_FLOWS = [
     implementation: {
       entryPoints: [
         {
+          label: "Open a private prepared catalog",
+          path: "src/app/catalog-importer/preview/preview-screen.tsx",
+        },
+        {
+          label: "Validate and expire private price sheets",
+          path: "src/server/catalog-importer/preview.ts",
+        },
+        {
           label: "Preparation and request lifetimes",
           path: "src/app/(public)/catalog-importer/_hooks/use-catalog-importer-workbench.ts",
+        },
+        {
+          label: "Stage a public price list for the VPS",
+          path: "scripts/stage-catalog-preview.mjs",
         },
         {
           label: "Browser draft persistence",
@@ -590,6 +603,7 @@ export const ATLAS_FLOWS = [
         },
       ],
       invariants: [
+        "Read private links with a same-origin POST. Keep access tokens out of telemetry and preserve other browser drafts.",
         "Cancel obsolete file, preparation, row-candidate, search, and saved-ID requests independently. Ignore their late results.",
         "Keep row inclusion, identity, issue repairs, undo, and browser drafts separate from preparation progress.",
         "Keep the saved import ID across reloads. A failed read or migration must not clear the saved catalog.",
@@ -603,9 +617,17 @@ export const ATLAS_FLOWS = [
         testRef("integration", "tests/cultivar-match-route.test.ts"),
         testRef("integration", "tests/catalog-importer.test.ts"),
         testRef("integration", "tests/temp-list.test.ts"),
+        testRef("integration", "tests/stage-catalog-preview.test.ts"),
         testRef("integration", "tests/catalog-importer-draft.test.ts"),
         testRef("integration", "tests/catalog-importer-workbench.test.tsx"),
         testRef("integration", "tests/catalog-importer-session.test.tsx"),
+        testRef("integration", "tests/catalog-preview-events.test.ts"),
+        testRef("integration", "tests/preview-catalog-view.test.tsx"),
+        testRef("integration", "tests/preview-catalog-handoff.test.ts"),
+        testRef("integration", "tests/preview-reference-handoff.test.ts"),
+        fullAppIntegrationRef(
+          "tests/integration/prepared-catalog.integration.ts",
+        ),
       ],
       e2e: [testRef("e2e", "tests/e2e/catalog-importer.e2e.ts")],
     },
@@ -808,6 +830,10 @@ export const ATLAS_FLOWS = [
         testRef("integration", "tests/dashboard-import-table.test.tsx"),
         testRef("integration", "tests/member-read-bounds.integration.test.ts"),
         testRef("integration", "tests/dashboard-catalog-importer.test.tsx"),
+        testRef(
+          "integration",
+          "tests/dashboard-catalog-importer-client.test.tsx",
+        ),
         testRef(
           "integration",
           "tests/dashboard-db-listing-entitlements.integration.test.ts",

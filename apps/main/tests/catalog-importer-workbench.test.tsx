@@ -1,4 +1,8 @@
+import { expectPrivateSelectors } from "./preview-sentry";
 import "fake-indexeddb/auto";
+import { autocapturePropertiesForElement } from "posthog-js/lib/src/autocapture";
+import { preparePreviewCopy } from "@/app/catalog-importer/preview/handoff";
+import { CatalogImporterClient } from "@/app/(public)/catalog-importer/_components/catalog-importer-client";
 import type { ComponentProps } from "react";
 import {
   act,
@@ -215,6 +219,103 @@ describe("CatalogImporterWorkbench", () => {
     requestCultivarMatchesMock.mockReset();
     requestCultivarMatchesMock.mockResolvedValue([]);
     routerPushMock.mockReset();
+  });
+
+  it("blocks capture of the restored preview card and its portaled details after cancellation", async () => {
+    const previewId = "76d615cb-3889-483f-ae1a-1ed7570f5253";
+    const candidate = {
+      ...savedIdCandidate,
+      displayName: "Test Bloom",
+      imageUrl: "/test-bloom.jpg",
+      normalizedName: "test bloom",
+      cultivarReferenceId: "cr-ahs-123",
+    };
+    requestCultivarMatchesMock.mockResolvedValue([
+      {
+        ...createSavedIdMatchResults()[0],
+        exactMatch: candidate,
+        candidates: [candidate],
+      },
+    ]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ viewerState: "anonymous" })),
+    );
+    const { projectId } = await preparePreviewCopy(
+      {
+        previewId,
+        sourceName: "Test Garden",
+        sourceUrl: "https://fixture.invalid",
+        season: "2026",
+        checkedAt: "2026-12-25",
+        rows: [
+          {
+            name: candidate.displayName,
+            priceCents: 1200,
+            unit: "fan",
+            sourceRow: "1",
+            reference: {
+              id: candidate.cultivarReferenceId,
+              slug: "test-bloom",
+            },
+          },
+        ],
+      },
+      "upgrade",
+    );
+    expect(projectId).toMatch(/^playground-/);
+    history.replaceState(
+      null,
+      "",
+      `/catalog-importer?checkout=canceled&import_id=${projectId}`,
+    );
+    render(<CatalogImporterClient />);
+    const card = await screen.findByRole("button", {
+      name: "View details for Test Bloom",
+    });
+    expect(card.closest("[id^='catalog-preview-row-']")).toHaveAttribute(
+      "id",
+      `catalog-preview-row-preview-${previewId}-1`,
+    );
+    expect(card.closest(".ph-no-capture.sentry-block")).not.toBeNull();
+    const row = card.closest<HTMLElement>("[id^='catalog-preview-row-']")!;
+    expect(
+      within(row).getByAltText("Test Bloom — Reference photo"),
+    ).toBeVisible();
+    expectPrivateSelectors(row, "Test Bloom", previewId);
+    const click = () =>
+      autocapturePropertiesForElement(card, {
+        e: new MouseEvent("click"),
+        maskAllElementAttributes: false,
+        maskAllText: false,
+        elementsChainAsString: true,
+        disableCaptureUrlHashes: false,
+      });
+    expect(click()).toEqual({ explicitNoCapture: true, props: {} });
+    // Reproduce the original exposure with the SDK serializer alone.
+    const original = card.closest(".ph-no-capture")!;
+    original.classList.remove("ph-no-capture");
+    const raw = JSON.stringify(click().props);
+    expect(raw).toContain(previewId);
+    expect(raw).toContain("Test Bloom");
+    original.classList.add("ph-no-capture");
+    fireEvent.click(card);
+    expect(
+      await screen.findByRole("dialog", { name: "Test Bloom" }),
+    ).toHaveClass("ph-no-capture", "sentry-block");
+    expectPrivateSelectors(
+      within(screen.getByRole("dialog")).getByAltText(
+        "Test Bloom — Reference photo",
+      ),
+      "Test Bloom",
+      previewId,
+    );
+    expect(capturePosthogEventMock).toHaveBeenCalledWith("checkout_canceled", {
+      import_id: projectId,
+    });
+    expect(JSON.stringify(capturePosthogEventMock.mock.calls)).not.toContain(
+      previewId,
+    );
   });
 
   it("starts directly with concise source choices", () => {

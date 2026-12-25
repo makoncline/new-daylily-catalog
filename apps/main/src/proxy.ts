@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import type { NextFetchEvent, NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import { getCanonicalBaseUrl } from "@/lib/utils/getBaseUrl";
 import {
   getHomeMarkdown,
   getRequestBaseUrl,
@@ -186,7 +188,42 @@ const protectedRouteProxy = clerkMiddleware(async (auth, req) => {
   });
 });
 
+const previewHeaders = {
+  "Cache-Control": "private, no-store, no-transform",
+  "Referrer-Policy": "no-referrer",
+  "X-Robots-Tag": "noindex, nofollow",
+  "Content-Security-Policy": `frame-ancestors 'none'; base-uri 'self'; connect-src 'self'; img-src 'self' data: blob: https://media.daylilycatalog.com; script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
+};
+
+// A rewrite puts the code in Next.js scripts. A redirect puts it in Location logs.
+const openCatalog = `const codes = new URLSearchParams(location.search).getAll("catalog");
+const code = codes.length === 1 && /^[A-Za-z0-9_-]{43}$/.test(codes[0]) ? codes[0] : "";
+location.replace("/catalog-importer/preview" + (code ? "#" + code : ""));`;
+const scriptHash = createHash("sha256").update(openCatalog).digest("base64");
+const openingPage = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opening catalog</title></head><body>
+<p>Opening catalog…</p><noscript>Enable JavaScript to open the catalog.</noscript>
+<script data-cfasync="false">${openCatalog}</script></body></html>`;
+
 export function proxy(req: NextRequest, event: NextFetchEvent) {
+  if (
+    req.nextUrl.pathname === "/playground" &&
+    req.nextUrl.searchParams.has("catalog")
+  ) {
+    if (req.headers.get("host") !== new URL(getCanonicalBaseUrl()).host)
+      return new NextResponse(null, { status: 404, headers: previewHeaders });
+    return new NextResponse(openingPage, {
+      headers: {
+        ...previewHeaders,
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-${scriptHash}'`,
+      },
+    });
+  }
+  if (req.nextUrl.pathname === "/catalog-importer/preview")
+    return NextResponse.next({ headers: previewHeaders });
+
   if (fastAgentDiscoveryMisses.has(req.nextUrl.pathname)) {
     return new NextResponse("Not found", {
       status: 404,

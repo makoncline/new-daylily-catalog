@@ -1,5 +1,6 @@
 "use client";
 
+import { PrivateCatalog } from "@/components/private-catalog";
 import { useCallback, useRef, useState } from "react";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -26,7 +27,7 @@ export function DashboardCatalogImporterClient() {
   }, []);
 
   return (
-    <div
+    <PrivateCatalog
       id="dashboard-catalog-import-workflow"
       ref={loadDraft}
       className="scroll-mt-4"
@@ -47,6 +48,6 @@ export function DashboardCatalogImporterClient() {
       ) : (
         <DashboardCatalogImporter initialDraft={initialDraft} />
       )}
-    </div>
+    </PrivateCatalog>
   );
 }

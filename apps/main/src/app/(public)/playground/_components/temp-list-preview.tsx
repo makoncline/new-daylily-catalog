@@ -535,6 +535,7 @@ export function TempListPreview({
                   className={styles.listing}
                 >
                   <CatalogListingCard.Action
+                    data-sentry-element="EditCatalogListing"
                     aria-label={`Edit ${listing.name}`}
                     disabled={busy}
                     onClick={() => onEdit(listing)}

@@ -56,6 +56,7 @@ export function CatalogInlineField({
             restoreFocusRef.current = false;
           }
         }}
+        data-sentry-element="CatalogField"
         aria-label={label}
         disabled={disabled}
         onClick={() => {
@@ -89,6 +90,7 @@ export function CatalogInlineField({
 
   const props = {
     "data-slot": "catalog-inline-field",
+    "data-sentry-element": "EditCatalogField",
     "aria-label": label,
     "aria-invalid": Boolean(error),
     "aria-describedby": error ? errorId : undefined,
