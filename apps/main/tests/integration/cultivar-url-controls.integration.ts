@@ -16,6 +16,10 @@ const db = new PrismaClient({
 });
 const queryPlaceholder =
   "Search names, hybridizers, colors, awards, or parentage…";
+
+function resultsStatus(page: Page) {
+  return page.getByRole("main").getByRole("status");
+}
 let savedFlags: Buffer | undefined;
 let flagsCaptured = false;
 let errors: string[];
@@ -165,7 +169,7 @@ test("shared controls keep first values and canonicalize after mount and reload"
     ),
     page.goto(url),
   ]);
-  await expect(page.getByRole("status")).toContainText("24 shown");
+  await expect(resultsStatus(page)).toContainText("24 shown");
   await expect(page.getByPlaceholder(queryPlaceholder)).toHaveValue(
     " URL Bloom ",
   );
@@ -189,7 +193,7 @@ test("shared controls keep first values and canonicalize after mount and reload"
   await expect(page.getByPlaceholder(queryPlaceholder)).toHaveValue(
     "URL Bloom",
   );
-  await expect(page.getByRole("status")).toContainText("24 shown");
+  await expect(resultsStatus(page)).toContainText("24 shown");
   await page.getByRole("switch", { name: "Advanced" }).click();
   await expect(page).toHaveURL(/\?form=Double%7CSingle&q=URL\+Bloom$/);
   await expect(page.getByTestId("advanced-filter-cultivar-name")).toBeHidden();
@@ -200,7 +204,7 @@ test("shared controls keep first values and canonicalize after mount and reload"
     page.getByRole("heading", { name: "No cultivars found" }),
   ).toBeVisible();
   await page.getByTestId("cultivar-filter-has-photo").click();
-  await expect(page.getByRole("status")).toContainText("24 shown");
+  await expect(resultsStatus(page)).toContainText("24 shown");
 });
 
 test("Back restores result depth and anchor once; a shared URL starts at page one", async ({
@@ -231,9 +235,9 @@ test("Back restores result depth and anchor once; a shared URL starts at page on
   await expect(
     page.getByRole("heading", { name: "URL Bloom 54", exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("status")).toContainText("24 shown");
+  await expect(resultsStatus(page)).toContainText("24 shown");
   await page.getByRole("button", { name: "Load more cultivars" }).click();
-  await expect(page.getByRole("status")).toContainText("48 shown");
+  await expect(resultsStatus(page)).toContainText("48 shown");
   const card = page.locator("[data-cultivar-result-id]").nth(30);
   await card.scrollIntoViewIfNeeded();
   const anchorId = await card.getAttribute("data-cultivar-result-id");
@@ -245,7 +249,7 @@ test("Back restores result depth and anchor once; a shared URL starts at page on
   await card.getByRole("link").click();
   await expect(page).toHaveURL(/\/cultivar\/url-bloom-/);
   await page.goBack();
-  await expect(page.getByRole("status")).toContainText("48 shown");
+  await expect(resultsStatus(page)).toContainText("48 shown");
   await expect(page.getByPlaceholder(queryPlaceholder)).toHaveValue(
     "URL Bloom",
   );
@@ -266,13 +270,13 @@ test("Back restores result depth and anchor once; a shared URL starts at page on
   ).toBeNull();
   const fresh = await context.newPage();
   await fresh.goto(sharedUrl);
-  await expect(fresh.getByRole("status")).toContainText("24 shown");
+  await expect(resultsStatus(fresh)).toContainText("24 shown");
   expect(new URL(fresh.url()).searchParams.has("offset")).toBe(false);
   await fresh.close();
   await page.goForward();
   await expect(page).toHaveURL(/\/cultivar\/url-bloom-/);
   await page.goBack();
-  await expect(page.getByRole("status")).toContainText("24 shown");
+  await expect(resultsStatus(page)).toContainText("24 shown");
 });
 
 test("mobile missing and empty controls preserve defaults", async ({
@@ -280,7 +284,7 @@ test("mobile missing and empty controls preserve defaults", async ({
 }) => {
   await page.setViewportSize({ width: 402, height: 874 });
   await page.goto("/cultivars");
-  await expect(page.getByRole("status")).toContainText("24 shown");
+  await expect(resultsStatus(page)).toContainText("24 shown");
   await expect(
     page.getByRole("switch", { name: "Advanced" }),
   ).not.toBeChecked();
@@ -289,7 +293,7 @@ test("mobile missing and empty controls preserve defaults", async ({
     "/cultivars?color=&hasListings=false&hasForSaleListings=true&rebloom=true&q=URL+Bloom",
   );
   await expect(page.getByRole("switch", { name: "Advanced" })).toBeChecked();
-  await expect(page.getByRole("status")).toContainText("24 shown");
+  await expect(resultsStatus(page)).toContainText("24 shown");
   await expect(page).toHaveURL(
     /advanced=true&hasForSaleListings=true&hasListings=false&q=URL\+Bloom&rebloom=true$/,
   );
@@ -304,5 +308,5 @@ test("mobile missing and empty controls preserve defaults", async ({
   ).toBe(true);
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(page).toHaveURL(/\/cultivars$/);
-  await expect(page.getByRole("status")).toContainText("24 shown");
+  await expect(resultsStatus(page)).toContainText("24 shown");
 });
