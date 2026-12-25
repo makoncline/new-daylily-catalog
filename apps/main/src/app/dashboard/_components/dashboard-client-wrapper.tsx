@@ -23,12 +23,11 @@ export function DashboardClientWrapper({
 
   return (
     <>
-      {/* AuthHandler monitors user authentication state */}
       <AuthHandler />
-      <DashboardSubscriptionRefreshHandler />
-
-      {/* Dashboard content */}
-      <DashboardDbProvider>{children}</DashboardDbProvider>
+      <DashboardDbProvider>
+        <DashboardSubscriptionRefreshHandler />
+        {children}
+      </DashboardDbProvider>
     </>
   );
 }

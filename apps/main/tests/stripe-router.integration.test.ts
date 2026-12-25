@@ -46,7 +46,7 @@ vi.mock("@/server/stripe/client", () => ({
   }),
 }));
 
-async function createAuthedCaller(userId: string) {
+async function createAuthedCaller(userId: string, headers = new Headers()) {
   const { db } = await import("@/server/db");
   const { createCaller } = await import("@/server/api/root");
 
@@ -57,7 +57,7 @@ async function createAuthedCaller(userId: string) {
 
     return {
       db,
-      headers: new Headers(),
+      headers,
       _authUser: {
         ...user,
         clerkUserId: "clerk_test",
@@ -99,6 +99,23 @@ describe("stripe router integration", () => {
           unit_amount_decimal: null,
         },
       ],
+    });
+  });
+
+  it("rejects billing reads and checkout from a previous member's dashboard", async () => {
+    await withTempAppDb(async ({ user }) => {
+      const { caller } = await createAuthedCaller(
+        user.id,
+        new Headers({ "x-dashboard-member-id": "previous-member" }),
+      );
+      await expect(caller.stripe.getSubscription()).rejects.toMatchObject({
+        code: "PRECONDITION_FAILED",
+      });
+      await expect(caller.stripe.generateCheckout()).rejects.toMatchObject({
+        code: "PRECONDITION_FAILED",
+      });
+      expect(mockStripeCustomersCreate).not.toHaveBeenCalled();
+      expect(mockStripeCheckoutSessionsCreate).not.toHaveBeenCalled();
     });
   });
 

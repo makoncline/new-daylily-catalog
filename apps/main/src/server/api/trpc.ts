@@ -300,9 +300,10 @@ const isAuthenticated = t.middleware(async (opts) => {
     });
   }
 
+  const memberId = opts.ctx.headers.get("x-dashboard-member-id");
   if (
-    opts.path.startsWith("dashboardV2.") &&
-    opts.ctx.headers.get("x-dashboard-member-id") !== user.id
+    (opts.path.startsWith("dashboardV2.") || memberId !== null) &&
+    memberId !== user.id
   ) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",

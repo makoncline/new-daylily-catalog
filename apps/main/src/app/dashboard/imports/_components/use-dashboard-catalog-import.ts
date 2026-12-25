@@ -73,7 +73,7 @@ export function useDashboardCatalogImport(
   });
   const importRows = api.dashboardV2.listing.importRows.useMutation();
   const existingListings = api.dashboardV2.listing.list.useQuery(undefined, {
-    refetchOnMount: false,
+    refetchOnMount: "always",
     refetchOnWindowFocus: false,
     staleTime: Infinity,
   });

@@ -5,7 +5,11 @@ import { usePersistedSubscriptionQuery } from "@/hooks/use-persisted-subscriptio
 import { api } from "@/trpc/react";
 
 export function usePro() {
-  const { data: subscription, isLoading } = usePersistedSubscriptionQuery();
+  const {
+    data: subscription,
+    isLoading,
+    isFetching,
+  } = usePersistedSubscriptionQuery();
   const createCheckout = api.stripe.generateCheckout.useMutation({
     onError: (error) =>
       toast.error(
@@ -37,6 +41,7 @@ export function usePro() {
     isTrialing,
     subscriptionStatus,
     isLoading,
+    isFetching,
     isPending: createCheckout.isPending,
     sendToCheckout,
   } as const;

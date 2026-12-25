@@ -96,7 +96,7 @@ export function DashboardCatalogImporter({
     );
   }
 
-  if (existingListings.isLoading) {
+  if (existingListings.isLoading || existingListings.isFetching) {
     return (
       <p className="text-muted-foreground flex items-center gap-2 py-8 text-sm">
         <Spinner />
