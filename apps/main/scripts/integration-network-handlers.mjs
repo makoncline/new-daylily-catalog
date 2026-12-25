@@ -5,6 +5,7 @@ const customerId = "cus_integration_checkout";
 let customerEmail = "";
 let checkoutSuccessUrl = "";
 let checkoutCancelUrl = "";
+let lastCheckoutSession = null;
 let paid = false;
 
 function queryValues(params, prefix) {
@@ -87,8 +88,10 @@ export const integrationNetworkHandlers = [
       has_more: false,
     });
   }),
+  http.get("*/__checkout", () => HttpResponse.json(lastCheckoutSession)),
   http.delete("*/__checkout", () => {
     customerEmail = checkoutSuccessUrl = checkoutCancelUrl = "";
+    lastCheckoutSession = null;
     paid = false;
     return new HttpResponse(null, { status: 204 });
   }),
@@ -114,6 +117,24 @@ export const integrationNetworkHandlers = [
     }
     checkoutCancelUrl = String(body.get("cancel_url") ?? "");
     checkoutSuccessUrl = String(body.get("success_url") ?? "");
+    lastCheckoutSession = {
+      cancelUrl: checkoutCancelUrl,
+      successUrl: checkoutSuccessUrl,
+      metadata: {
+        entry_source: String(body.get("metadata[entry_source]") ?? ""),
+        import_id: String(body.get("metadata[import_id]") ?? ""),
+        source: String(body.get("metadata[source]") ?? ""),
+      },
+      subscriptionDataMetadata: {
+        entry_source: String(
+          body.get("subscription_data[metadata][entry_source]") ?? "",
+        ),
+        import_id: String(
+          body.get("subscription_data[metadata][import_id]") ?? "",
+        ),
+        source: String(body.get("subscription_data[metadata][source]") ?? ""),
+      },
+    };
     return HttpResponse.json({
       id: "cs_test_checkout",
       object: "checkout.session",

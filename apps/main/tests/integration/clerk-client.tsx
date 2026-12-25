@@ -163,22 +163,26 @@ export function SignInButton({ children }: { children: ReactNode }) {
 }
 
 export function SignIn({
+  forceRedirectUrl,
   withSignUp,
   signUpForceRedirectUrl,
 }: {
+  forceRedirectUrl?: string;
   withSignUp?: boolean;
   signUpForceRedirectUrl?: string;
 }) {
-  if (!withSignUp || !signUpForceRedirectUrl) return null;
+  const redirectUrl = withSignUp ? signUpForceRedirectUrl : forceRedirectUrl;
+  if (!redirectUrl) return null;
   return (
     <button
       type="button"
       onClick={() => {
         document.cookie = "integration-auth=importer; path=/";
-        window.location.assign(signUpForceRedirectUrl);
+        window.location.assign(redirectUrl);
       }}
     >
-      Verify {importerUser.primaryEmailAddress.emailAddress}
+      {withSignUp ? "Verify" : "Sign in as"}{" "}
+      {importerUser.primaryEmailAddress.emailAddress}
     </button>
   );
 }

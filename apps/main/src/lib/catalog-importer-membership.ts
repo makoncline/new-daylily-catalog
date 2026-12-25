@@ -6,6 +6,18 @@ export const CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH = "/dashboard/imports";
 
 export const catalogImporterImportIdSchema = z.string().trim().min(1).max(100);
 
+export function getCatalogImporterCheckoutPath(importId: string | undefined) {
+  const validatedImportId =
+    catalogImporterImportIdSchema.safeParse(importId).data;
+  if (!validatedImportId) {
+    return null;
+  }
+
+  return `/catalog-importer/checkout?import_id=${encodeURIComponent(
+    validatedImportId,
+  )}`;
+}
+
 export const catalogImporterCheckoutSourceSchema = z
   .object({
     importId: catalogImporterImportIdSchema,

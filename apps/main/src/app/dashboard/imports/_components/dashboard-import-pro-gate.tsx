@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
 import { CatalogImporterDownloadOptions } from "@/app/(public)/catalog-importer/_components/catalog-importer-download-options";
 import { useCatalogImporterSession } from "@/hooks/use-catalog-importer-session";
 import { useCatalogImporterDownloads } from "@/hooks/use-catalog-importer-downloads";
 import { getCatalogImportState } from "@/lib/catalog-importer";
+import { getCatalogImporterCheckoutPath } from "@/lib/catalog-importer-membership";
 import { ProMembershipAction } from "@/components/pro-membership-action";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -17,6 +19,7 @@ export function DashboardImportProGate({
 }: {
   initialDraft: CatalogImporterDraft | null;
 }) {
+  const router = useRouter();
   const { session } = useCatalogImporterSession(initialDraft);
   const downloads = useCatalogImporterDownloads(session);
   const importState = getCatalogImportState(session.matchedRows ?? []);
@@ -26,6 +29,10 @@ export function DashboardImportProGate({
     session.matchedRows?.filter(
       (row) => row.rowKind === "listing" && row.outputState === "included",
     ).length ?? 0;
+  const checkoutPath =
+    initialDraft?.parsedSpreadsheet && preparedListingCount > 0
+      ? getCatalogImporterCheckoutPath(initialDraft.projectId)
+      : null;
 
   return (
     <div
@@ -76,7 +83,11 @@ export function DashboardImportProGate({
             className="self-start"
             data-ph-capture-attribute-action="start-pro-checkout"
           >
-            <ProMembershipAction />
+            <ProMembershipAction
+              onCheckout={
+                checkoutPath ? () => router.push(checkoutPath) : undefined
+              }
+            />
           </div>
         </div>
       </section>

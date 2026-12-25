@@ -12,9 +12,11 @@ import { needsBillingAttention } from "@/server/stripe/subscription-utils";
 export function ProMembershipAction({
   children,
   className,
+  onCheckout,
 }: {
   children?: React.ReactNode;
   className?: string;
+  onCheckout?: () => void;
 }) {
   const { isPro, isLoading, subscriptionStatus } = usePro();
   const { isPending: isPortalPending, openStripePortal } = useStripePortal();
@@ -30,6 +32,7 @@ export function ProMembershipAction({
           className={className}
           data-testid="dashboard-upgrade-to-pro"
           size="lg"
+          onCheckout={onCheckout}
         >
           {children}
         </CheckoutButton>

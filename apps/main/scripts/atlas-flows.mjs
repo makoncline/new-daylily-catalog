@@ -909,6 +909,10 @@ export const ATLAS_FLOWS = [
           path: "src/app/(public)/catalog-importer/_components/catalog-importer-publish-actions.tsx",
         },
         {
+          label: "Dashboard import Pro gate",
+          path: "src/app/dashboard/imports/_components/dashboard-import-pro-gate.tsx",
+        },
+        {
           label: "Verify the account before Stripe checkout",
           path: "src/app/catalog-importer/checkout/page.tsx",
         },
@@ -933,6 +937,7 @@ export const ATLAS_FLOWS = [
         "Offer feedback at the importer finish step, after the prepared catalog. Open it only on an explicit click. Keep downloads and checkout independent of the answer.",
         "Use the active PostHog API survey and existing SDK identity. Keep support available when feedback is unavailable.",
         "Keep previews and downloads public. Start account verification only after the paid checkout action. Continue directly to account-bound Stripe checkout or skip payment for active members.",
+        "Route the dashboard import Pro gate upgrade through the verified-account importer checkout with the saved draft's validated import ID, and keep normal checkout, billing recovery, and already-Pro paths unchanged.",
         "If the sign-in email differs from the checkout email, let the member switch accounts and return to the same checkout without paying again.",
       ],
     },
@@ -947,6 +952,7 @@ export const ATLAS_FLOWS = [
           "tests/integration/pro-membership-feedback.integration.ts",
         ),
         testRef("integration", "tests/catalog-importer-workbench.test.tsx"),
+        testRef("integration", "tests/dashboard-import-pro-gate.test.tsx"),
         testRef(
           "integration",
           "tests/catalog-importer-checkout-router.test.ts",
