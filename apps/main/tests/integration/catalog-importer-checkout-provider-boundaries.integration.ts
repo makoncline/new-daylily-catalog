@@ -113,10 +113,34 @@ test("verify a new account before Stripe, then return to the prepared import", a
 });
 
 test("a member signed in with the wrong email can switch accounts without paying again", async ({
+  request,
+  context,
   page,
+  baseURL,
 }) => {
+  if (!baseURL) throw new Error("Integration baseURL is required.");
   const checkout =
     "/catalog-importer/checkout/success?session_id=cs_test_integration_catalog_importer";
+  const ssrHtml = await (
+    await request.get(checkout, {
+      headers: { cookie: "integration-auth=anonymous" },
+    })
+  ).text();
+  expect(ssrHtml).not.toContain("Verify your email to continue.");
+  expect(ssrHtml).not.toContain("Verify importer@example.test");
+
+  await context.addCookies([
+    { name: "integration-auth", value: "anonymous", url: baseURL },
+  ]);
+  await page.goto("/catalog-importer");
+  await prepareSampleCatalog(page);
+  const importIdAttribute = "data-ph-capture-attribute-import_id";
+  const draftProjectId = await page
+    .locator("#catalog-importer-workbench")
+    .getAttribute(importIdAttribute);
+  if (!draftProjectId) throw new Error("Expected a prepared import ID.");
+
+  await context.clearCookies();
   await page.goto(checkout);
 
   await expect(
@@ -144,6 +168,17 @@ test("a member signed in with the wrong email can switch accounts without paying
           ?.stripeCustomerId,
     )
     .toBe("cus_integration_catalog_importer");
+  expect(
+    await (
+      await request.get(`${process.env.INTEGRATION_PROVIDER_URL}/__checkout`)
+    ).json(),
+  ).toBeNull();
+  await expect(
+    page.getByRole("checkbox", { name: "Include Happy Returns" }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(
+    page.locator("#dashboard-catalog-import-workflow"),
+  ).toHaveAttribute(importIdAttribute, draftProjectId);
 });
 
 test("sign in instead from importer upgrades saved draft through importer checkout and survives cancel and success", async ({

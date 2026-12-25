@@ -988,6 +988,7 @@ export const ATLAS_FLOWS = [
           "integration",
           "tests/catalog-importer-checkout-router.test.ts",
         ),
+        testRef("integration", "tests/checkout-success-page-client.test.tsx"),
         testRef("integration", "tests/stripe-router-generate-checkout.test.ts"),
         testRef("integration", "tests/stripe-router.integration.test.ts"),
         testRef("integration", "tests/use-pro.test.tsx"),
