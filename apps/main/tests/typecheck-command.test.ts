@@ -12,10 +12,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Lockfile } from "next/dist/build/lockfile";
+import { installBindings } from "next/dist/build/swc/install-bindings";
 import { expect, it } from "vitest";
 import packageJson from "../package.json";
 
-it("checks fresh routes and ignores preserved dev validators after a rename", () => {
+it("checks fresh routes and ignores preserved dev validators after a rename", async () => {
   const appRoot = process.cwd();
   const fixture = mkdtempSync(path.join(tmpdir(), "daylily-typecheck-"));
   const fixtureApp = path.join(fixture, "apps/main");
@@ -35,6 +37,8 @@ it("checks fresh routes and ignores preserved dev validators after a rename", ()
     });
     return { status: result.status, output: result.stdout + result.stderr };
   };
+
+  let devLock: Lockfile | undefined;
 
   try {
     mkdirSync(path.dirname(route), { recursive: true });
@@ -78,6 +82,10 @@ it("checks fresh routes and ignores preserved dev validators after a rename", ()
     const staleValidator =
       "export type StaleRoute = typeof import('../../../src/app/api/before/route.js');\n";
     writeFileSync(path.join(devTypes, "validator.ts"), staleValidator);
+    // Hold Next's dev lock so next typegen treats .next/dev/types as owned by an active dev server.
+    await installBindings();
+    devLock = Lockfile.tryAcquire(path.join(fixtureApp, ".next/dev/lock"));
+    expect(devLock).toBeDefined();
     renameSync(path.dirname(route), path.join(fixtureApp, "src/app/api/after"));
     const renamed = run();
     expect(renamed, renamed.output).toMatchObject({ status: 0 });
@@ -88,6 +96,7 @@ it("checks fresh routes and ignores preserved dev validators after a rename", ()
       readFileSync(path.join(fixtureApp, ".next/types/validator.ts"), "utf8"),
     ).toContain("/api/after");
   } finally {
+    devLock?.unlockSync();
     rmSync(fixture, { recursive: true, force: true });
   }
 }, 90_000);
