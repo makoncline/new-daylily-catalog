@@ -543,7 +543,10 @@ export function TempListClient() {
   );
   return (
     <div
+      data-sentry-mask
       className={cn(
+        // eslint-disable-next-line shadcn/no-unknown-classes -- PostHog must exclude the grower's workspace from recordings.
+        "ph-no-capture",
         "mx-auto flex w-full min-w-0 flex-col gap-5 px-4 py-5 sm:gap-6 sm:px-6 lg:px-8",
         starting ? "max-w-272 lg:py-10" : "max-w-7xl lg:py-6",
       )}
@@ -765,6 +768,9 @@ export function TempListClient() {
               showCards={listings.some((row) => exampleIds.includes(row.id))}
               rows={rows}
               storageError={storageError}
+              loadError={loadError}
+              pendingReviewCount={uniqueReview.length + reviewIssues.length}
+              waitingForMatches={linked.length > 0 && details.isPending}
               onReset={() => setResetOpen(true)}
               busy={!ready || busy || writeBlocked}
               onEdit={openEditor}

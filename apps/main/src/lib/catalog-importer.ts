@@ -12,7 +12,7 @@ export interface SpreadsheetSheet {
 
 export interface ParsedSpreadsheet {
   fileName: string;
-  source?: "manual" | "sample" | "upload";
+  source?: "manual" | "playground" | "sample" | "upload";
   sheets: SpreadsheetSheet[];
 }
 
@@ -286,7 +286,9 @@ export interface CatalogImportDownloadSummary {
   unresolvedWarningCount: number;
 }
 
-function getDuplicateGroupKey(row: CatalogImportRow) {
+export function getCatalogImportDuplicateGroupKey(
+  row: Pick<CatalogImportRow, "match" | "title">,
+) {
   if (row.match?.cultivarReferenceId) {
     return `cultivar:${row.match.cultivarReferenceId}`;
   }
@@ -303,7 +305,7 @@ export function assignCatalogImportDuplicateGroups(rows: CatalogImportRow[]) {
       return { ...row, duplicateOfSourceRow: null };
     }
 
-    const groupKey = getDuplicateGroupKey(row);
+    const groupKey = getCatalogImportDuplicateGroupKey(row);
     const firstRow = groupKey ? (firstRowByGroup.get(groupKey) ?? null) : null;
     const duplicateOfSourceRow =
       firstRow && !(firstRow.duplicateAccepted && row.duplicateAccepted)
@@ -318,6 +320,21 @@ export function assignCatalogImportDuplicateGroups(rows: CatalogImportRow[]) {
       ? row
       : { ...row, duplicateOfSourceRow };
   });
+}
+
+export function getCatalogImportTelemetryCounts(rows: CatalogImportRow[]) {
+  const state = getCatalogImportState(rows);
+
+  return {
+    issue_count: state.counts.issueCount,
+    matched_count: state.counts.linkedListingCount,
+    ready_count: rows.filter(
+      (row) => getCatalogImportRowDisposition(row) === "ready",
+    ).length,
+    review_count: state.counts.pendingCultivarDecisionCount,
+    row_count: state.counts.includedListingCount,
+    warning_count: state.counts.warningCount,
+  };
 }
 
 export function getCatalogImportState(

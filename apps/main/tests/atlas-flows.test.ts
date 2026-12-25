@@ -77,7 +77,7 @@ describe("Atlas flow contract", () => {
   });
 
   it.each([
-    ["playground", ["temp-list-input"]],
+    ["playground", ["temp-list-input", "playground-handoff"]],
     ["dashboard-catalog-importer", ["dashboard-imports"]],
     ["profile-management", ["profile-workflow"]],
     ["listing-management", ["editor-save", "surface-history"]],

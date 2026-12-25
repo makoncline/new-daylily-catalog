@@ -387,7 +387,7 @@ export const ATLAS_FLOWS = [
     audience: "public",
     title: "Daylily Catalog Playground",
     description:
-      "Build and edit a catalog in the browser without an account. Download a spreadsheet or print catalog cards. This workspace is separate from onboarding.",
+      "Build a catalog without an account. Download a spreadsheet, print cards, or continue to a Pro import.",
     implementation: {
       entryPoints: [
         {
@@ -409,6 +409,14 @@ export const ATLAS_FLOWS = [
         {
           label: "Spreadsheet download and reset",
           path: "src/app/(public)/playground/_components/temp-list-preview.tsx",
+        },
+        {
+          label: "Continue to a saved import",
+          path: "src/app/(public)/playground/_components/playground-import.tsx",
+        },
+        {
+          label: "Prepare Playground listings for the catalog importer",
+          path: "src/app/(public)/playground/_lib/playground-import.ts",
         },
         {
           label: "Printable cards preview and generation",
@@ -480,13 +488,16 @@ export const ATLAS_FLOWS = [
         },
       ],
       invariants: [
-        "Only /temp-list redirects to /playground. Keep the workspace out of navigation and the sitemap. Mark it noindex. Do not change onboarding drafts or account data.",
+        "Only /temp-list redirects to /playground. Keep the workspace out of navigation and the sitemap. Mark it noindex. Editing the Playground never changes an account.",
         "Read the original browser list. Save edits and unfinished reviews locally. Keep failed additions available for retry. Block writes to unreadable storage until explicit reset. Never overwrite a different tab’s newer save.",
         "Limit new additions to 5,000 rows. Match in batches of at most 250. Preserve restored rows above the limit. Undo restores removed IDs once.",
         "Only exact matches link automatically. Keep sale names, donor details and extra columns. Skip repeated names on paste and exact duplicate spreadsheet rows. Keep invalid and unresolved entries for review.",
         "Ask how to read commas in dashboard list names before checking the sheet. Keep the choice on reload. Preserve commas in Playground downloads.",
         "Keep the active editor mounted when matches arrive. On phones, show cards first unless the grower chose a view. Keep Save Changes in reach.",
-        "Download the full catalog, including private notes, with the original importer’s first six columns. Print only the filtered rows. After download, explain how to reopen the file. Never start checkout.",
+        "Download the full catalog, including private notes, with the original importer’s first six columns. Print only the filtered rows. Downloads and printing never start checkout.",
+        "Keep the Playground copy. Resume the same draft on retry. Ask before replacing a changed import. Preserve row IDs, cultivar links, sale names, prices, notes and a shared list title. Never send Playground cells to upload sampling.",
+        "Keep the free editor and downloads available while cultivar details load. Wait for those details before import. Check the signed-in member's billing status in dashboard imports.",
+        "Require a separate action to continue to Pro. Verify the account before checkout. Active members can review the import without paying again. Create listings only after confirmation.",
       ],
     },
     tests: {
@@ -497,6 +508,10 @@ export const ATLAS_FLOWS = [
         testRef("integration", "tests/temp-list.test.ts"),
         testRef("integration", "tests/temp-list-input.test.tsx"),
         testRef("integration", "tests/temp-list-store.test.tsx"),
+        testRef("integration", "tests/playground-import.test.tsx"),
+        fullAppIntegrationRef(
+          "tests/integration/playground-handoff.integration.ts",
+        ),
         fullAppIntegrationRef(
           "tests/integration/temp-list-input.integration.ts",
         ),
@@ -778,6 +793,7 @@ export const ATLAS_FLOWS = [
       ],
       invariants: [
         "Keep the prepared draft and source rows across reloads and rejected writes.",
+        "Check existing listings again when returning to Imports. Wait for the check before offering another import.",
         "Create eligible, selected rows in batches of at most 100. Block a second submission before render and until refresh finishes.",
         "Record new listings after each successful batch that creates them. Send only the import ID and counts. Record completion separately when no ready rows remain.",
         "Keep native temp-list names, prices, notes, and explicit cultivar links through import.",
@@ -931,6 +947,10 @@ export const ATLAS_FLOWS = [
           path: "src/server/stripe/create-subscription-checkout.ts",
         },
         {
+          label: "Refresh the dashboard membership after checkout",
+          path: "src/app/dashboard/_components/dashboard-subscription-refresh-handler.tsx",
+        },
+        {
           label: "Recover existing guest payments",
           path: "src/app/catalog-importer/checkout/success/checkout-success-page-client.tsx",
         },
@@ -947,7 +967,8 @@ export const ATLAS_FLOWS = [
         "Offer feedback at the importer finish step, after the prepared catalog. Open it only on an explicit click. Keep downloads and checkout independent of the answer.",
         "Use the active PostHog API survey and existing SDK identity. Keep support available when feedback is unavailable.",
         "Keep previews and downloads public. Start account verification only after the paid checkout action. Continue directly to account-bound Stripe checkout or skip payment for active members.",
-        "Route the dashboard import Pro gate upgrade through the verified-account importer checkout with the saved draft's validated import ID, and keep normal checkout, billing recovery, and already-Pro paths unchanged.",
+        "Use the saved import ID for a prepared catalog upgrade. Preserve ordinary dashboard checkout and billing recovery. Recheck membership before charging again if another tab completed checkout.",
+        "Refresh the member's dashboard cache on return. Send members who need a billing update to the saved import with Update billing available.",
         "If the sign-in email differs from the checkout email, let the member switch accounts and return to the same checkout without paying again.",
       ],
     },
@@ -968,6 +989,7 @@ export const ATLAS_FLOWS = [
           "tests/catalog-importer-checkout-router.test.ts",
         ),
         testRef("integration", "tests/stripe-router-generate-checkout.test.ts"),
+        testRef("integration", "tests/stripe-router.integration.test.ts"),
         testRef("integration", "tests/use-pro.test.tsx"),
         fullAppIntegrationRef(
           "tests/integration/catalog-importer-checkout-provider-boundaries.integration.ts",
@@ -1426,7 +1448,7 @@ export const ATLAS_FLOWS = [
         "The dashboard renders the member's saved catalog before refresh completes. Old refreshes must not replace confirmed writes; successful refreshes reconcile additions and deletions.",
         "Copied listing links use the listing owner ID until the profile URL loads. Loading the profile must not close an open row menu.",
         "Reject old dashboard API routes before writing data. Show reload instructions and keep the unsaved form open.",
-        "Bind dashboard requests to the member that opened the session. Reject a changed or missing member identity before reads or writes.",
+        "Bind dashboard requests, including billing, to the member that opened the session. Reject a changed member identity before reads or writes. Require the binding on dashboardV2 requests.",
         "Store member versions as integer milliseconds and preserve stale-write rejection.",
         "Classify editor save conflicts by the tRPC code; keep drafts and load the latest version only on explicit recovery.",
         "Reuse the same create request ID for the same draft after lost create confirmation. Keep one saved listing after retry and include that ID in the failure report.",

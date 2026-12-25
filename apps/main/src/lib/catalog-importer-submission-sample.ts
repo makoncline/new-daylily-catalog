@@ -36,6 +36,7 @@ export function getCatalogImporterSubmissionSample({
   };
   selectedSheetIndex: number;
 }) {
+  if ((parsedSpreadsheet.source ?? "upload") !== "upload") return null;
   const sheet = parsedSpreadsheet.sheets[selectedSheetIndex];
   if (!sheet) return null;
 
@@ -68,7 +69,7 @@ export function logCatalogImporterSubmissionSample(
   input: Parameters<typeof getCatalogImporterSubmissionSample>[0],
 ) {
   const sample = getCatalogImporterSubmissionSample(input);
-  if (sample?.source !== "upload") return;
+  if (!sample) return;
 
   void fetch("/api/catalog-importer/submission-sample", {
     body: JSON.stringify(sample),
