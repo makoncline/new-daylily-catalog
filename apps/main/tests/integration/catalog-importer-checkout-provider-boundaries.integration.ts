@@ -186,7 +186,7 @@ test("sign in instead from importer upgrades saved draft through importer checko
   await expect(page).toHaveURL(checkoutUrl, { timeout: 15_000 });
   await expect(page.getByText("importer@example.test")).toBeVisible();
 
-  const checkoutState = await (
+  const checkoutState: unknown = await (
     await request.get(`${process.env.INTEGRATION_PROVIDER_URL}/__checkout`)
   ).json();
   expect(checkoutState).toEqual({
@@ -236,6 +236,106 @@ test("sign in instead from importer upgrades saved draft through importer checko
   expect(await db.listing.count({ where: { userId: member.id } })).toBe(0);
 });
 
+test("an open upgrade screen recovers a payment made in another tab without a second checkout", async ({
+  request,
+  context,
+  page,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error("Integration baseURL is required.");
+  await context.addCookies([
+    { name: "integration-auth", value: "anonymous", url: baseURL },
+  ]);
+  const checkoutUrl = `${process.env.INTEGRATION_PROVIDER_URL}/checkout`;
+  let checkoutVisits = 0;
+  await page.route(checkoutUrl, (route) => {
+    checkoutVisits++;
+    return route.continue();
+  });
+  await page.goto("/catalog-importer");
+  await reachCheckout(page);
+  await page
+    .getByRole("button", { name: "Verify importer@example.test" })
+    .click();
+  await expect(page).toHaveURL(checkoutUrl, { timeout: 15_000 });
+
+  await page.goto("/dashboard/imports");
+  const upgrade = page.getByTestId("dashboard-upgrade-to-pro");
+  await expect(upgrade).toBeVisible();
+  const payment = await request.post(checkoutUrl, { maxRedirects: 0 });
+  expect(payment.status()).toBe(303);
+  await upgrade.click();
+
+  await expect(
+    page.getByRole("checkbox", { name: "Include Happy Returns" }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(upgrade).toHaveCount(0);
+  expect(checkoutVisits).toBe(1);
+});
+
+test("dashboard imports keeps a prepared draft and shows Update billing for a past-due member", async ({
+  request,
+  context,
+  page,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error("Integration baseURL is required.");
+  await db.user.create({
+    data: {
+      clerkUserId: importerUser.id,
+      stripeCustomerId: "cus_integration_checkout",
+    },
+  });
+  await db.keyValue.create({
+    data: {
+      key: "stripe:customer:cus_integration_checkout",
+      value: JSON.stringify({
+        subscriptionId: "sub_integration_past_due",
+        status: "past_due",
+        priceId: "price_integration_monthly",
+        cancelAtPeriodEnd: false,
+      }),
+    },
+  });
+  await context.addCookies([
+    { name: "integration-auth", value: "importer", url: baseURL },
+  ]);
+
+  await page.goto("/catalog-importer");
+  await prepareSampleCatalog(page);
+  const importIdAttribute = "data-ph-capture-attribute-import_id";
+  const draftProjectId = await page
+    .locator("#catalog-importer-workbench")
+    .getAttribute(importIdAttribute);
+  if (!draftProjectId) throw new Error("Expected a prepared import ID.");
+
+  await page.goto("/dashboard/imports");
+  const workflow = page.locator("#dashboard-catalog-import-workflow");
+  await expect(workflow).toHaveAttribute(importIdAttribute, draftProjectId, {
+    timeout: 15_000,
+  });
+  await expect(workflow.getByText("Pro required", { exact: true })).toBeVisible(
+    { timeout: 15_000 },
+  );
+  await expect(page).toHaveURL(/\/dashboard\/imports$/);
+  await expect(
+    workflow.getByRole("heading", { name: "Create 10 prepared listings" }),
+  ).toBeVisible();
+  await expect(workflow.getByTestId("dashboard-update-billing")).toBeVisible();
+  await expect(
+    workflow.getByRole("button", { name: "Update billing", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByTestId("dashboard-upgrade-to-pro")).toHaveCount(0);
+  await expect(workflow.getByRole("button", { name: /upgrade/i })).toHaveCount(
+    0,
+  );
+  expect(
+    await (
+      await request.get(`${process.env.INTEGRATION_PROVIDER_URL}/__checkout`)
+    ).json(),
+  ).toBeNull();
+});
+
 test("dashboard imports without a saved draft keeps normal dashboard checkout", async ({
   request,
   context,
@@ -258,7 +358,7 @@ test("dashboard imports without a saved draft keeps normal dashboard checkout", 
   await page.getByTestId("dashboard-upgrade-to-pro").click();
   await expect(page).toHaveURL(checkoutUrl, { timeout: 15_000 });
 
-  const checkoutState = await (
+  const checkoutState: unknown = await (
     await request.get(`${process.env.INTEGRATION_PROVIDER_URL}/__checkout`)
   ).json();
   expect(checkoutState).toEqual({

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardImportProGate } from "@/app/dashboard/imports/_components/dashboard-import-pro-gate";
 import { createCatalogImportRows } from "@/lib/catalog-importer";
+import type * as CatalogImporterFile from "@/lib/catalog-importer-file";
 import {
   clearCatalogImporterDraft,
   readCatalogImporterDraft,
@@ -23,7 +24,7 @@ vi.mock("next/navigation", () => ({
   }),
 }));
 vi.mock("@/lib/catalog-importer-file", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/catalog-importer-file")>()),
+  ...(await importOriginal<typeof CatalogImporterFile>()),
   downloadCatalogImportFile: mocks.downloadFile,
 }));
 vi.mock("@/hooks/use-pro", () => ({

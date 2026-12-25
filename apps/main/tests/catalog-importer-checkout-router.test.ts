@@ -163,17 +163,20 @@ describe("catalog importer checkout", () => {
     expect(stripeMocks.checkoutCreate).not.toHaveBeenCalled();
   });
 
-  it("takes existing members directly to their import", async () => {
-    subscriptionMocks.syncStripeSubscriptionToKV.mockResolvedValue({
-      status: "active",
-    });
-    await expect(
-      importerCaller().createSignedInCheckout(checkoutInput()),
-    ).resolves.toEqual({
-      url: "/dashboard/imports?subscriptionSynced=1",
-    });
-    expect(stripeMocks.checkoutCreate).not.toHaveBeenCalled();
-  });
+  it.each(["active", "past_due"])(
+    "returns a member with a %s subscription to the saved import without checkout",
+    async (status) => {
+      subscriptionMocks.syncStripeSubscriptionToKV.mockResolvedValue({
+        status,
+      });
+      await expect(
+        importerCaller().createSignedInCheckout(checkoutInput()),
+      ).resolves.toEqual({
+        url: "/dashboard/imports?subscriptionSynced=1",
+      });
+      expect(stripeMocks.checkoutCreate).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects client-supplied Stripe price IDs", async () => {
     const caller = importerCaller();

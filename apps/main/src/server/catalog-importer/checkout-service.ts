@@ -180,7 +180,7 @@ export async function createSignedInCatalogImporterCheckout({
   };
 
   return createSubscriptionCheckout({
-    activeSubscriptionPath: importUrl,
+    existingSubscriptionPath: importUrl,
     cancelPath: `${input.returnTo}?checkout=canceled&import_id=${encodeURIComponent(
       input.importId,
     )}`,
