@@ -117,8 +117,8 @@ export function CheckoutSuccessPageClient({
     );
   }
 
-  if (isLoaded && userId) {
-    const code = claimCheckout.error?.data?.code;
+  if (!isLoaded || userId) {
+    const code = userId ? claimCheckout.error?.data?.code : undefined;
     if (code === "FORBIDDEN" || code === "CONFLICT") {
       return (
         <CheckoutShell
@@ -154,7 +154,7 @@ export function CheckoutSuccessPageClient({
         title="Opening your import"
         description={SUBSCRIPTION_CONFIG.COPY.STATUS.ACTIVE_DESCRIPTION}
       >
-        {claimCheckout.error ? (
+        {userId && claimCheckout.error ? (
           <div className="space-y-3">
             <p className="text-destructive text-sm">
               {claimCheckout.error.message}
@@ -164,7 +164,9 @@ export function CheckoutSuccessPageClient({
             </Button>
           </div>
         ) : (
-          <p className="text-muted-foreground text-sm">Please wait…</p>
+          <p className="text-muted-foreground text-sm" role="status">
+            Please wait…
+          </p>
         )}
       </CheckoutShell>
     );

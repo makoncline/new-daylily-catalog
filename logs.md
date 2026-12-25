@@ -249,3 +249,9 @@ check current code before applying them.
 - [2026-12-23] Named catalog imports: Prisma nested connect generated a chain of OR conditions that exceeded the production SQLite expression depth of 100. Keep bulk membership writes in the import transaction. Check the generated SQL with node:sqlite at exprDepth 100 because local SQLite accepts deeper expressions by default.
 
 - [2026-12-23] Checkout lookup: The shared Clerk test address can match hundreds of abandoned Stripe sandbox customers. A subscription request for each one can outlast the browser test. Expand subscriptions on the paginated customer lookup and skip the extra request only for confirmed empty results.
+
+- [2026-12-25] Playground retries: Search results and a fresh cultivar lookup can return different registration details for the same flower. Compare row IDs and grower-entered fields when resuming an import after checkout. Keep the original import ID for retries and use a new one after a confirmed replacement.
+
+- [2026-12-25] Dashboard cache: The public shell and the member dashboard use separate query clients. Refresh membership inside the member provider. Test a return with the browser Back button. A full navigation can hide stale membership and listing data.
+
+- [2026-12-25] Checkout auth gating: Rendering Clerk SignIn while useAuth().isLoaded is false puts unhydrated sign-in controls in SSR HTML and flashes sign-in for signed-in members. During dev chunk load, Playwright can click the button before React attaches handlers. Wait for isLoaded before rendering CheckoutSignIn and check SSR HTML for the absence of the sign-in prompt.

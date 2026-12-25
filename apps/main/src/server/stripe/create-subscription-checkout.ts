@@ -16,14 +16,14 @@ import { syncStripeSubscriptionToKV } from "@/server/stripe/sync-subscription";
 type AuthenticatedUser = NonNullable<TRPCInternalContext["_authUser"]>;
 
 export async function createSubscriptionCheckout({
-  activeSubscriptionPath,
+  existingSubscriptionPath,
   cancelPath,
   db,
   metadata,
   successPath,
   user,
 }: {
-  activeSubscriptionPath?: string;
+  existingSubscriptionPath?: string;
   cancelPath: string;
   db: TRPCInternalContext["db"];
   metadata: Record<string, string>;
@@ -54,19 +54,14 @@ export async function createSubscriptionCheckout({
   if (stripeCustomerId) {
     const subscription = await syncStripeSubscriptionToKV(stripeCustomerId);
 
-    if (hasActiveSubscription(subscription.status)) {
-      if (activeSubscriptionPath) return { url: activeSubscriptionPath };
+    const active = hasActiveSubscription(subscription.status);
+    if (active || needsBillingAttention(subscription.status)) {
+      if (existingSubscriptionPath) return { url: existingSubscriptionPath };
       throw new TRPCError({
         code: "CONFLICT",
-        message: "An active subscription already exists for this account.",
-      });
-    }
-
-    if (needsBillingAttention(subscription.status)) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message:
-          "This account already has a subscription that needs a billing update.",
+        message: active
+          ? "An active subscription already exists for this account."
+          : "This account already has a subscription that needs a billing update.",
       });
     }
   }

@@ -75,6 +75,7 @@ import {
   type TempPreviewRow,
 } from "../_lib/temp-list";
 import styles from "../playground.module.css";
+import { PlaygroundImport } from "./playground-import";
 import { TempCatalogPrint } from "./temp-catalog-print";
 
 export function TempListPreview({
@@ -82,6 +83,9 @@ export function TempListPreview({
   showCards,
   busy,
   storageError,
+  loadError,
+  pendingReviewCount = 0,
+  waitingForMatches,
   onEdit,
   onUpdate,
   onRemove,
@@ -92,6 +96,9 @@ export function TempListPreview({
   showCards: boolean;
   busy: boolean;
   storageError: string | null;
+  loadError?: string;
+  pendingReviewCount?: number;
+  waitingForMatches?: boolean;
   onEdit: (listing: TempListing) => void;
   onUpdate: (listing: TempListing) => boolean;
   onRemove: (ids: string[]) => boolean;
@@ -322,6 +329,11 @@ export function TempListPreview({
           This spreadsheet includes your private notes.
         </p>
       ) : null}
+      <PlaygroundImport
+        rows={rows}
+        disabled={busy || !!storageError || !!loadError || !!waitingForMatches}
+        pendingReviewCount={pendingReviewCount}
+      />
       {selected.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
           <DropdownMenu>

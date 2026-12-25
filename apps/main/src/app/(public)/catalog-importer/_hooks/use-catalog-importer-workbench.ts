@@ -17,8 +17,8 @@ import {
   detectHeaderRow,
   getAutomaticCultivarMatch,
   getCatalogImportDownloadSummary,
-  getCatalogImportRowDisposition,
   getCatalogImportState,
+  getCatalogImportTelemetryCounts,
   getSourceColumns,
   suggestColumnMapping,
 } from "@/lib/catalog-importer";
@@ -59,21 +59,6 @@ const MANUAL_CATALOG_HEADERS = [
 function getCatalogImportFileType(fileName: string) {
   const extension = fileName.split(".").pop()?.toLowerCase();
   return extension === "csv" || extension === "xlsx" ? extension : "unknown";
-}
-
-function getCatalogImportTelemetryCounts(rows: CatalogImportRow[]) {
-  const state = getCatalogImportState(rows);
-
-  return {
-    issue_count: state.counts.issueCount,
-    matched_count: state.counts.linkedListingCount,
-    ready_count: rows.filter(
-      (row) => getCatalogImportRowDisposition(row) === "ready",
-    ).length,
-    review_count: state.counts.pendingCultivarDecisionCount,
-    row_count: state.counts.includedListingCount,
-    warning_count: state.counts.warningCount,
-  };
 }
 
 function mappingsAreEqual(

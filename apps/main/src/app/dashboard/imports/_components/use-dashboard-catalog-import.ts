@@ -73,7 +73,7 @@ export function useDashboardCatalogImport(
   });
   const importRows = api.dashboardV2.listing.importRows.useMutation();
   const existingListings = api.dashboardV2.listing.list.useQuery(undefined, {
-    refetchOnMount: false,
+    refetchOnMount: "always",
     refetchOnWindowFocus: false,
     staleTime: Infinity,
   });
@@ -260,22 +260,30 @@ export function useDashboardCatalogImport(
       if (result.listId) void commitSession({ importListId: result.listId });
       const importedIds = selectedReadyRows.map((row) => row.id);
       const remainingCount = Math.max(0, readyRows.length - rows.length);
+      const batchExistingCount =
+        result.existingCount + result.skippedExactCount;
       const nextTotals = {
         createdCount: importTotals.current.createdCount + result.createdCount,
-        existingCount:
-          importTotals.current.existingCount +
-          result.existingCount +
-          result.skippedExactCount,
+        existingCount: importTotals.current.existingCount + batchExistingCount,
         importedCount: importTotals.current.importedCount + rows.length,
       };
       importTotals.current = nextTotals;
       setImportedRowIds((current) => new Set([...current, ...importedIds]));
       setSelectedRowIds(null);
       setBatchResult({
-        alreadyExistedCount: result.existingCount + result.skippedExactCount,
+        alreadyExistedCount: batchExistingCount,
         createdCount: result.createdCount,
         remainingCount,
       });
+      if (result.createdCount > 0) {
+        capturePosthogEvent("catalog_import_listings_created", {
+          created_count: result.createdCount,
+          existing_count: batchExistingCount,
+          import_id: session.projectId,
+          imported_count: rows.length,
+          remaining_count: remainingCount,
+        });
+      }
       if (remainingCount === 0 && !importCompleted.current) {
         importCompleted.current = true;
         capturePosthogEvent("catalog_import_completed", {

@@ -30,6 +30,7 @@ export type PosthogEventName =
   | "public_cultivar_search_results_viewed"
   | "public_cultivar_search_result_opened"
   | "catalog_import_previewed"
+  | "catalog_import_listings_created"
   | "catalog_import_failed"
   | "catalog_import_completed"
   | "seller_order_method_clicked"

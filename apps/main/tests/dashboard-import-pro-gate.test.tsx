@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardImportProGate } from "@/app/dashboard/imports/_components/dashboard-import-pro-gate";
 import { createCatalogImportRows } from "@/lib/catalog-importer";
+import type * as CatalogImporterFile from "@/lib/catalog-importer-file";
 import {
   clearCatalogImporterDraft,
   readCatalogImporterDraft,
@@ -10,13 +11,30 @@ import {
   type CatalogImporterDraft,
 } from "@/lib/catalog-importer-draft";
 
-const downloadFile = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/catalog-importer-file", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/catalog-importer-file")>()),
-  downloadCatalogImportFile: downloadFile,
+const mocks = vi.hoisted(() => ({
+  downloadFile: vi.fn(),
+  openStripePortal: vi.fn(),
+  routerPush: vi.fn(),
+  sendToCheckout: vi.fn(),
+  usePro: vi.fn(),
 }));
-vi.mock("@/components/pro-membership-action", () => ({
-  ProMembershipAction: () => <button type="button">Upgrade to Pro</button>,
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    push: mocks.routerPush,
+  }),
+}));
+vi.mock("@/lib/catalog-importer-file", async (importOriginal) => ({
+  ...(await importOriginal<typeof CatalogImporterFile>()),
+  downloadCatalogImportFile: mocks.downloadFile,
+}));
+vi.mock("@/hooks/use-pro", () => ({
+  usePro: mocks.usePro,
+}));
+vi.mock("@/hooks/use-stripe-portal", () => ({
+  useStripePortal: () => ({
+    isPending: false,
+    openStripePortal: mocks.openStripePortal,
+  }),
 }));
 
 function preparedDraft(): CatalogImporterDraft {
@@ -60,8 +78,15 @@ function preparedDraft(): CatalogImporterDraft {
 describe("DashboardImportProGate", () => {
   beforeEach(async () => {
     await clearCatalogImporterDraft();
-    downloadFile.mockReset();
-    downloadFile.mockResolvedValue(undefined);
+    vi.clearAllMocks();
+    mocks.downloadFile.mockResolvedValue(undefined);
+    mocks.usePro.mockReturnValue({
+      isLoading: false,
+      isPending: false,
+      isPro: false,
+      sendToCheckout: mocks.sendToCheckout,
+      subscriptionStatus: "none",
+    });
   });
   it("restores prepared downloads without loading the public builder or changing the draft", async () => {
     const draft = preparedDraft();
@@ -75,6 +100,9 @@ describe("DashboardImportProGate", () => {
     expect(
       screen.getByRole("button", { name: "Upgrade to Pro" }),
     ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Not ready for Pro? Tell us why" }),
+    ).toBeVisible();
     for (const [name, fileName] of [
       ["Download prepared import file", "garden-prepared-import.csv"],
       ["Download enhanced original", "garden-enhanced-original.csv"],
@@ -83,17 +111,21 @@ describe("DashboardImportProGate", () => {
       await waitFor(() => expect(button).toBeEnabled());
       fireEvent.click(button);
       await waitFor(() =>
-        expect(downloadFile).toHaveBeenLastCalledWith(
+        expect(mocks.downloadFile).toHaveBeenLastCalledWith(
           expect.objectContaining({ fileName }),
         ),
       );
     }
-    expect(JSON.stringify(downloadFile.mock.lastCall)).toContain("Rose flower");
-    expect(JSON.stringify(downloadFile.mock.lastCall)).toContain("West bed");
+    expect(JSON.stringify(mocks.downloadFile.mock.lastCall)).toContain(
+      "Rose flower",
+    );
+    expect(JSON.stringify(mocks.downloadFile.mock.lastCall)).toContain(
+      "West bed",
+    );
     expect(await readCatalogImporterDraft()).toEqual(restoredDraft);
   });
   it("keeps a failed download available for retry", async () => {
-    downloadFile.mockRejectedValueOnce(new Error("Download blocked"));
+    mocks.downloadFile.mockRejectedValueOnce(new Error("Download blocked"));
     render(<DashboardImportProGate initialDraft={preparedDraft()} />);
     fireEvent.click(
       screen.getByRole("button", { name: "Download prepared import file" }),
@@ -102,9 +134,95 @@ describe("DashboardImportProGate", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Download prepared import file" }),
     );
-    await waitFor(() => expect(downloadFile).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mocks.downloadFile).toHaveBeenCalledTimes(2));
     await waitFor(() =>
       expect(screen.queryByText(/Download blocked/)).not.toBeInTheDocument(),
     );
+  });
+  it("routes a signed-in non-Pro user with a saved draft through importer checkout", async () => {
+    render(<DashboardImportProGate initialDraft={preparedDraft()} />);
+
+    const upgradeButton = screen.getByTestId("dashboard-upgrade-to-pro");
+    fireEvent.click(upgradeButton);
+
+    expect(mocks.routerPush).toHaveBeenCalledWith(
+      "/catalog-importer/checkout?import_id=garden-project",
+    );
+    expect(mocks.sendToCheckout).not.toHaveBeenCalled();
+    await waitFor(() => expect(upgradeButton).toBeEnabled());
+  });
+  it.each([
+    { label: "no draft", draft: null },
+    {
+      label: "a draft without a saved ID",
+      draft: { ...preparedDraft(), projectId: undefined },
+    },
+    {
+      label: "a draft without a spreadsheet",
+      draft: { ...preparedDraft(), parsedSpreadsheet: null },
+    },
+    {
+      label: "an unprepared draft",
+      draft: { ...preparedDraft(), matchedRows: null },
+    },
+    {
+      label: "a draft with no included listings",
+      draft: {
+        ...preparedDraft(),
+        matchedRows: preparedDraft().matchedRows!.map((row) => ({
+          ...row,
+          outputState: "removed" as const,
+        })),
+      },
+    },
+    {
+      label: "a draft with an invalid import ID",
+      draft: { ...preparedDraft(), projectId: "   " },
+    },
+  ])("uses the normal dashboard checkout for $label", ({ draft }) => {
+    render(<DashboardImportProGate initialDraft={draft} />);
+
+    fireEvent.click(screen.getByTestId("dashboard-upgrade-to-pro"));
+
+    expect(mocks.sendToCheckout).toHaveBeenCalledTimes(1);
+    expect(mocks.routerPush).not.toHaveBeenCalled();
+  });
+  it("keeps update-billing for accounts needing billing attention even with a saved draft", () => {
+    mocks.usePro.mockReturnValue({
+      isLoading: false,
+      isPending: false,
+      isPro: false,
+      sendToCheckout: mocks.sendToCheckout,
+      subscriptionStatus: "past_due",
+    });
+
+    render(<DashboardImportProGate initialDraft={preparedDraft()} />);
+
+    fireEvent.click(screen.getByTestId("dashboard-update-billing"));
+
+    expect(mocks.openStripePortal).toHaveBeenCalledTimes(1);
+    expect(mocks.routerPush).not.toHaveBeenCalled();
+    expect(mocks.sendToCheckout).not.toHaveBeenCalled();
+    expect(
+      screen.queryByTestId("dashboard-upgrade-to-pro"),
+    ).not.toBeInTheDocument();
+  });
+  it("hides upgrade and billing actions for already-Pro accounts", () => {
+    mocks.usePro.mockReturnValue({
+      isLoading: false,
+      isPending: false,
+      isPro: true,
+      sendToCheckout: mocks.sendToCheckout,
+      subscriptionStatus: "active",
+    });
+
+    render(<DashboardImportProGate initialDraft={preparedDraft()} />);
+
+    expect(
+      screen.queryByTestId("dashboard-upgrade-to-pro"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("dashboard-update-billing"),
+    ).not.toBeInTheDocument();
   });
 });

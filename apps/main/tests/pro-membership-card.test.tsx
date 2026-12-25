@@ -1,5 +1,4 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import type React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ProMembershipCard } from "@/app/dashboard/_components/stats-card";
 
@@ -17,14 +16,6 @@ vi.mock("@/hooks/use-stripe-portal", () => ({
     isPending: false,
     openStripePortal: mocks.openStripePortal,
   }),
-}));
-
-vi.mock("@/components/checkout-button", () => ({
-  CheckoutButton: (props: React.ComponentProps<"button">) => (
-    <button type="button" {...props}>
-      Upgrade to Pro
-    </button>
-  ),
 }));
 
 describe("ProMembershipCard", () => {

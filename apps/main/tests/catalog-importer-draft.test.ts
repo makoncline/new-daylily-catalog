@@ -8,6 +8,7 @@ import {
   clearCatalogImporterDraft,
   migrateLegacyCatalogImporterDraft,
   readCatalogImporterDraft,
+  replaceCatalogImporterDraft,
   writeCatalogImporterDraft,
   type CatalogImporterDraft,
 } from "@/lib/catalog-importer-draft";
@@ -27,6 +28,28 @@ function createStorage() {
   };
 }
 
+function savedCatalog(): CatalogImporterDraft {
+  return {
+    activeReviewRowId: null,
+    headerRowIndex: 0,
+    mapping: {
+      cultivarReferenceId: null,
+      description: 2,
+      price: 1,
+      privateNote: 3,
+      title: 0,
+    },
+    matchedRows: null,
+    matchedRowsKey: null,
+    parsedSpreadsheet: {
+      fileName: "catalog.csv",
+      sheets: [{ name: "CSV", rows: [["name"], ["Stella de Oro"]] }],
+    },
+    selectedSheetIndex: 0,
+    version: 3,
+  };
+}
+
 describe("catalog importer browser draft", () => {
   afterEach(async () => {
     await clearCatalogImporterDraft();
@@ -34,25 +57,7 @@ describe("catalog importer browser draft", () => {
 
   it("round trips progress and clears it on reset", async () => {
     const storage = createStorage();
-    const draft: CatalogImporterDraft = {
-      activeReviewRowId: null,
-      headerRowIndex: 0,
-      mapping: {
-        cultivarReferenceId: null,
-        description: 2,
-        price: 1,
-        privateNote: 3,
-        title: 0,
-      },
-      matchedRows: null,
-      matchedRowsKey: null,
-      parsedSpreadsheet: {
-        fileName: "catalog.csv",
-        sheets: [{ name: "CSV", rows: [["name"], ["Stella de Oro"]] }],
-      },
-      selectedSheetIndex: 0,
-      version: 3,
-    };
+    const draft = savedCatalog();
 
     await expect(writeCatalogImporterDraft(draft, storage)).resolves.toBe(
       "saved",
@@ -62,6 +67,33 @@ describe("catalog importer browser draft", () => {
     expect(restored?.projectId).toEqual(expect.any(String));
     await expect(clearCatalogImporterDraft(storage)).resolves.toBe(true);
     expect(storage.values.has(CATALOG_IMPORT_DRAFT_STORAGE_KEY)).toBe(false);
+  });
+
+  it("keeps the saved catalog through a failed read or a full browser store", async () => {
+    const storage = createStorage();
+    const draft = { ...savedCatalog(), projectId: "saved-before-checkout" };
+    await writeCatalogImporterDraft(draft, storage);
+    await expect(
+      readCatalogImporterDraft({
+        ...storage,
+        get: async () => {
+          throw new Error("Storage unavailable");
+        },
+      }),
+    ).resolves.toBeNull();
+    expect(storage.values.get(CATALOG_IMPORT_DRAFT_STORAGE_KEY)).toEqual(draft);
+
+    await expect(
+      readCatalogImporterDraft({
+        ...storage,
+        set: async () => {
+          throw new DOMException("Storage full", "QuotaExceededError");
+        },
+      }),
+    ).resolves.toMatchObject(draft);
+    await expect(readCatalogImporterDraft(storage)).resolves.toMatchObject(
+      draft,
+    );
   });
 
   it("keeps drafts larger than the old localStorage limit", async () => {
@@ -90,6 +122,37 @@ describe("catalog importer browser draft", () => {
     const restored = await readCatalogImporterDraft();
     expect(restored).toMatchObject(draft);
     expect(restored?.projectId).toEqual(expect.any(String));
+  });
+
+  it("only replaces the draft the grower agreed to replace", async () => {
+    const original = { ...savedCatalog(), projectId: "spring" };
+    const otherTab = { ...savedCatalog(), projectId: "fall" };
+    const replacement = { ...savedCatalog(), projectId: "playground-new" };
+    await expect(replaceCatalogImporterDraft(original, null)).resolves.toBe(
+      "saved",
+    );
+    const approved = await readCatalogImporterDraft();
+    const edit = { ...original, importListTitle: "Updated in another tab" };
+    await writeCatalogImporterDraft(edit);
+    await expect(
+      replaceCatalogImporterDraft(replacement, approved),
+    ).resolves.toBe("changed");
+    expect(await readCatalogImporterDraft()).toMatchObject(edit);
+    await writeCatalogImporterDraft(otherTab);
+    await expect(replaceCatalogImporterDraft(replacement, null)).resolves.toBe(
+      "changed",
+    );
+    await expect(
+      replaceCatalogImporterDraft(replacement, approved),
+    ).resolves.toBe("changed");
+    const confirmed = await readCatalogImporterDraft();
+    expect(confirmed?.projectId).toBe(otherTab.projectId);
+    await expect(
+      replaceCatalogImporterDraft(replacement, confirmed),
+    ).resolves.toBe("saved");
+    expect((await readCatalogImporterDraft())?.projectId).toBe(
+      replacement.projectId,
+    );
   });
 
   it("realigns cultivar IDs from existing manual catalog drafts", async () => {
@@ -171,7 +234,8 @@ describe("catalog importer browser draft", () => {
       }),
     );
 
-    await expect(readCatalogImporterDraft()).resolves.toMatchObject({
+    const migrated = await readCatalogImporterDraft();
+    expect(migrated).toMatchObject({
       mapping: {
         cultivarReferenceId: null,
         title: 0,
@@ -179,13 +243,11 @@ describe("catalog importer browser draft", () => {
       parsedSpreadsheet: { fileName: "legacy.csv" },
       version: 3,
     });
+    expect(migrated?.projectId).toEqual(expect.any(String));
     expect(
       window.localStorage.getItem(CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY),
     ).toBeNull();
-    await expect(readCatalogImporterDraft()).resolves.toMatchObject({
-      parsedSpreadsheet: { fileName: "legacy.csv" },
-      version: 3,
-    });
+    await expect(readCatalogImporterDraft()).resolves.toEqual(migrated);
   });
 
   it("migrates v2 IndexedDB row state and provenance without losing progress", async () => {
@@ -201,13 +263,13 @@ describe("catalog importer browser draft", () => {
       },
       rows: [["name"], ["Vanguard 2"]],
     });
-    const {
-      linkProvenance: _linkProvenance,
-      linkState: _linkState,
-      outputState: _outputState,
-      rowKind: _rowKind,
-      ...legacyRow
-    } = currentRow!;
+    const legacyRow: Partial<NonNullable<typeof currentRow>> = {
+      ...currentRow,
+    };
+    delete legacyRow.linkProvenance;
+    delete legacyRow.linkState;
+    delete legacyRow.outputState;
+    delete legacyRow.rowKind;
     const match = {
       bloomSizeIn: null,
       bloomSeason: null,

@@ -122,7 +122,7 @@ function Catalog({
     let cancelled = false;
     void utils.dashboardV2.userProfile.get.prefetch();
     void utils.stripe.getSubscription
-      .fetch()
+      .fetch(undefined, { staleTime: 0 })
       .then((subscription) => {
         if (!cancelled) writeCachedSubscription(clerkUserId, subscription);
       })

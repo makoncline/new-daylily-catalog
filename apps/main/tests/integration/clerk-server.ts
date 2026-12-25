@@ -66,7 +66,6 @@ export function clerkMiddleware(
 
 export async function clerkClient() {
   return {
-    // Substitute only the external OAuth provider. App admission and account lookup stay real.
     authenticateRequest: async (request: Request) => ({
       toAuth: () =>
         request.headers.get("authorization") ===
@@ -77,7 +76,12 @@ export async function clerkClient() {
               clientId: "integration-oauth-client",
               scopes: ["catalog:read", "catalog:write"],
             }
-          : { isAuthenticated: false },
+          : request.headers
+                .get("cookie")
+                ?.split(/;\s*/)
+                .includes("__session=integration-importer")
+            ? { isAuthenticated: true, userId: importerUser.id }
+            : { isAuthenticated: false },
     }),
     users: {
       getUser: async (id: string) =>

@@ -1,4 +1,4 @@
-import { del, get, set } from "idb-keyval";
+import { del, get, set, update } from "idb-keyval";
 import {
   CATALOG_IMPORT_DRAFT_STORAGE_KEY,
   CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY,
@@ -313,9 +313,10 @@ export async function migrateLegacyCatalogImporterDraft(storage: DraftStorage) {
       return null;
     }
 
-    await storage.set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, draft);
+    const normalized = normalizeCatalogImporterDraft(draft);
+    await storage.set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, normalized);
     window.localStorage.removeItem(CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY);
-    return draft;
+    return normalized;
   } catch {
     return null;
   }
@@ -330,47 +331,22 @@ export async function readCatalogImporterDraft(
   }
 
   try {
-    const draft = await selectedStorage.get(CATALOG_IMPORT_DRAFT_STORAGE_KEY);
-    if (isCatalogImporterDraft(draft)) {
-      const normalizedDraft = normalizeCatalogImporterDraft(draft);
-      await selectedStorage.set(
-        CATALOG_IMPORT_DRAFT_STORAGE_KEY,
-        normalizedDraft,
-      );
-      return normalizedDraft;
-    }
-    const migratedDraft = migrateDraft(draft);
-    if (migratedDraft) {
-      await selectedStorage.set(
-        CATALOG_IMPORT_DRAFT_STORAGE_KEY,
-        migratedDraft,
-      );
-      const normalizedDraft = normalizeCatalogImporterDraft(migratedDraft);
-      await selectedStorage.set(
-        CATALOG_IMPORT_DRAFT_STORAGE_KEY,
-        normalizedDraft,
-      );
-      return normalizedDraft;
+    const saved = await selectedStorage.get(CATALOG_IMPORT_DRAFT_STORAGE_KEY);
+    const draft = isCatalogImporterDraft(saved) ? saved : migrateDraft(saved);
+    if (!draft) {
+      return storage
+        ? null
+        : await migrateLegacyCatalogImporterDraft(selectedStorage);
     }
 
-    if (!storage) {
-      const legacyDraft =
-        await migrateLegacyCatalogImporterDraft(selectedStorage);
-      if (legacyDraft) {
-        return normalizeCatalogImporterDraft(legacyDraft);
-      }
+    const normalized = normalizeCatalogImporterDraft(draft);
+    if (draft !== saved || draft.projectId !== normalized.projectId) {
+      await writeCatalogImporterDraft(normalized, selectedStorage);
     }
-
-    await selectedStorage.delete(CATALOG_IMPORT_DRAFT_STORAGE_KEY);
+    return normalized;
   } catch {
-    try {
-      await selectedStorage.delete(CATALOG_IMPORT_DRAFT_STORAGE_KEY);
-    } catch {
-      // The page can still run without browser persistence.
-    }
+    return null;
   }
-
-  return null;
 }
 
 export async function writeCatalogImporterDraft(
@@ -387,6 +363,37 @@ export async function writeCatalogImporterDraft(
     return "saved";
   } catch {
     return "unavailable";
+  }
+}
+
+export async function replaceCatalogImporterDraft(
+  draft: CatalogImporterDraft,
+  expectedDraft: CatalogImporterDraft | null,
+): Promise<"saved" | "changed" | "unavailable"> {
+  const changed = new Error("The saved import changed.");
+  try {
+    await update<unknown>(CATALOG_IMPORT_DRAFT_STORAGE_KEY, (current) => {
+      if (current === undefined) {
+        if (
+          expectedDraft !== null ||
+          window.localStorage.getItem(CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY)
+        ) {
+          throw changed;
+        }
+      } else if (
+        !expectedDraft ||
+        !isCatalogImporterDraft(current) ||
+        current.projectId !== expectedDraft.projectId ||
+        JSON.stringify(normalizeCatalogImporterDraft(current)) !==
+          JSON.stringify(expectedDraft)
+      ) {
+        throw changed;
+      }
+      return draft;
+    });
+    return "saved";
+  } catch (error) {
+    return error === changed ? "changed" : "unavailable";
   }
 }
 
