@@ -768,6 +768,10 @@ export const ATLAS_FLOWS = [
           path: "src/app/dashboard/imports/_components/use-dashboard-catalog-import.ts",
         },
         {
+          label: "Catalog import events",
+          path: "src/lib/analytics/posthog.ts",
+        },
+        {
           label: "Import server validation",
           path: "src/server/api/routers/dashboard-db/listing.ts",
         },
@@ -775,6 +779,7 @@ export const ATLAS_FLOWS = [
       invariants: [
         "Keep the prepared draft and source rows across reloads and rejected writes.",
         "Create eligible, selected rows in batches of at most 100. Block a second submission before render and until refresh finishes.",
+        "Record new listings after each successful batch that creates them. Send only the import ID and counts. Record completion separately when no ready rows remain.",
         "Keep native temp-list names, prices, notes, and explicit cultivar links through import.",
         "Save up to 100 listings and their optional named list atomically. Reuse exact owned matches and keep retries idempotent.",
         "Advance the saved list version for each import batch so incremental sync includes its membership.",
