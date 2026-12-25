@@ -1,7 +1,10 @@
 "use client";
 
 import posthog from "posthog-js";
-import { getBrowserRuntimeConfig } from "@/lib/browser-runtime-config";
+import {
+  getBrowserRuntimeConfig,
+  isPreviewDocument,
+} from "@/lib/browser-runtime-config";
 
 export type PosthogEventName =
   | "home_signup_cta_clicked"
@@ -91,7 +94,7 @@ export async function getPosthogClient() {
 }
 
 async function initializePosthog() {
-  if (process.env.NODE_ENV !== "production") {
+  if (isPreviewDocument || process.env.NODE_ENV !== "production") {
     return false;
   }
 

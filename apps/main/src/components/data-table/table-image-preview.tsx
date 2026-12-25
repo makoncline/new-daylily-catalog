@@ -4,6 +4,7 @@ import {
   OptimizedImage,
   type OptimizedImageSource,
 } from "@/components/optimized-image";
+import { useCatalogCaptureBlock } from "@/components/private-catalog";
 import { cn } from "@/lib/utils";
 import {
   Dialog,
@@ -25,6 +26,7 @@ export function TableImagePreview({
   cultivarReferenceImage,
   imageAlt = "Image preview",
 }: TableImagePreviewProps) {
+  const privateCatalog = useCatalogCaptureBlock();
   const allImages: OptimizedImageSource[] = [
     ...images,
     ...(cultivarReferenceImage ? [cultivarReferenceImage] : []),
@@ -39,6 +41,9 @@ export function TableImagePreview({
       <DialogTrigger asChild>
         <button
           type="button"
+          data-sentry-element={
+            privateCatalog ? "PreviewCatalogImage" : undefined
+          }
           aria-label={
             imageAlt === "Image preview" ? undefined : `Preview ${imageAlt}`
           }

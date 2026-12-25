@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
+import { trackPlaygroundReady } from "@/app/catalog-importer/preview/events";
 import { capturePosthogEvent } from "@/lib/analytics/posthog";
 import { getCatalogImportTelemetryCounts } from "@/lib/catalog-importer";
 import type { CatalogImporterDraft } from "@/lib/catalog-importer-draft";
@@ -90,6 +91,8 @@ export function PlaygroundImport({
         import_id: result.draft.projectId,
         ...getCatalogImportTelemetryCounts(result.draft.matchedRows ?? []),
       });
+      if (intent === "continue")
+        trackPlaygroundReady(result.draft, selection.rows.length);
       router.push(result.destination);
     } catch (cause) {
       setPrompt(null);

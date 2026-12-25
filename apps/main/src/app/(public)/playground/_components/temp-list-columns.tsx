@@ -120,6 +120,7 @@ export function getTempListColumns(
                 <div className="text-muted-foreground flex w-48 cursor-default items-center gap-1 px-2 text-xs">
                   <span
                     className="min-w-0 truncate"
+                    data-sentry-element="LinkedCultivar"
                     title={row.original.match.displayName}
                   >
                     {row.original.match.displayName}
@@ -127,6 +128,7 @@ export function getTempListColumns(
                   <button
                     type="button"
                     className="hover:text-foreground focus-visible:ring-ring inline-flex shrink-0 items-center gap-1 rounded py-1 focus-visible:ring-2"
+                    data-sentry-element="ResetCatalogName"
                     aria-label={`Reset name to ${row.original.match.displayName}`}
                     onClick={() =>
                       onUpdate({
@@ -186,6 +188,7 @@ export function getTempListColumns(
     ),
     cell: ({ row }) => (
       <Checkbox
+        data-sentry-element="SelectCatalogListing"
         aria-label={`Select ${row.original.listing.name}`}
         checked={row.getIsSelected()}
         onCheckedChange={(value) => row.toggleSelected(Boolean(value))}
@@ -257,6 +260,7 @@ export function getTempListActions(
           type="button"
           variant="ghost"
           size="icon"
+          data-sentry-element="EditCatalogListing"
           aria-label={`Edit ${row.original.listing.name}`}
           title="Edit listing"
           disabled={!onEdit}
@@ -268,6 +272,7 @@ export function getTempListActions(
           <Button
             variant="ghost"
             size="icon"
+            data-sentry-element="UnlinkCatalogListing"
             aria-label={`Unlink cultivar from ${row.original.listing.name}`}
             title="Unlink cultivar"
             onClick={() =>
@@ -280,6 +285,7 @@ export function getTempListActions(
         <Button
           variant="ghost"
           size="icon"
+          data-sentry-element="RemoveCatalogListing"
           aria-label={`Delete ${row.original.listing.name}`}
           title="Remove listing"
           onClick={() => onRemove(row.original.listing.id)}

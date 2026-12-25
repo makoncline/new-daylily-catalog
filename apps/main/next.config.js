@@ -37,6 +37,7 @@ const config = {
     "@resvg/resvg-js",
   ],
   cacheMaxMemorySize: 0,
+  logging: { incomingRequests: { ignore: [/^\/playground\/?\?/] } },
 
   images: {
     remotePatterns: [{ hostname: "daylilycatalog.com" }],

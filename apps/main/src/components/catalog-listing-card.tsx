@@ -20,6 +20,7 @@ import {
   formatListingCardTitle,
   getListingCardTitleSizeClass,
 } from "@/components/listing-card-title";
+import { useCatalogCaptureBlock } from "@/components/private-catalog";
 import { cn, formatPrice } from "@/lib/utils";
 
 function Root({ className, ...props }: ComponentProps<typeof Card>) {
@@ -124,6 +125,9 @@ function Title({ title }: { title: string }) {
           "break-words whitespace-normal",
           getListingCardTitleSizeClass(displayTitle.length),
         )}
+        data-sentry-element={
+          useCatalogCaptureBlock() ? "CatalogTitle" : undefined
+        }
         title={titleWasTruncated ? title : undefined}
       >
         {displayTitle}

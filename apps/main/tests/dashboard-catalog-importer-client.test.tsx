@@ -36,7 +36,9 @@ describe("DashboardCatalogImporterClient", () => {
 
     render(<DashboardCatalogImporterClient />);
 
-    expect(await screen.findByText("Pro import gate")).toBeVisible();
+    const gate = await screen.findByText("Pro import gate");
+    expect(gate).toBeVisible();
+    expect(gate.closest(".ph-no-capture.sentry-block")).not.toBeNull();
     expect(
       screen.queryByText("Catalog import workflow"),
     ).not.toBeInTheDocument();
@@ -48,7 +50,9 @@ describe("DashboardCatalogImporterClient", () => {
 
     render(<DashboardCatalogImporterClient />);
 
-    expect(await screen.findByText("Catalog import workflow")).toBeVisible();
+    const workflow = await screen.findByText("Catalog import workflow");
+    expect(workflow).toBeVisible();
+    expect(workflow.closest(".ph-no-capture.sentry-block")).not.toBeNull();
     expect(screen.queryByText("Pro import gate")).not.toBeInTheDocument();
   });
 });

@@ -2,6 +2,7 @@ import type * as SentryTypes from "@sentry/nextjs";
 import posthog from "posthog-js";
 import {
   getBrowserRuntimeConfig,
+  isPreviewDocument,
   type BrowserRuntimeConfig,
 } from "./src/lib/browser-runtime-config";
 import {
@@ -10,7 +11,7 @@ import {
   installConsoleLogging,
 } from "./src/lib/telemetry";
 
-installConsoleLogging();
+if (!isPreviewDocument) installConsoleLogging();
 
 // This file configures the initialization of client-side observability libraries.
 // Next.js 15.3+ loads this file automatically.
@@ -76,12 +77,14 @@ async function initializeSentry(runtimeConfig: BrowserRuntimeConfig) {
   return true;
 }
 
-const sentryInitializedPromise = getBrowserRuntimeConfig()
-  .then(initializeSentry)
-  .catch((error: unknown) => {
-    console.error("Observability initialization failed:", error);
-    return false;
-  });
+const sentryInitializedPromise = isPreviewDocument
+  ? Promise.resolve(false)
+  : getBrowserRuntimeConfig()
+      .then(initializeSentry)
+      .catch((error: unknown) => {
+        console.error("Observability initialization failed:", error);
+        return false;
+      });
 
 export function onRouterTransitionStart(...args: RouterTransitionStartArgs) {
   void sentryInitializedPromise.then(async (isInitialized) => {

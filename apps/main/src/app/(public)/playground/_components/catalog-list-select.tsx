@@ -101,6 +101,7 @@ export function CatalogListSelect({
             className,
           )}
           role="combobox"
+          data-sentry-element="CatalogLists"
           aria-label={label}
           aria-expanded={open}
           aria-controls={id}
@@ -158,7 +159,11 @@ export function CatalogListSelect({
             onValueChange={setSearch}
             maxLength={200}
           />
-          <CommandList id={id} aria-label={label}>
+          <CommandList
+            id={id}
+            data-sentry-element="CatalogListOptions"
+            aria-label={label}
+          >
             {!names.length && !title ? (
               <CommandEmpty>Type a name to create a list.</CommandEmpty>
             ) : null}

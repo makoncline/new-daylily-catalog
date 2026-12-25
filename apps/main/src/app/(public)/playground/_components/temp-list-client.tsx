@@ -1,6 +1,10 @@
 "use client";
 
 import {
+  PrivateCatalog,
+  catalogCaptureBlock,
+} from "@/components/private-catalog";
+import {
   useState,
   useCallback,
   useSyncExternalStore,
@@ -330,7 +334,10 @@ export function TempListClient() {
     if (!save([...current, listing], cultivar ? [cultivar] : [])) return;
     setError(null);
     if (!getTempListSnapshot().storageError)
-      toast.success(`${name} added`, { id: addedToastId });
+      toast.success(`${name} added`, {
+        id: addedToastId,
+        className: catalogCaptureBlock,
+      });
   }
 
   function addExamples(flowers: CultivarMatchCandidate[]) {
@@ -542,11 +549,9 @@ export function TempListClient() {
     [listings, matches],
   );
   return (
-    <div
+    <PrivateCatalog
       data-sentry-mask
       className={cn(
-        // eslint-disable-next-line shadcn/no-unknown-classes -- PostHog must exclude the grower's workspace from recordings.
-        "ph-no-capture",
         "mx-auto flex w-full min-w-0 flex-col gap-5 px-4 py-5 sm:gap-6 sm:px-6 lg:px-8",
         starting ? "max-w-272 lg:py-10" : "max-w-7xl lg:py-6",
       )}
@@ -857,6 +862,6 @@ export function TempListClient() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </PrivateCatalog>
   );
 }
