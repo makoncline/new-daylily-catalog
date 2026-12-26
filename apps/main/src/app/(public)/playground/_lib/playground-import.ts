@@ -17,6 +17,7 @@ import {
   CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
   catalogImporterViewerResponseSchema,
   getCatalogImporterCheckoutPath,
+  type CatalogImporterViewerState,
 } from "@/lib/catalog-importer-membership";
 import { withSubscribeSuccessSyncedParam } from "@/lib/utils/safe-redirect";
 import {
@@ -174,6 +175,28 @@ function canResumePlaygroundImport(
   );
 }
 
+export const PLAYGROUND_VIEWER_QUERY_KEY = ["playground-viewer-state"] as const;
+export const PLAYGROUND_VIEWER_TIMEOUT_MS = 5_000;
+
+export async function fetchPlaygroundViewerState(
+  timeoutMs?: number,
+): Promise<CatalogImporterViewerState | null> {
+  const signal =
+    timeoutMs !== undefined && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined;
+  const response = await fetch("/api/catalog-importer/viewer-state", {
+    cache: "no-store",
+    credentials: "same-origin",
+    signal,
+  });
+  if (!response.ok) return null;
+  return (
+    catalogImporterViewerResponseSchema.safeParse(await response.json()).data
+      ?.viewerState ?? null
+  );
+}
+
 async function resolvePlaygroundDestination(
   intent: PlaygroundHandoffIntent,
   projectId?: string,
@@ -181,14 +204,9 @@ async function resolvePlaygroundDestination(
   if (intent === "sign-in") {
     return `/sign-in?returnTo=${encodeURIComponent(CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH)}`;
   }
-  const response = await fetch("/api/catalog-importer/viewer-state", {
-    cache: "no-store",
-  });
-  const viewer = response.ok
-    ? catalogImporterViewerResponseSchema.safeParse(await response.json()).data
-    : null;
-  if (!viewer) throw new Error("Could not check your account. Try again.");
-  if (viewer.viewerState !== "anonymous") {
+  const viewerState = await fetchPlaygroundViewerState();
+  if (!viewerState) throw new Error("Could not check your account. Try again.");
+  if (viewerState !== "anonymous") {
     return withSubscribeSuccessSyncedParam(
       CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
     );

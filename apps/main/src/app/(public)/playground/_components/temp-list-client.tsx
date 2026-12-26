@@ -552,7 +552,7 @@ export function TempListClient() {
     <PrivateCatalog
       data-sentry-mask
       className={cn(
-        "mx-auto flex w-full min-w-0 flex-col gap-5 px-4 py-5 sm:gap-6 sm:px-6 lg:px-8",
+        "mx-auto flex w-full min-w-0 flex-col gap-4 px-4 py-4 sm:gap-6 sm:px-6 sm:py-5 lg:px-8",
         starting ? "max-w-272 lg:py-10" : "max-w-7xl lg:py-6",
       )}
     >
@@ -628,7 +628,7 @@ export function TempListClient() {
           </AlertDescription>
         </Alert>
       ) : null}
-      <div className={editing ? "hidden" : "flex flex-col gap-6"}>
+      <div className={editing ? "hidden" : "flex flex-col gap-4 sm:gap-6"}>
         {reviewStorageError ? (
           <Alert variant="destructive">
             <AlertTitle>Review storage unavailable</AlertTitle>
@@ -766,7 +766,7 @@ export function TempListClient() {
           <section
             ref={catalogRef}
             tabIndex={-1}
-            className="flex min-w-0 scroll-mt-4 flex-col gap-3 border-t pt-5 outline-none"
+            className="flex min-w-0 scroll-mt-4 flex-col gap-3 border-t pt-4 outline-none sm:pt-5"
             aria-label="Your catalog"
           >
             <TempListPreview

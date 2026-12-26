@@ -423,7 +423,7 @@ export const ATLAS_FLOWS = [
           path: "src/app/(public)/playground/_components/temp-list-preview.tsx",
         },
         {
-          label: "Continue to a saved import",
+          label: "Playground Pro offer and member import review",
           path: "src/app/(public)/playground/_components/playground-import.tsx",
         },
         {
@@ -510,7 +510,8 @@ export const ATLAS_FLOWS = [
         "Download the full catalog, including private notes, with the original importer’s first six columns. Print only the filtered rows. Downloads and printing never start checkout.",
         "Keep the Playground copy. Resume the same draft on retry. Ask before replacing a changed import. Preserve row IDs, cultivar links, sale names, prices, notes and a shared list title. Never send Playground cells to upload sampling.",
         "Keep the free editor and downloads available while cultivar details load. Wait for those details before import. Check the signed-in member's billing status in dashboard imports.",
-        "Require a separate action to continue to Pro. Verify the account before checkout. Active members can review the import without paying again. Create listings only after confirmation.",
+        "Show Publish with Pro and the configured prices to guests and signed-in growers without Pro. Offer Sign in only to guests. Show active members Review listings without a sales pitch or prices.",
+        "Recheck membership on the way to import. Verify the account before checkout. Never start checkout on arrival. Create listings only after confirmation.",
       ],
     },
     tests: {

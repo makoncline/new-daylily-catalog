@@ -141,7 +141,10 @@ export function TempListPreview({
   >("temp-catalog-view", null);
   const view =
     preferredView ?? (isMobile || showCards ? "listings" : "spreadsheet");
-  const [filtersOpen, setFiltersOpen] = useState(rows.length > 5);
+  const [filtersPreference, setFiltersPreference] = useState<boolean | null>(
+    null,
+  );
+  const filtersOpen = filtersPreference ?? (!isMobile && rows.length > 5);
   const [mode, setMode] = useLocalStorage<PublicCatalogSearchMode>(
     "temp-list-search-mode",
     "basic",
@@ -227,7 +230,7 @@ export function TempListPreview({
       mode={mode}
       onModeChange={setMode}
       collapsed={false}
-      onCollapsedChange={(collapsed) => setFiltersOpen(!collapsed)}
+      onCollapsedChange={(collapsed) => setFiltersPreference(!collapsed)}
       showCultivarFacets
       toolbarFilterIds={["price", "hasPhoto", "lists"]}
     />
@@ -238,7 +241,7 @@ export function TempListPreview({
       className="flex min-w-0 flex-col gap-3"
       aria-label="Playground catalog preview"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
         <div>
           <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">
             Your catalog ({rows.length})
@@ -246,12 +249,13 @@ export function TempListPreview({
           <p role="status" className="text-muted-foreground mt-1 text-sm">
             {storageError
               ? "Changes may be lost. Download a copy."
-              : "Temporary in this browser. Download a copy to keep it."}
+              : "Temporary here. Download to keep a copy."}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             className="max-sm:h-11"
+            variant="outline"
             aria-describedby={hasPrivateNotes ? "spreadsheet-notes" : undefined}
             disabled={downloading}
             onClick={() => void downloadSpreadsheet()}
@@ -463,7 +467,7 @@ export function TempListPreview({
                 variant={filtersOpen ? "secondary" : "ghost"}
                 aria-expanded={filtersOpen}
                 aria-controls="playground-filters"
-                onClick={() => setFiltersOpen(!filtersOpen)}
+                onClick={() => setFiltersPreference(!filtersOpen)}
               >
                 <SlidersHorizontal aria-hidden="true" />
                 <span>

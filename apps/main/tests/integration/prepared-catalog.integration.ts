@@ -40,15 +40,17 @@ const source = {
 };
 
 const test = base.extend<{
+  catalog: typeof source;
   preview: { link: string; token: string; record: string };
 }>({
-  preview: async ({ baseURL }, provide) => {
+  catalog: source,
+  preview: async ({ baseURL, catalog }, provide) => {
     if (!baseURL) throw new Error("A loopback origin is required.");
     const directory = await mkdtemp(join(tmpdir(), "catalog-preview-"));
     const input = join(directory, "source.json");
     const output = join(directory, "link.md");
     try {
-      await writeFile(input, JSON.stringify(source));
+      await writeFile(input, JSON.stringify(catalog));
       execFileSync(process.execPath, [
         "scripts/issue-catalog-preview.mjs",
         input,
@@ -121,6 +123,20 @@ test.beforeEach(async ({ context, baseURL }) => {
     { name: "integration-auth", value: "anonymous", url: baseURL! },
   ]);
 });
+
+function playgroundOffer(page: Page) {
+  return page.getByRole("region", {
+    name: "Save to your account",
+    exact: true,
+  });
+}
+
+function removeAbortSignalAny() {
+  Object.defineProperty(AbortSignal, "any", {
+    value: undefined,
+    configurable: true,
+  });
+}
 
 async function savedListings(page: Page) {
   return page.evaluate((): unknown =>
@@ -312,11 +328,8 @@ test("a phone opens the native editor directly and keeps edits across reload, re
   preview,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(removeAbortSignalAny);
   await page.addInitScript(() => {
-    Object.defineProperty(AbortSignal, "any", {
-      value: undefined,
-      configurable: true,
-    });
     Object.defineProperty(navigator, "doNotTrack", { get: () => "1" });
   });
   const leaks: string[] = [];
@@ -340,12 +353,19 @@ test("a phone opens the native editor directly and keeps edits across reload, re
     page.getByRole("heading", { name: "Daylily Catalog Playground" }),
   ).toBeVisible();
   await expect(
-    page.getByText("Temporary in this browser. Download a copy to keep it."),
+    page.getByText("Temporary here. Download to keep a copy.", { exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Download spreadsheet" }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Print cards" })).toBeEnabled();
+  const offer = playgroundOffer(page);
+  await expect(
+    offer.getByRole("button", { name: "Publish with Pro", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    offer.getByRole("button", { name: "Sign in", exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: /Edit a free copy|Upgrade to Pro/ }),
   ).toHaveCount(0);
@@ -527,7 +547,13 @@ test("desktop uses the native continuation and returns to the same draft after c
   await page.goto(preview.link, { waitUntil: "commit" });
   await expectPlayground(page, 3);
   const before = await savedListings(page);
-  await page.getByRole("button", { name: "Continue to my catalog" }).click();
+  const publish = playgroundOffer(page).getByRole("button", {
+    name: "Publish with Pro",
+    exact: true,
+  });
+  await expect(publish).toBeEnabled();
+  expect((await request.get(provider + "/checkout")).status()).toBe(404);
+  await publish.click();
   const verify = page.getByRole("button", {
     name: "Verify importer@example.test",
   });
@@ -552,4 +578,74 @@ test("desktop uses the native continuation and returns to the same draft after c
   await page.goto("/playground");
   await expectPlayground(page, 3);
   expect(await savedListings(page)).toEqual(before);
+});
+
+test.describe("large shared Playground", () => {
+  test.use({
+    catalog: {
+      ...source,
+      rows: Array.from({ length: 274 }, (_, i) => ({
+        name: `Seedling ${i + 1}`,
+        unit: "fan",
+        priceCents: 1500,
+        sourceRow: String(i + 1),
+      })),
+    },
+  });
+
+  test("Pro members review all 274 listings without checkout or automatic publication", async ({
+    context,
+    page,
+    request,
+    baseURL,
+    preview,
+  }) => {
+    const provider = process.env.INTEGRATION_PROVIDER_URL!;
+    await page.addInitScript(removeAbortSignalAny);
+    await request.delete(provider + "/__checkout");
+    const where = { clerkUserId: importerUser.id };
+    const existing = await db.user.findUnique({ where });
+    const stripeCustomerId = "cus_integration_catalog_importer";
+    const member = await db.user.upsert({
+      where,
+      update: { stripeCustomerId },
+      create: { ...where, stripeCustomerId },
+    });
+    try {
+      await context.addCookies([
+        { name: "integration-auth", value: "importer", url: baseURL! },
+        { name: "__session", value: "integration-importer", url: baseURL! },
+      ]);
+      const listings = { where: { userId: member.id } };
+      const count = await db.listing.count(listings);
+      await page.goto(preview.link, { waitUntil: "commit" });
+      await expectPlayground(page, 274);
+      const offer = playgroundOffer(page);
+      const review = offer.getByRole("button", {
+        name: "Review listings",
+        exact: true,
+      });
+      await expect(review).toBeEnabled();
+      await expect(offer).toContainText(
+        "Choose which of your 274 listings to import.",
+      );
+      await expect(offer.getByRole("button")).toHaveCount(1);
+      await review.click();
+      await expect(
+        page.getByRole("heading", { name: "274 listings are ready to import" }),
+      ).toBeVisible({ timeout: 15_000 });
+      expect((await request.get(provider + "/checkout")).status()).toBe(404);
+      expect(await db.listing.count(listings)).toBe(count);
+    } finally {
+      await db.keyValue.deleteMany({
+        where: { key: "stripe:customer:" + stripeCustomerId },
+      });
+      if (existing)
+        await db.user.update({
+          where,
+          data: { stripeCustomerId: existing.stripeCustomerId },
+        });
+      else await db.user.delete({ where });
+    }
+  });
 });

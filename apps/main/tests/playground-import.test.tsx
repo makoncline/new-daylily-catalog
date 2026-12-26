@@ -11,6 +11,7 @@ import { del, get, set } from "idb-keyval";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createPlaygroundImportDraft,
+  PLAYGROUND_VIEWER_TIMEOUT_MS,
   preparePlaygroundHandoff,
   selectPlaygroundListingsForImport,
 } from "@/app/(public)/playground/_lib/playground-import";
@@ -26,6 +27,7 @@ import {
 } from "@/lib/catalog-importer";
 import { readCatalogImporterDraft } from "@/lib/catalog-importer-draft";
 import { getCatalogImporterSubmissionSample } from "@/lib/catalog-importer-submission-sample";
+import { resetQueryClient } from "@/trpc/query-client";
 
 const push = vi.fn();
 const capture = vi.hoisted(() => vi.fn());
@@ -87,6 +89,8 @@ function select(...listings: TempListing[]) {
 
 afterEach(async () => {
   cleanup();
+  await resetQueryClient();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
   localStorage.clear();
   await del(CATALOG_IMPORT_DRAFT_STORAGE_KEY);
@@ -254,10 +258,25 @@ describe("Playground handoff safety", () => {
 });
 
 describe("Continuing from Playground", () => {
-  function start(viewer: Response) {
+  function mockViewerResponses(
+    ...responses: Array<() => Promise<Response> | Response>
+  ) {
+    let index = 0;
+    const fetchMock = vi.fn(async () => {
+      const next = responses[Math.min(index, responses.length - 1)]!;
+      index++;
+      return next();
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("keeps the previous draft on cancel and sends only aggregate counts after confirmation", async () => {
     const listings = [linkedListing, unmatchedListing];
     writeTempList(listings);
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(viewer));
+    const previous = createPlaygroundImportDraft(select(unmatchedListing));
+    await set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, previous);
+    mockViewerResponses(() => Response.json({ viewerState: "anonymous" }));
     render(
       <PlaygroundImport
         rows={select(...listings).rows}
@@ -265,22 +284,19 @@ describe("Continuing from Playground", () => {
         pendingReviewCount={1}
       />,
     );
-    const proceed = screen.getByRole("button", {
-      name: "Continue to my catalog",
-    });
-    fireEvent.click(proceed);
-    return proceed;
-  }
 
-  it("keeps the previous draft on cancel and sends only aggregate counts after confirmation", async () => {
-    const previous = createPlaygroundImportDraft(select(unmatchedListing));
-    await set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, previous);
-    const proceed = start(Response.json({ viewerState: "anonymous" }));
+    const proceed = await screen.findByRole("button", {
+      name: "Publish with Pro",
+    });
     const panel = screen.getByRole("region", { name: "Save to your account" });
+    expect(panel).toHaveTextContent("Sell your daylilies with one link");
     expect(panel).toHaveTextContent("$12.99/month or $79.99/year");
     expect(panel).toHaveTextContent(
-      "1 unreviewed entry stays in Playground review",
+      "1 unreviewed entry stays in Playground review.",
     );
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+
+    fireEvent.click(proceed);
     fireEvent.click(
       await screen.findByRole("button", { name: "Keep existing draft" }),
     );
@@ -288,6 +304,7 @@ describe("Continuing from Playground", () => {
     expect(await readCatalogImporterDraft()).toMatchObject(previous);
     expect(capture).not.toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
+
     fireEvent.click(proceed);
     fireEvent.click(
       await screen.findByRole("button", { name: "Replace draft and continue" }),
@@ -315,8 +332,144 @@ describe("Continuing from Playground", () => {
     ]);
   });
 
+  it("avoids a pitch flash for confirmed Pro growers and uses the real valid count", async () => {
+    const invalid: TempListing = { ...unmatchedListing, id: "blank", name: " " };
+    const oneValid = [linkedListing, invalid];
+    writeTempList(oneValid);
+    const anyDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+    Object.defineProperty(AbortSignal, "any", {
+      configurable: true,
+      value: undefined,
+    });
+
+    try {
+      let resolveInitial!: (response: Response) => void;
+      const fetchMock = mockViewerResponses(
+        () => new Promise<Response>((resolve) => { resolveInitial = resolve; }),
+      );
+      const { rerender } = render(
+        <PlaygroundImport rows={select(...oneValid).rows} disabled={false} />,
+      );
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Checking your account",
+      );
+      expect(screen.queryByText(/Sell your daylilies/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/\$12\.99/)).not.toBeInTheDocument();
+
+      resolveInitial(Response.json({ viewerState: "pro" }));
+      await screen.findByRole("button", { name: "Review listings" });
+
+      const panel = screen.getByRole("region", { name: "Save to your account" });
+      expect(panel).toHaveTextContent("Add to your catalog");
+      expect(panel).toHaveTextContent(
+        "Review your listing before you import it.",
+      );
+      expect(panel).not.toHaveTextContent("$12.99");
+      expect(
+        screen.queryByRole("button", { name: "Sign in" }),
+      ).not.toBeInTheDocument();
+
+      const twoValid = [linkedListing, unmatchedListing];
+      writeTempList(twoValid);
+      rerender(
+        <PlaygroundImport rows={select(...twoValid).rows} disabled={false} />,
+      );
+      expect(panel).toHaveTextContent(
+        "Choose which of your 2 listings to import.",
+      );
+    } finally {
+      if (anyDescriptor)
+        Object.defineProperty(AbortSignal, "any", anyDescriptor);
+    }
+  });
+
+  it("hides Sign in for signed-in free users and rechecks membership at handoff", async () => {
+    const listings = [linkedListing];
+    writeTempList(listings);
+    const fetchMock = mockViewerResponses(
+      () => Response.json({ viewerState: "signed_in_nonpro" }),
+      () => Response.json({ viewerState: "pro" }),
+    );
+
+    render(
+      <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
+    );
+    const publish = await screen.findByRole("button", {
+      name: "Publish with Pro",
+    });
+    expect(
+      screen.queryByRole("button", { name: "Sign in" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(publish);
+    await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(push).toHaveBeenCalledWith("/dashboard/imports?subscriptionSynced=1");
+  });
+
+  it("bounds an unresponsive lookup with AbortSignal.timeout and retries on activation", async () => {
+    const listings = [linkedListing, unmatchedListing];
+    writeTempList(listings);
+    const timeoutController = new AbortController();
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(timeoutController.signal);
+
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) => {
+        calls++;
+        if (calls === 1) {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(new DOMException("Timed out", "TimeoutError"));
+            });
+          });
+        }
+        return Promise.resolve(Response.json({ viewerState: "pro" }));
+      }),
+    );
+
+    render(
+      <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
+    );
+    expect(timeoutSpy).toHaveBeenCalledWith(PLAYGROUND_VIEWER_TIMEOUT_MS);
+
+    timeoutController.abort();
+    expect(
+      await screen.findByRole("button", { name: "Publish with Pro" }),
+    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    expect(
+      await screen.findByRole("button", { name: "Review listings" }),
+    ).toBeEnabled();
+  });
+
   it("keeps the free catalog and sends no preview when membership cannot be checked", async () => {
-    start(new Response(null, { status: 503 }));
+    const listings = [linkedListing, unmatchedListing];
+    writeTempList(listings);
+    mockViewerResponses(() => new Response(null, { status: 503 }));
+    render(
+      <PlaygroundImport
+        rows={select(...listings).rows}
+        disabled={false}
+        pendingReviewCount={1}
+      />,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Publish with Pro" }),
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not check your account",
     );
