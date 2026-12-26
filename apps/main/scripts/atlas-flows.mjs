@@ -395,6 +395,18 @@ export const ATLAS_FLOWS = [
           path: "src/app/(public)/playground/page.tsx",
         },
         {
+          label: "Open a shared catalog in Playground",
+          path: "src/app/catalog-importer/preview/preview-screen.tsx",
+        },
+        {
+          label: "Validate and expire private price sheets",
+          path: "src/server/catalog-importer/preview.ts",
+        },
+        {
+          label: "Protect saved listings before replacing a Playground catalog",
+          path: "src/app/catalog-importer/preview/handoff.ts",
+        },
+        {
           label: "Browser-only workspace and catalog changes",
           path: "src/app/(public)/playground/_components/temp-list-client.tsx",
         },
@@ -489,6 +501,7 @@ export const ATLAS_FLOWS = [
       ],
       invariants: [
         "Only /temp-list redirects to /playground. Keep the workspace out of navigation and the sitemap. Mark it noindex. Editing the Playground never changes an account.",
+        "Read shared links with a same-origin POST. Keep access codes out of telemetry and storage. Open directly in Playground, preserve edits on return and ask before replacing a different catalog.",
         "Read the original browser list. Save edits and unfinished reviews locally. Keep failed additions available for retry. Block writes to unreadable storage until explicit reset. Never overwrite a different tab’s newer save.",
         "Limit new additions to 5,000 rows. Match in batches of at most 250. Preserve restored rows above the limit. Undo restores removed IDs once.",
         "Only exact matches link automatically. Keep sale names, donor details and extra columns. Skip repeated names on paste and exact duplicate spreadsheet rows. Keep invalid and unresolved entries for review.",
@@ -509,6 +522,12 @@ export const ATLAS_FLOWS = [
         testRef("integration", "tests/temp-list-input.test.tsx"),
         testRef("integration", "tests/temp-list-store.test.tsx"),
         testRef("integration", "tests/playground-import.test.tsx"),
+        testRef("integration", "tests/catalog-preview-events.test.ts"),
+        testRef("integration", "tests/preview-catalog-handoff.test.ts"),
+        testRef("integration", "tests/preview-reference-handoff.test.ts"),
+        fullAppIntegrationRef(
+          "tests/integration/prepared-catalog.integration.ts",
+        ),
         testRef("integration", "tests/preview-edit-privacy.test.tsx"),
         fullAppIntegrationRef(
           "tests/integration/playground-handoff.integration.ts",
@@ -578,14 +597,6 @@ export const ATLAS_FLOWS = [
     implementation: {
       entryPoints: [
         {
-          label: "Open a private prepared catalog",
-          path: "src/app/catalog-importer/preview/preview-screen.tsx",
-        },
-        {
-          label: "Validate and expire private price sheets",
-          path: "src/server/catalog-importer/preview.ts",
-        },
-        {
           label: "Preparation and request lifetimes",
           path: "src/app/(public)/catalog-importer/_hooks/use-catalog-importer-workbench.ts",
         },
@@ -603,7 +614,6 @@ export const ATLAS_FLOWS = [
         },
       ],
       invariants: [
-        "Read private links with a same-origin POST. Keep access tokens out of telemetry and preserve other browser drafts.",
         "Cancel obsolete file, preparation, row-candidate, search, and saved-ID requests independently. Ignore their late results.",
         "Keep row inclusion, identity, issue repairs, undo, and browser drafts separate from preparation progress.",
         "Keep the saved import ID across reloads. A failed read or migration must not clear the saved catalog.",
@@ -621,13 +631,6 @@ export const ATLAS_FLOWS = [
         testRef("integration", "tests/catalog-importer-draft.test.ts"),
         testRef("integration", "tests/catalog-importer-workbench.test.tsx"),
         testRef("integration", "tests/catalog-importer-session.test.tsx"),
-        testRef("integration", "tests/catalog-preview-events.test.ts"),
-        testRef("integration", "tests/preview-catalog-view.test.tsx"),
-        testRef("integration", "tests/preview-catalog-handoff.test.ts"),
-        testRef("integration", "tests/preview-reference-handoff.test.ts"),
-        fullAppIntegrationRef(
-          "tests/integration/prepared-catalog.integration.ts",
-        ),
       ],
       e2e: [testRef("e2e", "tests/e2e/catalog-importer.e2e.ts")],
     },

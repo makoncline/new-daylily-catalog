@@ -163,6 +163,11 @@ export function getTempReviewSnapshot() {
   return snapshot;
 }
 
+export function hasPendingTempReview() {
+  // A shared link does not subscribe to storage events while it loads.
+  return unsaved || localStorage.getItem(KEY) !== null;
+}
+
 function persistTempReview(draft: TempReviewDraft) {
   try {
     if (

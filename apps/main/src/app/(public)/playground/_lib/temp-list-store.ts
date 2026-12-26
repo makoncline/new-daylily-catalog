@@ -64,15 +64,30 @@ export function getTempListSnapshot() {
   return snapshot;
 }
 
+export function retryBlockedTempListRead() {
+  if (!snapshot.writeBlocked) return;
+  memoryOnly = false;
+  lastRaw = undefined;
+  getTempListSnapshot();
+  listeners.forEach((listener) => listener());
+}
+
 export function writeTempList(
   listings: TempListing[],
-  { requirePersistence = false, onlyIfEmpty = false } = {},
+  {
+    requirePersistence = false,
+    expectedListings,
+  }: {
+    requirePersistence?: boolean;
+    expectedListings?: TempListing[];
+  } = {},
 ) {
   const raw = JSON.stringify(listings);
   const current = getTempListSnapshot();
   if (
     current.writeBlocked ||
-    (onlyIfEmpty && (current.listings.length > 0 || current.storageError))
+    (expectedListings &&
+      (current.listings !== expectedListings || current.storageError))
   ) {
     listeners.forEach((listener) => listener());
     return false;

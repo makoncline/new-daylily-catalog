@@ -2,7 +2,7 @@ import { expectPrivateSelectors } from "./preview-sentry";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TempListClient } from "@/app/(public)/playground/_components/temp-list-client";
-import { preparePreviewCopy } from "@/app/catalog-importer/preview/handoff";
+import { openSharedCatalog } from "@/app/catalog-importer/preview/handoff";
 import {
   Dialog,
   DialogContent,
@@ -20,7 +20,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("protects the free copy, editor and cultivar picker without blocking other dialogs", async () => {
+it("protects the shared Playground, editor and cultivar picker without blocking other dialogs", async () => {
   vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal("matchMedia", () => new EventTarget());
   vi.stubGlobal(
@@ -32,20 +32,17 @@ it("protects the free copy, editor and cultivar picker without blocking other di
     },
   );
   const previewId = "a1d34b70-9710-4aa6-953c-a5a598dc5bc0";
-  const { destination } = await preparePreviewCopy(
-    {
-      previewId,
-      sourceName: "Test Garden",
-      sourceUrl: "https://fixture.invalid",
-      season: "2026",
-      checkedAt: "2026-12-25",
-      rows: [
-        { name: "Test Bloom", priceCents: 1200, unit: "fan", sourceRow: "1" },
-      ],
-    },
-    "edit",
-  );
-  expect(destination).toBe("/playground");
+  const conflict = await openSharedCatalog({
+    previewId,
+    sourceName: "Test Garden",
+    sourceUrl: "https://fixture.invalid",
+    season: "2026",
+    checkedAt: "2026-12-25",
+    rows: [
+      { name: "Test Bloom", priceCents: 1200, unit: "fan", sourceRow: "1" },
+    ],
+  });
+  expect(conflict).toBeNull();
   const view = render(<TempListClient />);
   const tableEdit = await screen.findByRole("button", {
     name: "Edit Test Bloom",

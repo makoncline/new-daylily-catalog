@@ -1,7 +1,13 @@
 import { expectPrivateSelectors } from "./preview-sentry";
 import "fake-indexeddb/auto";
 import { autocapturePropertiesForElement } from "posthog-js/lib/src/autocapture";
-import { preparePreviewCopy } from "@/app/catalog-importer/preview/handoff";
+import {
+  preparePlaygroundHandoff,
+  selectPlaygroundListingsForImport,
+} from "@/app/(public)/playground/_lib/playground-import";
+import { toTempPreviewRow } from "@/app/(public)/playground/_lib/temp-list";
+import { getTempListSnapshot } from "@/app/(public)/playground/_lib/temp-list-store";
+import { openSharedCatalog } from "@/app/catalog-importer/preview/handoff";
 import { CatalogImporterClient } from "@/app/(public)/catalog-importer/_components/catalog-importer-client";
 import type { ComponentProps } from "react";
 import {
@@ -221,7 +227,7 @@ describe("CatalogImporterWorkbench", () => {
     routerPushMock.mockReset();
   });
 
-  it("blocks capture of the restored preview card and its portaled details after cancellation", async () => {
+  it("blocks capture of the restored Playground card and its portaled details after checkout cancellation", async () => {
     const previewId = "76d615cb-3889-483f-ae1a-1ed7570f5253";
     const candidate = {
       ...savedIdCandidate,
@@ -241,28 +247,35 @@ describe("CatalogImporterWorkbench", () => {
       "fetch",
       vi.fn(async () => Response.json({ viewerState: "anonymous" })),
     );
-    const { projectId } = await preparePreviewCopy(
-      {
-        previewId,
-        sourceName: "Test Garden",
-        sourceUrl: "https://fixture.invalid",
-        season: "2026",
-        checkedAt: "2026-12-25",
-        rows: [
-          {
-            name: candidate.displayName,
-            priceCents: 1200,
-            unit: "fan",
-            sourceRow: "1",
-            reference: {
-              id: candidate.cultivarReferenceId,
-              slug: "test-bloom",
-            },
+    await openSharedCatalog({
+      previewId,
+      sourceName: "Test Garden",
+      sourceUrl: "https://fixture.invalid",
+      season: "2026",
+      checkedAt: "2026-12-25",
+      rows: [
+        {
+          name: candidate.displayName,
+          priceCents: 1200,
+          unit: "fan",
+          sourceRow: "1",
+          reference: {
+            id: candidate.cultivarReferenceId,
+            slug: "test-bloom",
           },
-        ],
-      },
-      "upgrade",
+        },
+      ],
+    });
+    const selection = selectPlaygroundListingsForImport(
+      getTempListSnapshot().listings.map((listing) =>
+        toTempPreviewRow(listing, candidate),
+      ),
     );
+    const {
+      status,
+      draft: { projectId },
+    } = await preparePlaygroundHandoff(selection, "continue");
+    expect(status).toBe("ready");
     expect(projectId).toMatch(/^playground-/);
     history.replaceState(
       null,

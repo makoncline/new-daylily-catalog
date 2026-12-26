@@ -5,11 +5,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PrismaLibSql } from "@prisma/adapter-libsql";
 import { PrismaClient } from "@prisma/client";
+import type { Page } from "@playwright/test";
+import readExcelFile from "read-excel-file/node";
 import { importerUser } from "./importer-user";
 import { expect, test as base } from "./fixtures";
+import {
+  checkPlaygroundCsv,
+  installPlaygroundSearchFixture,
+} from "./playground-spreadsheet";
 
 const route = "/catalog-importer/preview";
 const lookup = route + "/lookup";
+const reference = { id: "cr-v2-ahs-999999901", slug: "sample-garden-bloom" };
+const flower = "Sample Garden Bloom";
+const image = "/assets/catalog-blooms.webp";
 const source = {
   sourceName: "Sample Garden",
   sourceUrl: "https://garden.example/prices.pdf",
@@ -18,7 +27,8 @@ const source = {
   review: ["Two item names differ. Check the spelling."],
   rows: [
     {
-      name: "Integration Bloom",
+      name: flower,
+      reference,
       priceCents: 1750,
       unit: "fan",
       sourceRow: "1",
@@ -63,8 +73,67 @@ const test = base.extend<{
   },
 });
 
-test.use({ trace: "off", video: "off" });
+test.use({ trace: "off", video: "off", screenshot: "off" });
 test.setTimeout(90_000);
+
+const db = new PrismaClient({
+  adapter: new PrismaLibSql({ url: process.env.DATABASE_URL! }),
+});
+let restoreSearch: (() => Promise<void>) | undefined;
+
+test.beforeAll(async () => {
+  await db.cultivarReference.create({
+    data: {
+      id: reference.id,
+      normalizedName: flower.toLowerCase(),
+      v2AhsCultivar: {
+        create: {
+          id: reference.slug,
+          link_normalized_name: flower.toLowerCase(),
+          post_title: flower,
+        },
+      },
+      imageAssets: {
+        create: {
+          kind: "cultivar",
+          status: "ready",
+          displayUrl: image,
+          thumbUrl: image,
+        },
+      },
+    },
+  });
+  restoreSearch = await installPlaygroundSearchFixture();
+});
+
+test.afterAll(async () => {
+  try {
+    await restoreSearch?.();
+    await db.cultivarReference.deleteMany({ where: { id: reference.id } });
+    await db.v2AhsCultivar.deleteMany({ where: { id: reference.slug } });
+  } finally {
+    await db.$disconnect();
+  }
+});
+
+test.beforeEach(async ({ context, baseURL }) => {
+  await context.addCookies([
+    { name: "integration-auth", value: "anonymous", url: baseURL! },
+  ]);
+});
+
+async function savedListings(page: Page) {
+  return page.evaluate((): unknown =>
+    JSON.parse(localStorage.getItem("daylily-catalog:temp-list") ?? "[]"),
+  );
+}
+
+async function expectPlayground(page: Page, count: number) {
+  await expect(page).toHaveURL(/\/playground$/, { timeout: 45_000 });
+  await expect(
+    page.getByRole("heading", { name: `Your catalog (${count})` }),
+  ).toBeVisible({ timeout: 15_000 });
+}
 
 test("only a same-origin POST can open a valid unexpired record", async ({
   preview,
@@ -124,61 +193,33 @@ test("only a same-origin POST can open a valid unexpired record", async ({
   expect((await open()).status()).toBe(404);
 });
 
-test("rejects a repeated catalog parameter without looking up either value", async ({
+test("malformed and revoked links never replace an existing catalog", async ({
   page,
   preview,
 }) => {
-  let count = 0;
+  await page.goto("/playground");
+  await page.getByLabel("Search cultivars").fill("Local seedling");
+  await page
+    .getByRole("button", { name: "Add without a cultivar link" })
+    .click();
+  await expectPlayground(page, 1);
+  const before = await savedListings(page);
+  let lookups = 0;
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname === lookup) count++;
-  });
-  await page.goto(preview.link + "&catalog=invalid", { waitUntil: "commit" });
-  await expect(page.getByText("Preview unavailable")).toBeVisible({
-    timeout: 60_000,
-  });
-  expect(count).toBe(0);
-});
-
-test("an unlisted catalog survives a phone reload and opens a free editable copy", async ({
-  page,
-  preview,
-  baseURL,
-  context,
-}) => {
-  await context.addCookies([
-    { name: "integration-auth", value: "anonymous", url: baseURL! },
-  ]);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.addInitScript(() => {
-    Object.defineProperty(AbortSignal, "any", {
-      value: undefined,
-      configurable: true,
-    });
-  });
-  const leaks: string[] = [];
-  page.on("request", (r) => {
-    const url = new URL(r.url());
-    if (
-      (url.href.includes(preview.token) &&
-        !(r.isNavigationRequest() && url.href === preview.link)) ||
-      JSON.stringify(r.headers()).includes(preview.token)
-    )
-      leaks.push("request");
-    if (url.pathname !== lookup && r.postData()?.includes(preview.token))
-      leaks.push("body");
-    if (url.pathname === route + "/events") leaks.push("unexpected telemetry");
-    if (url.pathname === lookup && r.headers().referer) leaks.push("referrer");
+    if (new URL(request.url()).pathname === lookup) lookups++;
   });
   const shell = page.waitForResponse(
     (response) => new URL(response.url()).pathname === route,
   );
-  await page.goto(preview.link, { waitUntil: "commit" });
+  await page.goto(preview.link + "&catalog=invalid", { waitUntil: "commit" });
+  const unavailable = page.getByRole("heading", {
+    name: "Catalog unavailable",
+  });
+  await expect(unavailable).toBeVisible({ timeout: 30_000 });
+  expect(lookups).toBe(0);
   const response = await shell;
   expect(response.headers()["referrer-policy"]).toBe("no-referrer");
   expect(response.headers()["x-robots-tag"]).toContain("noindex, nofollow");
-  const heading = page.getByRole("heading", { name: source.sourceName });
-  await expect(heading).toBeVisible({ timeout: 15_000 });
-  expect(page.url() === preview.link).toBe(true);
   expect(response.headers()["cache-control"]).toContain("no-store");
   expect(response.headers()["cloudflare-cdn-cache-control"]).toBeUndefined();
   expect((await response.text()).includes(preview.token)).toBe(false);
@@ -193,22 +234,168 @@ test("an unlisted catalog survives a phone reload and opens a free editable copy
     document.head.appendChild(script);
   });
   await blocked;
+  await rm(preview.record);
+  await page.goto(preview.link, { waitUntil: "commit" });
+  await expect(unavailable).toBeVisible();
+  expect(lookups).toBeGreaterThan(0);
+  expect(page.url().includes(preview.token)).toBe(false);
+  await page.getByText("Open Playground", { exact: true }).click();
+  await expectPlayground(page, 1);
+  expect(await savedListings(page)).toEqual(before);
+});
+
+test("a temporary lookup error retries the original link without asking for a new one", async ({
+  page,
+  preview,
+}) => {
+  const pattern = "**/catalog-importer/preview/lookup";
+  let status = 429;
+  await page.route(pattern, (route) => route.fulfill({ status }));
+  await page.goto(preview.link, { waitUntil: "commit" });
+  const networkError = page.getByText("Check your connection and try again.");
+  await expect(networkError).toBeVisible({ timeout: 30_000 });
+  expect(await savedListings(page)).toEqual([]);
+  expect(page.url().includes(preview.token)).toBe(false);
+  status = 503;
+  const retry = page.getByRole("button", { name: "Try again" });
+  const response = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === lookup && r.status() === 503,
+  );
+  await retry.click();
+  await response;
+  await expect(networkError).toBeVisible();
+  await page.unroute(pattern);
+  await retry.click();
+  await expectPlayground(page, 3);
+});
+
+test("Try again protects listings recovered after an unreadable save", async ({
+  page,
+  preview,
+}) => {
+  await page.goto("/playground");
+  await page.getByLabel("Search cultivars").fill("Recovery seedling");
+  await page
+    .getByRole("button", { name: "Add without a cultivar link" })
+    .click();
+  await expectPlayground(page, 1);
+  const saved = await savedListings(page);
+  await page.evaluate(() =>
+    localStorage.setItem("daylily-catalog:temp-list", "unreadable"),
+  );
+  await page.goto(preview.link, { waitUntil: "commit" });
+  await expect(page.getByText(/browser’s storage settings/)).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem("daylily-catalog:temp-list"),
+    ),
+  ).toBe("unreadable");
+  await page.evaluate(
+    (rows) =>
+      localStorage.setItem("daylily-catalog:temp-list", JSON.stringify(rows)),
+    saved,
+  );
+  await page.getByRole("button", { name: "Try again" }).click();
+  const dialog = page.getByRole("alertdialog", {
+    name: "Replace your Playground?",
+  });
+  await expect(dialog).toHaveAccessibleDescription(
+    "Your Playground has 1 listing. This catalog has 3 listings.",
+  );
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expectPlayground(page, 1);
+  expect(await savedListings(page)).toEqual(saved);
+});
+
+test("a phone opens the native editor directly and keeps edits across reload, re-entry and Back", async ({
+  page,
+  preview,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    Object.defineProperty(AbortSignal, "any", {
+      value: undefined,
+      configurable: true,
+    });
+    Object.defineProperty(navigator, "doNotTrack", { get: () => "1" });
+  });
+  const leaks: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      (url.href.includes(preview.token) &&
+        !(request.isNavigationRequest() && url.href === preview.link)) ||
+      JSON.stringify(request.headers()).includes(preview.token)
+    )
+      leaks.push("request");
+    if (url.pathname !== lookup && request.postData()?.includes(preview.token))
+      leaks.push("body");
+    if (url.pathname === route + "/events") leaks.push("opt-out ignored");
+    if (url.pathname === lookup && request.headers().referer)
+      leaks.push("referrer");
+  });
+  await page.goto(preview.link, { waitUntil: "commit" });
+  await expectPlayground(page, 3);
   await expect(
-    page.getByRole("checkbox", { name: /Share usage/ }),
-  ).not.toBeChecked();
-  await expect(page.getByText("Unpriced")).toBeVisible();
-  await expect(page.getByText("$0.00")).toBeVisible();
-  await expect(page.getByText("Limited on price list")).toBeVisible();
-  await page.getByRole("button", { name: "1 review note" }).click();
-  await expect(page.getByText(source.review[0]!)).toBeVisible();
-  await page.getByRole("searchbox").fill("bloom");
-  await expect(page.getByRole("rowheader")).toHaveCount(1);
-  const downloaded = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download full CSV" }).click();
-  const csv = await readFile(await (await downloaded).path(), "utf8");
-  expect(csv).toContain("Free Seedling,0.00");
-  expect(csv).toContain("New Seedling,,");
-  expect(csv).not.toContain(source.review[0]);
+    page.getByRole("heading", { name: "Daylily Catalog Playground" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Temporary in this browser. Download a copy to keep it."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Download spreadsheet" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Print cards" })).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: /Edit a free copy|Upgrade to Pro/ }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: /Share usage/ })).toHaveCount(
+    0,
+  );
+  await expect(page.getByText(source.sourceName, { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(page.getByText(source.review[0]!)).toHaveCount(0);
+  expect(await savedListings(page)).toMatchObject([
+    {
+      name: flower,
+      price: 17.5,
+      cultivarReferenceId: reference.id,
+      privateNote: "",
+    },
+    { name: "New Seedling", price: null, cultivarReferenceId: null },
+    { name: "Free Seedling", price: 0, cultivarReferenceId: null },
+  ]);
+  const photo = page
+    .getByRole("region", { name: "Your catalog" })
+    .getByRole("img", { name: flower, exact: true });
+  await expect(photo).toBeVisible();
+  await photo.scrollIntoViewIfNeeded();
+  await expect
+    .poll(() =>
+      photo.evaluate((img: HTMLImageElement) => new URL(img.src).pathname),
+    )
+    .toBe(image);
+  await expect
+    .poll(() => photo.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Edit " + flower }).click();
+  const editor = page.getByRole("region", { name: "Edit listing" });
+  await editor.getByLabel("Name", { exact: true }).fill("My saved flower");
+  await editor.getByLabel("Price", { exact: true }).fill("21.75");
+  await editor.getByRole("button", { name: "Save Changes" }).click();
+  const edited = page.getByRole("button", { name: "Edit My saved flower" });
+  await expect(edited).toBeVisible();
+  const before = await savedListings(page);
+  await page.reload();
+  await expect(edited).toBeVisible();
+  await page.goto(preview.link, { waitUntil: "commit" });
+  await expectPlayground(page, 3);
+  await expect(edited).toBeVisible();
+  expect(await savedListings(page)).toEqual(before);
+  await page.goBack({ waitUntil: "commit" });
+  await expectPlayground(page, 3);
+  expect(await savedListings(page)).toEqual(before);
   expect(
     await page.evaluate(
       (key) =>
@@ -221,70 +408,126 @@ test("an unlisted catalog survives a phone reload and opens a free editable copy
       preview.token,
     ),
   ).toBe(false);
-  await page.reload({ waitUntil: "commit" });
-  await expect(heading).toBeVisible({ timeout: 15_000 });
-  await page.goto("/playground?catalog=bad", { waitUntil: "commit" });
-  await expect(page.getByText("Preview unavailable")).toBeVisible();
-  await expect(heading).toHaveCount(0);
-  await page.goBack({ waitUntil: "commit" });
-  await expect(heading).toBeVisible({ timeout: 15_000 });
-  await page.getByRole("button", { name: "Edit a free copy" }).click();
-  await expect(page).toHaveURL(/\/playground$/);
-  await expect(
-    page.getByRole("button", { name: "Edit Integration Bloom" }),
-  ).toBeVisible({ timeout: 15000 });
-  await page.reload({ waitUntil: "commit" });
-  await expect(
-    page.getByRole("button", { name: "Edit Integration Bloom" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Edit Integration Bloom" }).click();
-  const editor = page.getByRole("region", { name: "Edit listing" });
-  await editor.getByLabel("Name", { exact: true }).fill("My saved flower");
-  await editor.getByRole("button", { name: "Save Changes" }).click();
-  await expect(
-    page.getByRole("button", { name: "Edit My saved flower" }),
-  ).toBeVisible();
-  await page.goto(preview.link, { waitUntil: "commit" });
-  await page.getByRole("button", { name: "Upgrade to Pro" }).click();
-  await expect(page.getByRole("main").getByRole("alert")).toContainText(
-    "saved draft",
-  );
-  await page.getByRole("link", { name: "Open saved list" }).click();
-  await expect(
-    page.getByRole("button", { name: "Edit My saved flower" }),
-  ).toBeVisible();
   expect(leaks).toEqual([]);
 });
 
-test("upgrade only after verification and keep the same draft on return", async ({
+test("a different catalog offers a complete XLSX backup and replaces only on confirmation", async ({
+  page,
+  preview,
+}) => {
+  await page.goto("/playground");
+  await checkPlaygroundCsv(
+    page,
+    [
+      "Name,Price,Description,Private note,Cultivar reference ID,Lists,Bed",
+      "Integration Bloom,12.50,Double fan,Keep separate,integration-cultivar-reference,Sale,A1",
+      "Home Seedling,0,Single fan,Hold back,,Display,B2",
+    ].join("\n"),
+  );
+  await page.getByRole("button", { name: "Add ready", exact: true }).click();
+  await expectPlayground(page, 2);
+  const before = await savedListings(page);
+  const dialog = page.getByRole("alertdialog", {
+    name: "Replace your Playground?",
+  });
+  const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+  const open = async () => {
+    await page.goto(preview.link, { waitUntil: "commit" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAccessibleDescription(
+      "Your Playground has 2 listings. This catalog has 3 listings.",
+    );
+    await expect(cancel).toBeFocused();
+    expect(page.url().includes(preview.token)).toBe(false);
+    expect(await savedListings(page)).toEqual(before);
+  };
+  await open();
+  await page.keyboard.press("Escape");
+  await expectPlayground(page, 2);
+  await open();
+  const pending = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Download current" }).click();
+  const backup = await pending;
+  expect(backup.suggestedFilename()).toBe("playground-catalog.xlsx");
+  const [sheet] = await readExcelFile(await backup.path());
+  const [header, ...rows] = sheet!.data;
+  const columns = [
+    "Cultivar name",
+    "Price",
+    "Description",
+    "Private note",
+    "Cultivar reference ID",
+    "Lists",
+    "Imported: Bed",
+  ];
+  expect(
+    rows.map((row) => columns.map((label) => row[header!.indexOf(label)])),
+  ).toEqual([
+    [
+      "Integration Bloom",
+      12.5,
+      "Double fan",
+      "Keep separate",
+      "integration-cultivar-reference",
+      "Sale",
+      "A1",
+    ],
+    ["Home Seedling", 0, "Single fan", "Hold back", null, "Display", "B2"],
+  ]);
+  await expect(dialog).toBeVisible();
+  expect(await savedListings(page)).toEqual(before);
+  await cancel.click();
+  await expectPlayground(page, 2);
+  await open();
+  await dialog.getByRole("button", { name: "Replace", exact: true }).click();
+  await expectPlayground(page, 3);
+  expect(await savedListings(page)).toMatchObject(
+    source.rows.map(({ name }) => ({ name })),
+  );
+});
+
+test("unfinished review survives an incoming shared link", async ({
+  page,
+  preview,
+}) => {
+  await page.goto("/playground");
+  await page.getByRole("tab", { name: "Paste names" }).click();
+  await page
+    .getByLabel("Cultivar names", { exact: true })
+    .fill("My unfinished seedling");
+  await page.getByRole("button", { name: "Check names", exact: true }).click();
+  const review = page
+    .getByRole("region", { name: "Verify names" })
+    .getByRole("textbox", { name: "Name for My unfinished seedling" });
+  await expect(review).toHaveValue("My unfinished seedling");
+  await page.goto(preview.link, { waitUntil: "commit" });
+  await expect(
+    page.getByRole("heading", { name: "Catalog unavailable" }),
+  ).toBeVisible();
+  await page.getByText("Open Playground", { exact: true }).click();
+  await expect(review).toHaveValue("My unfinished seedling");
+  expect(await savedListings(page)).toEqual([]);
+});
+
+test("desktop uses the native continuation and returns to the same draft after checkout cancellation", async ({
   page,
   request,
   preview,
-  baseURL,
-  context,
 }) => {
-  await context.addCookies([
-    { name: "integration-auth", value: "anonymous", url: baseURL! },
-  ]);
-  const db = new PrismaClient({
-    adapter: new PrismaLibSql({ url: process.env.DATABASE_URL! }),
+  await db.user.updateMany({
+    where: { clerkUserId: importerUser.id },
+    data: { stripeCustomerId: null },
   });
-  try {
-    await db.user.updateMany({
-      where: { clerkUserId: importerUser.id },
-      data: { stripeCustomerId: null },
-    });
-    await db.keyValue.deleteMany({
-      where: { key: "stripe:customer:cus_integration_checkout" },
-    });
-  } finally {
-    await db.$disconnect();
-  }
+  await db.keyValue.deleteMany({
+    where: { key: "stripe:customer:cus_integration_checkout" },
+  });
   const provider = process.env.INTEGRATION_PROVIDER_URL!;
   await request.delete(provider + "/__checkout");
   await page.route(provider + "/checkout", (route) => route.continue());
   await page.goto(preview.link, { waitUntil: "commit" });
-  await page.getByRole("button", { name: "Upgrade to Pro" }).click();
+  await expectPlayground(page, 3);
+  const before = await savedListings(page);
+  await page.getByRole("button", { name: "Continue to my catalog" }).click();
   const verify = page.getByRole("button", {
     name: "Verify importer@example.test",
   });
@@ -306,4 +549,7 @@ test("upgrade only after verification and keep the same draft on return", async 
     project!,
     { timeout: 15000 },
   );
+  await page.goto("/playground");
+  await expectPlayground(page, 3);
+  expect(await savedListings(page)).toEqual(before);
 });

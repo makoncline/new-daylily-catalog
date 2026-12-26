@@ -7,7 +7,6 @@ import {
   ChevronDown,
   RotateCcw,
   Printer,
-  Check,
   SlidersHorizontal,
   LayoutGrid,
   Table2,
@@ -67,9 +66,8 @@ import {
   tempListColumnNames,
   tempListVisibleColumns,
 } from "./temp-list-columns";
-import { downloadCatalogImportFile } from "@/lib/catalog-importer-file";
+import { downloadTempListSpreadsheet } from "../_lib/temp-list-downloads";
 import {
-  createTempListSpreadsheet,
   getTempDescription,
   type TempListing,
   type TempPreviewRow,
@@ -202,10 +200,7 @@ export function TempListPreview({
   async function downloadSpreadsheet() {
     setDownloading(true);
     try {
-      await downloadCatalogImportFile({
-        fileName: "playground-catalog.xlsx",
-        spreadsheet: createTempListSpreadsheet(rows),
-      });
+      await downloadTempListSpreadsheet(rows);
       toast.success(
         "Spreadsheet downloaded. Use Upload file to reopen it here.",
       );
@@ -248,18 +243,10 @@ export function TempListPreview({
           <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">
             Your catalog ({rows.length})
           </h2>
-          <p
-            role="status"
-            className="text-muted-foreground mt-1 flex items-center gap-1.5 text-sm"
-          >
-            {storageError ? (
-              "Changes may be lost. Download a copy."
-            ) : (
-              <>
-                <Check aria-hidden="true" className="size-4" /> Saved in this
-                browser only
-              </>
-            )}
+          <p role="status" className="text-muted-foreground mt-1 text-sm">
+            {storageError
+              ? "Changes may be lost. Download a copy."
+              : "Temporary in this browser. Download a copy to keep it."}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

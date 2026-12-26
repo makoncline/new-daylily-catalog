@@ -45,9 +45,9 @@ beforeEach(async () => {
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("NEXT_PUBLIC_POSTHOG_HOST", host);
   vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", key);
-  history.replaceState(null, "", link);
+  history.replaceState(null, "", path);
   requests.length = collected.length = 0;
-  config.enabled = true;
+
   const { POST } = await import("@/app/catalog-importer/preview/events/route");
   vi.stubGlobal(
     "fetch",
@@ -80,7 +80,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe("private catalog preview", () => {
+describe("shared Playground links", () => {
   it.each([
     link,
     "/playground/?catalog=",
@@ -132,221 +132,179 @@ describe("private catalog preview", () => {
     }
   });
 
-  it("does not start either SDK, send a load event or recover actions before consent", async () => {
-    history.replaceState(null, "", link + "#" + token);
+  it("queues each event before fast navigation and sends only the opaque link ID and stage", async () => {
+    history.replaceState(null, "", path + "#" + token);
     await import("@/instrumentation-client");
-    const analytics = await import("@/lib/analytics/posthog");
-    expect(await analytics.getPosthogClient()).toBeNull();
-    const { setPreviewAnalyticsEnabled, trackPreview } = await import(
+    const { trackPreview } = await import(
       "@/app/catalog-importer/preview/events"
     );
-    trackPreview(id, "engaged");
-    setPreviewAnalyticsEnabled(true);
-    trackPreview(id, "source");
+    trackPreview(id, "error");
     expect(fetch).not.toHaveBeenCalled();
-    history.replaceState(null, "", link);
-    expect(fetch).not.toHaveBeenCalled();
-    trackPreview(id, "search", { projectId: token, reason: "storage" });
-    trackPreview(id, "search");
-    await vi.waitFor(() => expect(collected).toHaveLength(1));
-    expect(requests).toEqual([
-      expect.objectContaining({
+    history.replaceState(null, "", path);
+    trackPreview(id, "opened");
+    trackPreview(id, "opened");
+    trackPreview(id, "ready");
+    trackPreview(id, "ready");
+    expect(requests.map(readBody)).toEqual([
+      { preview_id: id, stage: "opened" },
+      { preview_id: id, stage: "ready" },
+    ]);
+    history.replaceState(null, "", "/playground");
+    for (const init of requests)
+      expect(init).toMatchObject({
         credentials: "omit",
         mode: "same-origin",
         referrerPolicy: "no-referrer",
         redirect: "error",
         keepalive: true,
-      }),
-    ]);
-    expect(collected).toEqual([
-      {
+      });
+    await vi.waitFor(() => expect(collected).toHaveLength(2));
+    expect(collected).toEqual(
+      ["opened", "ready"].map((stage) => ({
         api_key: key,
         distinct_id: "preview:" + id,
         event: "catalog_preview_action",
         properties: {
           preview_id: id,
-          stage: "search",
-          consent: true,
+          stage,
           $process_person_profile: false,
           $geoip_disable: true,
         },
-      },
-    ]);
+      })),
+    );
     expect(JSON.stringify(vi.mocked(fetch).mock.calls)).not.toContain(token);
     expect(sentry).not.toHaveBeenCalled();
     expect(posthog.init).not.toHaveBeenCalled();
     expect(posthog.capture).not.toHaveBeenCalled();
   });
 
-  it("keeps independent checkout analytics on a fresh document after declining", async () => {
+  it.each([
+    ["opened", "conflict", "download", "cancel"],
+    ["opened", "conflict", "replace", "ready"],
+    ["opened", "error"],
+  ] as const)(
+    "counts each link milestone once per document in flow %#",
+    async (...stages) => {
+      const { trackPreview } = await import(
+        "@/app/catalog-importer/preview/events"
+      );
+      for (const stage of stages) {
+        trackPreview(id, stage);
+        trackPreview(id, stage);
+      }
+      expect(requests.map(readBody)).toEqual(
+        stages.map((stage) => ({ stage, preview_id: id })),
+      );
+      await vi.waitFor(() => expect(collected).toHaveLength(stages.length));
+      expect(sessionStorage.length).toBe(
+        stages.some((stage) => stage === "ready") ? 1 : 0,
+      );
+    },
+  );
+
+  it.each([
+    "query",
+    "webdriver",
+    "DNT",
+    "GPC",
+    "cookie",
+    "localStorage",
+    "development",
+    "blocked storage",
+  ])("withholds link events and attribution for %s", async (mode) => {
     const { trackPreview } = await import(
       "@/app/catalog-importer/preview/events"
     );
-    trackPreview(id, "upgrade");
-    trackPreview(id, "upgrade_ready", { projectId });
-    expect(fetch).not.toHaveBeenCalled();
-    history.replaceState(null, "", "/catalog-importer/checkout");
-    vi.resetModules();
-    const { capturePosthogEvent } = await import("@/lib/analytics/posthog");
-    capturePosthogEvent("checkout_started", { import_id: projectId });
-    await vi.waitFor(() =>
-      expect(posthog.capture).toHaveBeenCalledWith("checkout_started", {
-        source_page: "/catalog-importer/checkout",
-        import_id: projectId,
-      }),
-    );
-    expect(requests).toHaveLength(0);
-  });
-
-  it("counts milestones once and preserves failed stage, retries and exact draft bridge", async () => {
-    const { setPreviewAnalyticsEnabled, trackPreview } = await import(
-      "@/app/catalog-importer/preview/events"
-    );
-    setPreviewAnalyticsEnabled(true);
-    trackPreview(id, "engaged");
-    trackPreview(id, "engaged");
-    trackPreview(id, "empty_search");
-    trackPreview(id, "edit");
-    trackPreview(id, "edit_ready", { projectId });
-    trackPreview(id, "upgrade");
-    trackPreview(id, "handoff_error", { reason: "conflict" });
-    trackPreview(id, "handoff_error", { reason: "network" });
-    trackPreview(id, "upgrade");
-    trackPreview(id, "upgrade_ready", { projectId });
-    trackPreview(id, "upgrade_ready", { projectId });
-    await vi.waitFor(() => expect(collected).toHaveLength(8));
-    expect(requests.map(readBody)).toEqual(
-      [
-        { stage: "engaged" },
-        { stage: "empty_search" },
-        { stage: "edit", retry: false },
-        { stage: "edit_ready", import_id: projectId },
-        { stage: "upgrade", retry: false },
-        { stage: "handoff_error", failed_stage: "upgrade", reason: "conflict" },
-        { stage: "upgrade", retry: true },
-        { stage: "upgrade_ready", import_id: projectId },
-      ].map((entry) => ({ preview_id: id, consent: true, ...entry })),
-    );
-  });
-
-  it("records a free copy without a project ID but never invents an upgrade", async () => {
-    const { setPreviewAnalyticsEnabled, trackPreview } = await import(
-      "@/app/catalog-importer/preview/events"
-    );
-    setPreviewAnalyticsEnabled(true);
-    trackPreview(id, "edit");
-    trackPreview(id, "edit_ready");
-    trackPreview(id, "upgrade");
-    trackPreview(id, "upgrade_ready");
-    await vi.waitFor(() => expect(collected).toHaveLength(3));
-    expect(requests.map(readBody)).toEqual([
-      { preview_id: id, stage: "edit", consent: true, retry: false },
-      { preview_id: id, stage: "edit_ready", consent: true },
-      { preview_id: id, stage: "upgrade", consent: true, retry: false },
-    ]);
-    setPreviewAnalyticsEnabled(false);
-    trackPreview(id, "edit");
-    trackPreview(id, "edit_ready");
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(requests).toHaveLength(3);
-  });
-
-  it.each([
-    "config",
-    "withdrawn",
-    "localStorage",
-    "cookie",
-    "development",
-    "blocked storage",
-  ])("fails closed for %s", async (mode) => {
-    const { setPreviewAnalyticsEnabled, trackPreview } = await import(
-      "@/app/catalog-importer/preview/events"
-    );
-    if (mode === "config") config.enabled = false;
+    if (mode === "query") history.replaceState(null, "", link);
+    if (mode === "webdriver") vi.stubGlobal("navigator", { webdriver: true });
+    if (mode === "DNT") vi.stubGlobal("navigator", { doNotTrack: "1" });
+    if (mode === "GPC")
+      vi.stubGlobal("navigator", { globalPrivacyControl: true });
     if (mode === "development") vi.stubEnv("NODE_ENV", "development");
     if (mode === "localStorage")
       localStorage.setItem("__ph_opt_in_out_" + key, "0");
     if (mode === "cookie") document.cookie = `__ph_opt_in_out_${key}=0; path=/`;
     if (mode === "blocked storage")
-      vi.spyOn(Storage.prototype, "getItem").mockImplementationOnce(() => {
+      vi.spyOn(Storage.prototype, "length", "get").mockImplementation(() => {
         throw new Error("blocked");
       });
-    setPreviewAnalyticsEnabled(true);
-    trackPreview(id, "row_open");
-    if (mode === "withdrawn") setPreviewAnalyticsEnabled(false);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(requests).toHaveLength(0);
-    expect(collected).toHaveLength(0);
+    trackPreview(id, "opened");
+    trackPreview(id, "ready");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("catalog-preview:ready")).toBeNull();
   });
 
-  it("rejects malformed IDs, unapproved fields, bots, prefetches and privacy signals", async () => {
-    const { setPreviewAnalyticsEnabled, trackPreview } = await import(
-      "@/app/catalog-importer/preview/events"
-    );
-    setPreviewAnalyticsEnabled(true);
-    trackPreview(token, "engaged");
-    trackPreview(id, "upgrade_ready", { projectId });
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch).toHaveBeenCalledWith("/api/runtime-config", {
-      cache: "no-store",
-      mode: "same-origin",
-      credentials: "omit",
-      redirect: "error",
-      referrerPolicy: "no-referrer",
-    });
-    expect(requests).toHaveLength(0);
-    trackPreview(id, "upgrade");
-    trackPreview(id, "upgrade_ready", { projectId: "playground-" + token });
-    await vi.waitFor(() => expect(collected).toHaveLength(1));
+  it("leaves disabled server analytics off and never waits on telemetry", async () => {
+    vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "");
     const { POST } = await import(
       "@/app/catalog-importer/preview/events/route"
     );
-    const good = { preview_id: id, stage: "print", consent: true };
+    expect(
+      (await POST(request({ preview_id: id, stage: "opened" }))).status,
+    ).toBe(204);
+    expect(collected).toHaveLength(0);
+    vi.mocked(fetch).mockRejectedValueOnce(new Error("offline"));
+    const { trackPreview } = await import(
+      "@/app/catalog-importer/preview/events"
+    );
+    expect(trackPreview(id, "ready")).toBeUndefined();
+  });
+
+  it("rejects malformed IDs, unapproved fields, bots, prefetches and privacy signals", async () => {
+    const { trackPreview } = await import(
+      "@/app/catalog-importer/preview/events"
+    );
+    trackPreview(token, "opened");
+    expect(fetch).not.toHaveBeenCalled();
+    const { POST } = await import(
+      "@/app/catalog-importer/preview/events/route"
+    );
+    const good = { preview_id: id, stage: "ready" };
     for (const bad of [
-      { stage: "engaged", preview_id: "raw" },
-      { stage: "print", consent: false },
-      { stage: "engaged", search: "raw" },
-      { stage: "handoff_error", failed_stage: "edit", reason: "raw" },
-      { stage: "print", import_id: projectId },
+      { preview_id: token },
+      { consent: true },
+      { name: "private" },
+      { url: link },
+      { import_id: projectId },
+      { stage: "playground_ready" },
+      { stage: "playground_ready", import_id: "playground-" + token },
       { stage: "upgrade_ready" },
-      { stage: "upgrade_ready", import_id: token },
-      { stage: "raw" },
     ])
       expect((await POST(request({ ...good, ...bad }))).status).toBe(400);
     for (const [name, value] of [
       ["sec-fetch-site", "cross-site"],
       ["user-agent", "ExampleBot"],
       ["purpose", "prefetch"],
+      ["sec-purpose", "prerender"],
       ["dnt", "1"],
       ["sec-gpc", "1"],
       ["content-length", "99999"],
     ] as const)
       await POST(request(good, { [name]: value }));
-    expect(collected).toHaveLength(1);
-    expect(requests).toHaveLength(1);
-    expect(JSON.stringify(requests)).not.toContain(token);
+    expect(collected).toHaveLength(0);
   });
 });
 
-describe("consented free copy to Playground", () => {
+describe("confirmed Playground handoff", () => {
   const row = { id: `preview-${id}-1`, name: "not sent" };
   const draft = { projectId, matchedRows: [row, { id: `preview-${id}-2` }] };
 
   async function openCopy() {
     const events = await import("@/app/catalog-importer/preview/events");
-    events.setPreviewAnalyticsEnabled(true);
-    events.trackPreview(id, "edit");
-    events.trackPreview(id, "edit_ready");
-    await vi.waitFor(() => expect(collected).toHaveLength(2));
+    events.trackPreview(id, "opened");
+    events.trackPreview(id, "ready");
     history.replaceState(null, "", "/playground");
     vi.resetModules();
     return import("@/app/catalog-importer/preview/events");
   }
 
-  it("matches only the same saved copy after navigation and consumes the marker once", async () => {
+  it("links the same saved copy and confirmed project once, independently of checkout", async () => {
     const { trackPlaygroundReady } = await openCopy();
     trackPlaygroundReady(draft, 2);
     trackPlaygroundReady(draft, 2);
+    expect(requests.map(readBody).slice(2)).toEqual([
+      { stage: "playground_ready", import_id: projectId, preview_id: id },
+    ]);
     await vi.waitFor(() => expect(collected).toHaveLength(3));
     expect(collected[2]).toMatchObject({
       event: "catalog_preview_playground_ready",
@@ -359,10 +317,18 @@ describe("consented free copy to Playground", () => {
     expect(JSON.stringify(requests)).not.toContain(row.id);
     expect(JSON.stringify(requests)).not.toContain(row.name);
     expect(sessionStorage.length).toBe(0);
+    history.replaceState(null, "", "/catalog-importer/checkout");
+    const { capturePosthogEvent } = await import("@/lib/analytics/posthog");
+    capturePosthogEvent("checkout_started", { import_id: projectId });
+    await vi.waitFor(() =>
+      expect(posthog.capture).toHaveBeenCalledWith("checkout_started", {
+        source_page: "/catalog-importer/checkout",
+        import_id: projectId,
+      }),
+    );
   });
 
   it.each([
-    "revoked",
     "expired",
     "mixed",
     "skipped",
@@ -371,37 +337,42 @@ describe("consented free copy to Playground", () => {
     "storage",
     "corrupt",
     "no marker",
-    "withdrawn in flight",
-  ])(
-    "withholds attribution without interrupting handoff for %s",
-    async (mode) => {
-      const { setPreviewAnalyticsEnabled, trackPlaygroundReady } =
-        await openCopy();
-      if (mode === "revoked") setPreviewAnalyticsEnabled(false);
-      if (mode === "expired")
-        vi.spyOn(Date, "now").mockReturnValue(Date.now() + 900000);
-      if (mode === "opted out")
-        localStorage.setItem("__ph_opt_in_out_" + key, "0");
-      if (mode === "storage")
-        vi.spyOn(Storage.prototype, "getItem").mockImplementationOnce(() => {
-          throw new Error("blocked");
-        });
-      if (mode === "corrupt")
-        sessionStorage.setItem("catalog-preview:edit", "not JSON");
-      if (mode === "no marker") sessionStorage.clear();
-      const rows =
-        mode === "mixed"
-          ? [row, { id: "preview-1186d48a-0187-48cf-b712-7bc08922c52e-2" }]
-          : mode === "duplicate"
-            ? [row, row]
-            : draft.matchedRows;
-      trackPlaygroundReady(
-        { projectId, matchedRows: rows },
-        mode === "skipped" ? 3 : 2,
-      );
-      if (mode === "withdrawn in flight") setPreviewAnalyticsEnabled(false);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(requests).toHaveLength(2);
-    },
-  );
+    "bad project",
+    "DNT",
+    "GPC",
+    "webdriver",
+    "cookie",
+  ])("leaves unconnected drafts unattributed for %s", async (mode) => {
+    const { trackPlaygroundReady } = await openCopy();
+    if (mode === "expired")
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + 900000);
+    if (mode === "opted out")
+      localStorage.setItem("__ph_opt_in_out_" + key, "0");
+    if (mode === "DNT") vi.stubGlobal("navigator", { doNotTrack: "1" });
+    if (mode === "GPC")
+      vi.stubGlobal("navigator", { globalPrivacyControl: true });
+    if (mode === "webdriver") vi.stubGlobal("navigator", { webdriver: true });
+    if (mode === "cookie") document.cookie = `__ph_opt_in_out_${key}=0; path=/`;
+    if (mode === "storage")
+      vi.spyOn(Storage.prototype, "getItem").mockImplementationOnce(() => {
+        throw new Error("blocked");
+      });
+    if (mode === "corrupt")
+      sessionStorage.setItem("catalog-preview:ready", "not JSON");
+    if (mode === "no marker") sessionStorage.clear();
+    const rows =
+      mode === "mixed"
+        ? [row, { id: "preview-1186d48a-0187-48cf-b712-7bc08922c52e-2" }]
+        : mode === "duplicate"
+          ? [row, row]
+          : draft.matchedRows;
+    trackPlaygroundReady(
+      {
+        projectId: mode === "bad project" ? token : projectId,
+        matchedRows: rows,
+      },
+      mode === "skipped" ? 3 : 2,
+    );
+    expect(requests).toHaveLength(2);
+  });
 });
