@@ -618,6 +618,8 @@ export const ATLAS_FLOWS = [
         },
       ],
       invariants: [
+        "Check the saved draft before saving, clearing, or opening Imports. Keep unsaved edits visible if another tab changed the draft.",
+        "Keep manual row IDs when rows move. Distinguish worksheets and name columns when rebuilding a saved preview.",
         "Keep Daylily names separate from private notes. Require review for ambiguous prices and use the corrected price in the preview and both downloads.",
         "Cancel obsolete file, preparation, row-candidate, search, and saved-ID requests independently. Ignore their late results.",
         "Keep row inclusion, identity, issue repairs, undo, and browser drafts separate from preparation progress.",
@@ -814,6 +816,10 @@ export const ATLAS_FLOWS = [
           path: "src/app/dashboard/imports/_components/dashboard-catalog-importer.tsx",
         },
         {
+          label: "Public catalog link after import",
+          path: "src/app/dashboard/imports/_components/dashboard-import-public-catalog-link.tsx",
+        },
+        {
           label: "Import writes and refresh",
           path: "src/app/dashboard/imports/_components/use-dashboard-catalog-import.ts",
         },
@@ -830,12 +836,15 @@ export const ATLAS_FLOWS = [
         "Check both the saved mapping and source headers for a private note used as a name before showing import or download actions.",
         "Keep the prepared draft and source rows across reloads and rejected writes.",
         "Check existing listings again when returning to Imports. Wait for the check before offering another import.",
+        "Save the owner before writing a batch. On resume, verify the account and recover the list by project. Offer exact matches only if they are outside that list.",
+        "Match imported source rows before comparing editable details. Keep accepted duplicate rows distinct across batches.",
         "Create eligible, selected rows in batches of at most 100. Block a second submission before render and until refresh finishes.",
         "Record new listings after each successful batch that creates them. Send only the import ID and counts. Record completion separately when no ready rows remain.",
         "Keep native temp-list names, prices, notes, and explicit cultivar links through import.",
         "Save up to 100 listings and their optional named list atomically. Reuse exact owned matches and keep retries idempotent.",
         "Advance the saved list version for each import batch so incremental sync includes its membership.",
         "After a saved write, retry a failed dashboard refresh without writing the rows again.",
+        "After a completed Pro import creates listings, let the grower open or copy their public catalog at #listings. Verify the saved profile and import owner on reload.",
       ],
     },
     tests: {

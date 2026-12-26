@@ -39,6 +39,7 @@ export function CatalogImporterPublishActions({
   placement,
   viewerResolution,
 }: CatalogImporterPublishActionsProps) {
+  const router = useRouter();
   if (viewerResolution.status !== "ready") {
     return (
       <section className="border-primary/50 bg-primary/5 space-y-4 rounded-lg border p-5">
@@ -74,6 +75,7 @@ export function CatalogImporterPublishActions({
 
   const { viewerState } = viewerResolution;
   if (viewerState === "pro") {
+    const href = dashboardReturnPath ?? "/dashboard/imports";
     return placement === "finish" ? (
       <section className="border-primary/50 bg-primary/5 space-y-4 rounded-lg border p-5">
         <h3 className="text-xl font-semibold">Create your ready listings</h3>
@@ -82,7 +84,13 @@ export function CatalogImporterPublishActions({
           created.
         </p>
         <Button asChild>
-          <Link href={dashboardReturnPath ?? "/dashboard/imports"}>
+          <Link
+            href={href}
+            onClick={async (event) => {
+              event.preventDefault();
+              if (await controller.saveBeforeImport()) router.push(href);
+            }}
+          >
             Continue to import
             <ArrowRight data-icon="inline-end" />
           </Link>

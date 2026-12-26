@@ -59,6 +59,44 @@ function nextListingVersion(updatedAt: Date) {
 }
 
 export const dashboardDbListingRouter = createTRPCRouter({
+  importStatus: protectedProcedure
+    .input(z.object({ projectId: z.string().min(1).max(200) }))
+    .query(async ({ ctx, input }) => {
+      const userId = ctx.user.id;
+      const prefix = `${input.projectId}:`;
+      const id = memberCreateId(
+        "list",
+        userId,
+        `catalog-import:${input.projectId}`,
+      );
+      const [listings, list, receipt] = await ctx.db.$transaction([
+        ctx.db.listing.findMany({
+          where: { userId },
+          select: { ...listingSelect, importKey: true },
+          orderBy: { createdAt: "desc" },
+        }),
+        ctx.db.list.findFirst({
+          where: { id, userId },
+          select: { id: true, title: true, listings: { select: { id: true } } },
+        }),
+        ctx.db.keyValue.findUnique({
+          where: { key: `member-create:${id}` },
+          select: { key: true },
+        }),
+      ]);
+      return {
+        userId,
+        list,
+        listDeleted: !!receipt && !list,
+        listings: listings.map(({ importKey, ...listing }) => ({
+          ...listing,
+          sourceRowId: importKey?.startsWith(prefix)
+            ? importKey.slice(prefix.length)
+            : null,
+        })),
+      };
+    }),
+
   importRows: protectedProcedure
     .input(
       z.object({

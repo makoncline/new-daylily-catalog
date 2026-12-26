@@ -590,25 +590,44 @@ test("temp spreadsheet becomes a named list with its original values @local", as
     }
     await page.reload();
     await expect(
+      page.getByRole("heading", {
+        name: "All ready listings are in your catalog",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("2 listings from this import", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "View public catalog", exact: true }),
+    ).toBeVisible();
+    await expect(
       page.getByRole("link", { name: "View saved list", exact: true }),
     ).toBeVisible();
     await expect(
       page.getByLabel("Save together in a named list (optional)"),
     ).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: /^Import \d+ listings?$/ }),
+    ).toHaveCount(0);
     const futureVersion = new Date(Date.now() + 60_000);
     await db.list.update({
       where: { id: saved.id },
-      data: { updatedAt: futureVersion },
+      data: {
+        updatedAt: futureVersion,
+        listings: { disconnect: { id: saved.listings[0]!.id } },
+      },
     });
-    // Reloading can offer exact existing rows again. The same import must remain idempotent.
+    // Removing a member from the saved list re-offers that exact match on reload without duplicating rows.
+    await page.reload();
     await page
-      .getByRole("button", { name: "Import 2 listings", exact: true })
+      .getByRole("button", { name: "Import 1 listing", exact: true })
       .click();
     await page
       .getByRole("button", { name: "Import listings", exact: true })
       .click();
     await expect(
-      page.getByRole("button", { name: "Import 2 listings", exact: true }),
+      page.getByRole("button", { name: /^Import \d+ listings?$/ }),
     ).toHaveCount(0);
     expect(await db.list.count({ where: { title } })).toBe(1);
     await expect

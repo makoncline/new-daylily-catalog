@@ -156,6 +156,48 @@ describe("dashboard listing creation entitlements", () => {
     });
   });
 
+  it("recovers only this owner's project and keeps import keys out of listing reads", async () => {
+    getStripeSubscriptionResult.mockResolvedValue({
+      subscription: { status: "active" },
+      confirmed: true,
+    });
+    await withTempAppDb(async ({ user }) => {
+      const { caller, db } = await createAuthedCaller(user.id);
+      const listing = caller.dashboardV2.listing;
+      const row = {
+        title: "Seedling",
+        price: 15,
+        cultivarReferenceId: null,
+        description: null,
+        privateNote: null,
+        importKey: "sale:row-1",
+      };
+      const { listId } = await listing.importRows({
+        rows: [row],
+        list: { key: "sale", title: "Spring" },
+      });
+      const other = await db.user.create({ data: {} });
+      const { caller: second } = await createAuthedCaller(other.id);
+      await expect(
+        second.dashboardV2.listing.importStatus({ projectId: "sale" }),
+      ).resolves.toMatchObject({ list: null, listings: [] });
+      const status = await listing.importStatus({ projectId: "sale" });
+      expect(status.list).toMatchObject({ id: listId, title: "Spring" });
+      expect(status.listings[0]).toMatchObject({ sourceRowId: "row-1" });
+      expect(status.listings[0]).not.toHaveProperty("importKey");
+      const unrelated = await listing.importStatus({ projectId: "sal" });
+      expect(unrelated.list).toBeNull();
+      expect(unrelated.listings[0]?.sourceRowId).toBeNull();
+      const [ordinary] = await listing.list();
+      expect(ordinary).not.toHaveProperty("sourceRowId");
+      expect(ordinary).not.toHaveProperty("importKey");
+      await db.list.delete({ where: { id: listId! } });
+      await expect(
+        listing.importStatus({ projectId: "sale" }),
+      ).resolves.toMatchObject({ list: null, listDeleted: true });
+    });
+  });
+
   it("rejects a free-tier import batch that crosses the listing limit", async () => {
     getStripeSubscriptionResult.mockResolvedValue({
       subscription: { status: "none" },

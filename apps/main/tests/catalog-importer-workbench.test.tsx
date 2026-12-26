@@ -37,6 +37,7 @@ import {
   clearCatalogImporterDraft,
   readCatalogImporterDraft,
   writeCatalogImporterDraft,
+  replaceCatalogImporterDraft,
   type CatalogImporterDraft,
 } from "@/lib/catalog-importer-draft";
 import type {
@@ -134,6 +135,7 @@ function createSavedIdDraft({ includePriceIssue = false } = {}) {
     rows: spreadsheet.sheets[0]!.rows,
   });
   const initialDraft: CatalogImporterDraft = {
+    projectId: "saved-id-project",
     activeReviewRowId: null,
     headerRowIndex: 0,
     mapping,
@@ -183,7 +185,7 @@ vi.mock("@/lib/catalog-importer-draft", async (importOriginal) => {
   const original = await importOriginal<typeof CatalogImporterDraftModule>();
   return {
     ...original,
-    writeCatalogImporterDraft: vi.fn(original.writeCatalogImporterDraft),
+    replaceCatalogImporterDraft: vi.fn(original.replaceCatalogImporterDraft),
   };
 });
 
@@ -221,7 +223,7 @@ describe("CatalogImporterWorkbench", () => {
     window.sessionStorage.clear();
     window.history.replaceState(null, "", "/catalog-importer");
     await clearCatalogImporterDraft();
-    vi.mocked(writeCatalogImporterDraft).mockClear();
+    vi.mocked(replaceCatalogImporterDraft).mockClear();
     capturePosthogEventMock.mockClear();
     downloadCatalogImportFileMock.mockReset();
     downloadCatalogImportFileMock.mockResolvedValue(undefined);
@@ -339,7 +341,7 @@ describe("CatalogImporterWorkbench", () => {
     draft.mapping.privateNote = draft.mapping.title;
     await writeCatalogImporterDraft(draft);
     const saved = await readCatalogImporterDraft();
-    vi.mocked(writeCatalogImporterDraft).mockClear();
+    vi.mocked(replaceCatalogImporterDraft).mockClear();
 
     render(<CatalogImporterWorkbench initialDraft={saved} />);
 
@@ -352,7 +354,7 @@ describe("CatalogImporterWorkbench", () => {
       screen.getByRole("button", { name: "Use private notes as names" }),
     );
     expect(screen.getByRole("button", { name: "Finish" })).toBeEnabled();
-    expect(writeCatalogImporterDraft).not.toHaveBeenCalled();
+    expect(replaceCatalogImporterDraft).not.toHaveBeenCalled();
     expect(await readCatalogImporterDraft()).toEqual(saved);
   });
 
@@ -383,7 +385,7 @@ describe("CatalogImporterWorkbench", () => {
       draft.matchedRows.at(-1)!.description = "Saved edit";
       await writeCatalogImporterDraft(draft);
       const saved = await readCatalogImporterDraft();
-      vi.mocked(writeCatalogImporterDraft).mockClear();
+      vi.mocked(replaceCatalogImporterDraft).mockClear();
 
       render(<CatalogImporterWorkbench initialDraft={saved} />);
 
@@ -393,7 +395,7 @@ describe("CatalogImporterWorkbench", () => {
       ).toBeDisabled();
       expect(screen.queryByRole("button", { name: "Finish" })).toBeNull();
       expect(requestCultivarMatchesMock).not.toHaveBeenCalled();
-      expect(writeCatalogImporterDraft).not.toHaveBeenCalled();
+      expect(replaceCatalogImporterDraft).not.toHaveBeenCalled();
       expect(await readCatalogImporterDraft()).toEqual(saved);
     },
   );
@@ -665,6 +667,95 @@ describe("CatalogImporterWorkbench", () => {
     ).toEqual(["B", "A", "C", "E"]);
   });
 
+  it("keeps the ID of a moved manual listing and gives a replacement its own ID", async () => {
+    const rows = [["Name"], ["Purple Dusk"], ["Pink Dawn"], ["Yellow Sun"]];
+    const mapping = {
+      title: 0,
+      price: null,
+      description: null,
+      privateNote: null,
+      cultivarReferenceId: null,
+    };
+    const matchedRows = createCatalogImportRows({
+      rows,
+      headerRowIndex: 0,
+      mapping,
+    });
+    const draft: CatalogImporterDraft = {
+      ...createSavedIdDraft(),
+      mapping,
+      matchedRows,
+      parsedSpreadsheet: {
+        fileName: "Manual.csv",
+        source: "manual",
+        sheets: [{ name: "Listings", rows }],
+      },
+      importListId: "garden-list",
+      importOwnerId: "owner",
+      projectId: "garden",
+    };
+    await writeCatalogImporterDraft(draft);
+    const editor = renderHook(() => useCatalogImporterWorkbench(draft));
+    act(() => editor.result.current.removeManualCatalogRow(2));
+    act(() => editor.result.current.removeManualCatalogRow(1));
+    await act(async () => {
+      editor.result.current.addManualCatalogRow({ name: "New Bloom" });
+      await editor.result.current.flushDraft();
+    });
+    editor.unmount();
+    const restored = await readCatalogImporterDraft();
+    expect(restored).toMatchObject({
+      importListId: "garden-list",
+      importOwnerId: "owner",
+      projectId: "garden",
+    });
+    const { result } = renderHook(() => useCatalogImporterWorkbench(restored));
+    await act(async () => {
+      await result.current.buildCatalogPreview();
+    });
+    const [moved, added] = result.current.matchedRows!;
+    expect(moved).toMatchObject({
+      title: "Yellow Sun",
+      sourceRow: 2,
+      id: matchedRows[2]!.id,
+    });
+    expect(matchedRows.map((row) => row.id)).not.toContain(added!.id);
+    expect(result.current.getOriginalImportRow(moved!.id)?.title).toBe(
+      "Yellow Sun",
+    );
+    act(() => result.current.leaveRowUnmatched(moved!.id));
+    await act(async () => {
+      result.current.updateImportRow(moved!.id, {
+        price: 31,
+        description: "",
+        privateNote: "",
+      });
+      await result.current.flushDraft();
+    });
+    expect((await readCatalogImporterDraft())?.matchedRows?.[0]).toMatchObject({
+      id: moved!.id,
+      price: 31,
+      linkState: "intentionally-unmatched",
+    });
+  });
+
+  it("keeps the source ID when remapping a price and restores it when returning to the original name column", async () => {
+    const draft = createSavedIdDraft();
+    await writeCatalogImporterDraft(draft);
+    const original = draft.matchedRows![0]!.id;
+    const { result } = renderHook(() => useCatalogImporterWorkbench(draft));
+    const rebuild = async (field: "price" | "title", column: number | null) => {
+      act(() => result.current.handleMappingChange(field, column));
+      await act(async () => {
+        await result.current.buildCatalogPreview();
+      });
+      return result.current.matchedRows![0]!.id;
+    };
+    expect(await rebuild("price", null)).toBe(original);
+    expect(await rebuild("title", 1)).not.toBe(original);
+    expect(await rebuild("title", 0)).toBe(original);
+  });
+
   it("requires a sheet choice before preparing a multi-sheet workbook", async () => {
     const initialDraft: CatalogImporterDraft = {
       activeReviewRowId: null,
@@ -928,7 +1019,7 @@ describe("CatalogImporterWorkbench", () => {
       oldLoad = editor.result.current.loadFile(oldFile);
     });
     act(() => editor.result.current.loadManualCatalog());
-    act(() => editor.result.current.resetImporter());
+    await act(() => editor.result.current.resetImporter());
     act(() => {
       newLoad = editor.result.current.loadFile(newFile);
     });
@@ -964,10 +1055,10 @@ describe("CatalogImporterWorkbench", () => {
     const heldSave = new Promise<void>((resolve) => {
       finishSave = resolve;
     });
-    vi.mocked(writeCatalogImporterDraft).mockImplementationOnce(
-      async (draft) => {
+    vi.mocked(replaceCatalogImporterDraft).mockImplementationOnce(
+      async (draft, expected) => {
         await heldSave;
-        return original.writeCatalogImporterDraft(draft);
+        return original.replaceCatalogImporterDraft(draft, expected);
       },
     );
     const editor = renderHook(() => useCatalogImporterWorkbench());
@@ -980,7 +1071,9 @@ describe("CatalogImporterWorkbench", () => {
         "multi.xlsx",
       ),
     );
-    act(() => editor.result.current.resetImporter());
+    act(() => {
+      void editor.result.current.resetImporter();
+    });
     await act(async () => {
       finishSave();
       expect(await loaded).toBe(false);
@@ -1030,7 +1123,7 @@ describe("CatalogImporterWorkbench", () => {
       const newEditor = renderHook(() =>
         useCatalogImporterWorkbench(sourceBeforeMatch),
       );
-      act(() => newEditor.result.current.resetImporter());
+      await act(() => newEditor.result.current.resetImporter());
       act(() => newEditor.result.current.loadManualCatalog());
       act(() =>
         newEditor.result.current.addManualCatalogRow({
@@ -1335,11 +1428,9 @@ describe("CatalogImporterWorkbench", () => {
         }),
     );
 
-    render(
-      <CatalogImporterWorkbench
-        initialDraft={createSavedIdDraft({ includePriceIssue: true })}
-      />,
-    );
+    const initialDraft = createSavedIdDraft({ includePriceIssue: true });
+    await writeCatalogImporterDraft(initialDraft);
+    render(<CatalogImporterWorkbench initialDraft={initialDraft} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Issues 0/2" }));
     fireEvent.click(screen.getByRole("button", { name: "Match by name" }));
@@ -1393,7 +1484,9 @@ describe("CatalogImporterWorkbench", () => {
         }),
     );
 
-    render(<CatalogImporterWorkbench initialDraft={createSavedIdDraft()} />);
+    const initialDraft = createSavedIdDraft();
+    await writeCatalogImporterDraft(initialDraft);
+    render(<CatalogImporterWorkbench initialDraft={initialDraft} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Issues 0/1" }));
     fireEvent.click(screen.getByRole("button", { name: "Match by name" }));
@@ -1492,6 +1585,21 @@ describe("CatalogImporterWorkbench", () => {
       "data-ph-capture-attribute-file_kind",
       "enriched",
     );
+  });
+
+  it("keeps a Pro member in the builder if another tab replaced the file", async () => {
+    await writeCatalogImporterDraft(createSavedIdDraft());
+    const saved = await readCatalogImporterDraft();
+    render(<CatalogImporterWorkbench initialDraft={saved} viewerState="pro" />);
+    fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    const replacement = { ...createSavedIdDraft(), projectId: "other" };
+    await act(async () => {
+      await writeCatalogImporterDraft(replacement);
+    });
+    fireEvent.click(screen.getByRole("link", { name: "Continue to import" }));
+    expect(await screen.findByText(/Another tab changed/)).toBeVisible();
+    expect(routerPushMock).not.toHaveBeenCalled();
+    expect((await readCatalogImporterDraft())?.projectId).toBe("other");
   });
 
   it("hides acquisition prompts for Pro members without gating download", async () => {

@@ -316,9 +316,24 @@ test("anonymous Playground list survives verification, cancel, retry, and explic
   // Explicitly import the 2 prepared listings.
   await page.getByRole("button", { name: "Import 2 listings" }).click();
   await page.getByRole("button", { name: "Import listings" }).click();
-  await expect(page.getByText("2 listings imported")).toBeVisible({
-    timeout: 15_000,
-  });
+  await expect(
+    page.getByRole("heading", {
+      name: "All ready listings are in your catalog",
+      exact: true,
+    }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(
+    page.getByText("2 listings from this import", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "View public catalog", exact: true }),
+  ).toHaveAttribute("href", `/${member.id}#listings`);
+  await expect(
+    page.getByRole("button", { name: "Copy link", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "View saved list", exact: true }),
+  ).toBeVisible();
 
   const savedListings = await db.listing.findMany({
     where: { userId: member.id },
@@ -404,14 +419,32 @@ test("existing Pro skips payment and can go back to Playground without duplicati
   });
   await expectCheckoutCount(request, 0);
 
+  const member = await db.user.findUniqueOrThrow({
+    where: { clerkUserId: importerUser.id },
+    select: { id: true },
+  });
+  const publicCatalogPath = `/${member.id}#listings`;
+
   await expect(
     page.getByRole("heading", { name: "1 listing is ready to import" }),
   ).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: "Import 1 listing" }).click();
   await page.getByRole("button", { name: "Import listings" }).click();
-  await expect(page.getByText("1 listing imported")).toBeVisible({
-    timeout: 15_000,
-  });
+  await expect(
+    page.getByRole("heading", {
+      name: "All ready listings are in your catalog",
+      exact: true,
+    }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(
+    page.getByText("1 listing from this import", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "View public catalog", exact: true }),
+  ).toHaveAttribute("href", publicCatalogPath);
+  await expect(
+    page.getByRole("button", { name: "Copy link", exact: true }),
+  ).toBeVisible();
 
   // Returning to Playground and continuing again must not duplicate the listing.
   await page.goBack();
@@ -425,11 +458,13 @@ test("existing Pro skips payment and can go back to Playground without duplicati
       name: "All ready listings are in your catalog",
     }),
   ).toBeVisible({ timeout: 15_000 });
+  await expect(
+    page.getByText("1 listing from this import", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "View public catalog", exact: true }),
+  ).toHaveAttribute("href", publicCatalogPath);
 
-  const member = await db.user.findUniqueOrThrow({
-    where: { clerkUserId: importerUser.id },
-    select: { id: true },
-  });
   expect(await db.listing.count({ where: { userId: member.id } })).toBe(1);
 
   await page.goBack();
@@ -444,7 +479,18 @@ test("existing Pro skips payment and can go back to Playground without duplicati
     .click();
   await page.getByRole("button", { name: "Import 1 listing" }).click();
   await page.getByRole("button", { name: "Import listings" }).click();
-  await expect(page.getByText("1 listing imported")).toBeVisible();
+  await expect(
+    page.getByRole("heading", {
+      name: "All ready listings are in your catalog",
+      exact: true,
+    }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(
+    page.getByText("1 listing from this import", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "View public catalog", exact: true }),
+  ).toHaveAttribute("href", publicCatalogPath);
   const flowers = await db.listing.findMany({
     where: { userId: member.id },
     select: { title: true },
