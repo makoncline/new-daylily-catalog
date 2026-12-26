@@ -53,13 +53,181 @@ test("seller creates, edits, and reloads a listing through the app", async ({
     .click();
   await page.locator('[data-testid="listing-row-action-edit"]:visible').click();
   await editListingDialog.isReady();
-  await expect(editListingDialog.titleInput).toHaveValue(editedTitle);
-  await expect(editListingDialog.descriptionInput).toHaveValue(description);
-  await expect(editListingDialog.priceInput).toHaveValue("37");
-  await expect(editListingDialog.privateNoteInput).toHaveValue(privateNote);
-  await expect(editListingDialog.statusSelect).toContainText("Hidden");
-  await expect(editListingDialog.listSelectButton).toContainText(
-    "Integration Fa",
+  const editorUrl = page.url();
+  const expectSavedListing = async (title: string) => {
+    await expect(editListingDialog.titleInput).toHaveValue(title);
+    await expect(editListingDialog.descriptionInput).toHaveValue(description);
+    await expect(editListingDialog.priceInput).toHaveValue("37");
+    await expect(editListingDialog.privateNoteInput).toHaveValue(privateNote);
+    await expect(editListingDialog.statusSelect).toContainText("Hidden");
+    await expect(editListingDialog.listSelectButton).toContainText(
+      "Integration Fa",
+    );
+  };
+  await expectSavedListing(editedTitle);
+
+  await editListingDialog.fillTitle("Manual Title Before AHS Sync");
+  await editListingDialog.syncAhsName();
+  await expect(toast("Name synced successfully")).toBeVisible();
+  await expect(editListingDialog.titleInput).toHaveValue("Integration Bloom");
+  await editListingDialog.unlinkAhs();
+  await expect(toast("Listing unlinked successfully")).toBeVisible();
+  await expect(editListingDialog.ahsListingSelectButton).toBeVisible();
+  await editListingDialog.clickSaveChanges();
+  await expect(toast("Changes saved")).toBeVisible();
+  await expect(editListingDialog.dialog).toBeHidden();
+
+  await page.goto(editorUrl);
+  await editListingDialog.isReady();
+  await expect(editListingDialog.ahsListingSelectButton).toBeVisible();
+  await expectSavedListing("Integration Bloom");
+});
+
+test("seller keeps an imported price and can change it only to whole dollars or blank", async ({
+  page,
+  editListingDialog,
+}) => {
+  await withTempE2EDb(
+    async (db) => {
+      const { id } = await db.listing.create({
+        data: {
+          userId: "integration-user",
+          title: "Decimal Bloom",
+          slug: "decimal-bloom",
+          price: 12.75,
+        },
+      });
+      const stored = () => db.listing.findUniqueOrThrow({ where: { id } });
+      const open = async () => {
+        await page.goto(`/dashboard/listings?editing=${id}`);
+        await editListingDialog.isReady();
+      };
+      const price = editListingDialog.priceInput;
+      await open();
+      await expect(price).toHaveAttribute("inputmode", "numeric");
+      await expect(price).toHaveValue("12.75");
+      await editListingDialog.close();
+      await open();
+      await expect(price).toHaveValue("12.75");
+      const refresh = page.getByRole("button", {
+        name: "Refresh dashboard data",
+      });
+      await expect(refresh).toHaveAttribute("data-state", "idle");
+      await refresh.click();
+      await expect(page.getByText("Dashboard refreshed")).toBeVisible();
+      await expect(price).toHaveValue("12.75");
+      await editListingDialog.fillDescription("Double fan");
+      await editListingDialog.saveAndClose();
+      expect(await stored()).toMatchObject({
+        price: 12.75,
+        description: "Double fan",
+      });
+      await open();
+      await expect(price).toHaveValue("12.75");
+      await expect(editListingDialog.descriptionInput).toHaveValue(
+        "Double fan",
+      );
+
+      await editListingDialog.fillDescription("Keep this draft");
+      await price.clear();
+      await price.pressSequentially("11.50");
+      await editListingDialog.clickSaveChanges();
+      await expect(price).toHaveAccessibleDescription(/Enter whole dollars/);
+      await expect(price).toHaveValue("11.50");
+      await page
+        .context()
+        .grantPermissions(["clipboard-read", "clipboard-write"]);
+      for (const text of ["12.50", "$12.50", "12\t50", "12\n50"]) {
+        await page.evaluate(
+          (value) => navigator.clipboard.writeText(value),
+          text,
+        );
+        await price.selectText();
+        await price.press("ControlOrMeta+v");
+        await editListingDialog.clickSaveChanges();
+        const multiple = /[\n\t]/.test(text);
+        await expect(price).toHaveValue(multiple ? "$12.50" : text);
+        await expect(price).toHaveAccessibleDescription(
+          multiple ? /Paste one price/ : /Enter whole dollars/,
+        );
+      }
+      await expect(editListingDialog.descriptionInput).toHaveValue(
+        "Keep this draft",
+      );
+      expect(await stored()).toMatchObject({
+        price: 12.75,
+        description: "Double fan",
+      });
+
+      for (const value of ["37", "0", ""]) {
+        await price.fill(value);
+        await editListingDialog.saveAndClose();
+        expect(await stored()).toMatchObject({
+          price: value === "" ? null : Number(value),
+          description: "Keep this draft",
+        });
+        await open();
+        await expect(price).toHaveValue(value);
+      }
+    },
+    { clearFirst: false },
+  );
+});
+
+test("a delayed name sync cannot restore a remotely cleared price", async ({
+  page,
+  editListingDialog,
+}) => {
+  await withTempE2EDb(
+    async (db) => {
+      const { id } = await db.listing.create({
+        data: {
+          userId: "integration-user",
+          title: "Before sync",
+          slug: "before-sync",
+          price: 19,
+          cultivarReferenceId: "integration-cultivar-reference",
+        },
+      });
+      await page.goto(`/dashboard/listings?editing=${id}`);
+      const price = editListingDialog.priceInput;
+      await expect(price).toHaveValue("19");
+      await editListingDialog.fillDescription("Local draft");
+      await db.listing.update({ where: { id }, data: { price: null } });
+      await page.route(
+        "**/api/trpc/dashboardV2.listing.syncAhsName*",
+        async (route) => {
+          const response = await route.fetch();
+          await price.selectText();
+          await route.fulfill({ response });
+        },
+      );
+      await editListingDialog.syncAhsName();
+      await expect(page.getByText("Name synced successfully")).toBeVisible();
+      await expect(price).toBeFocused();
+      await price.press("Backspace");
+      await expect(price).toHaveValue("");
+      await price.pressSequentially("25");
+      await expect(
+        page.getByText(/The listing changed elsewhere/),
+      ).toBeVisible();
+      await editListingDialog.clickSaveChanges();
+      await expect(
+        page.getByText(/Load the latest version before saving/),
+      ).toBeVisible();
+      await expect(price).toHaveValue("25");
+      await expect(editListingDialog.descriptionInput).toHaveValue(
+        "Local draft",
+      );
+      expect(
+        await db.listing.findUniqueOrThrow({ where: { id } }),
+      ).toMatchObject({
+        price: null,
+        description: null,
+        title: "Integration Bloom",
+      });
+    },
+    { clearFirst: false },
   );
 });
 

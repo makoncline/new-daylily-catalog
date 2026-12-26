@@ -33,6 +33,7 @@ interface AhsListingLinkProps {
   linkedAhs: CultivarReferenceAhsListing | null;
   cultivarHref?: string | null;
   cultivarReferenceImage?: OptimizedImageSource | null;
+  onNameSyncPendingChange?: (pending: boolean) => void;
   onNameChange?: (name: string) => void;
   onMutationSuccess?: (listing: ListingCollectionItem) => void;
 }
@@ -42,6 +43,7 @@ export function AhsListingLink({
   linkedAhs,
   cultivarHref,
   cultivarReferenceImage,
+  onNameSyncPendingChange,
   onNameChange,
   onMutationSuccess,
 }: AhsListingLinkProps) {
@@ -61,6 +63,7 @@ export function AhsListingLink({
         const shouldUpdateName =
           !listing.title || listing.title === LISTING_CONFIG.DEFAULT_NAME;
 
+        if (shouldUpdateName) onNameSyncPendingChange?.(true);
         updatedListing = await linkAhs({
           id: listing.id,
           cultivarReferenceId: selected.cultivarReferenceId,
@@ -93,6 +96,7 @@ export function AhsListingLink({
         context: { source: "AhsListingLink" },
       });
     } finally {
+      onNameSyncPendingChange?.(false);
       setIsSaving(false);
     }
   }
@@ -100,6 +104,7 @@ export function AhsListingLink({
   async function syncName() {
     setIsSaving(true);
     try {
+      onNameSyncPendingChange?.(true);
       const updatedListing = await syncAhsName({
         id: listing.id,
       });
@@ -117,6 +122,7 @@ export function AhsListingLink({
         context: { source: "AhsListingLink" },
       });
     } finally {
+      onNameSyncPendingChange?.(false);
       setIsSaving(false);
     }
   }

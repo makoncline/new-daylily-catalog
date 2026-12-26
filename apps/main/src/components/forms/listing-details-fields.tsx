@@ -19,15 +19,18 @@ import {
 } from "@/components/ui/select";
 import { CurrencyInput } from "@/components/currency-input";
 import { useAutoResizeTextArea } from "@/hooks/use-auto-resize-textarea";
-import { type ListingFormData } from "@/types/schemas/listing";
+import type { ListingEditorData } from "@/components/forms/use-listing-form";
 import { STATUS } from "@/config/constants";
 
-type ListingFieldsProps = {
-  form: UseFormReturn<ListingFormData>;
+type ListingFieldsProps<Price = ListingEditorData["price"]> = {
+  form: UseFormReturn<Omit<ListingEditorData, "price"> & { price?: Price }>;
   disabled: boolean;
 };
 
-export function ListingNameField({ form, disabled }: ListingFieldsProps) {
+export function ListingNameField<Price>({
+  form,
+  disabled,
+}: ListingFieldsProps<Price>) {
   return (
     <Controller
       control={form.control}
@@ -57,8 +60,14 @@ export function ListingNameField({ form, disabled }: ListingFieldsProps) {
   );
 }
 
-export function ListingDetailsFields({ form, disabled }: ListingFieldsProps) {
+export function ListingDetailsFields({
+  form,
+  disabled,
+  onPriceFocusChange,
+}: ListingFieldsProps & { onPriceFocusChange: (focused: boolean) => void }) {
   const { textAreaRef, adjustHeight } = useAutoResizeTextArea();
+  const setPrice = (value: ListingEditorData["price"]) =>
+    form.setValue("price", value, { shouldDirty: true, shouldValidate: true });
   return (
     <>
       <Controller
@@ -106,7 +115,36 @@ export function ListingDetailsFields({ form, disabled }: ListingFieldsProps) {
             <FieldLabel htmlFor="listing-price">Price</FieldLabel>
             <CurrencyInput
               {...field}
+              value={
+                typeof field.value === "object"
+                  ? field.value.rejectedPaste
+                  : (field.value ?? "")
+              }
               id="listing-price"
+              onChange={(event) => setPrice(event.target.value)}
+              onFocus={() => onPriceFocusChange(true)}
+              onBlur={() => {
+                field.onBlur();
+                onPriceFocusChange(false);
+              }}
+              onPaste={(event) => {
+                const text = event.clipboardData.getData("text");
+                if (!/[\r\n\t]/.test(text)) return;
+                event.preventDefault();
+                const input = event.currentTarget;
+                const cell = text.replace(/(?:\r\n?|\n)$/, "");
+                if (!cell.trim() || /[\r\n\t]/.test(cell)) {
+                  setPrice({ rejectedPaste: input.value });
+                  return;
+                }
+                input.setRangeText(
+                  cell,
+                  input.selectionStart!,
+                  input.selectionEnd!,
+                  "end",
+                );
+                setPrice(input.value);
+              }}
               disabled={disabled}
               aria-invalid={fieldState.invalid}
               aria-describedby={

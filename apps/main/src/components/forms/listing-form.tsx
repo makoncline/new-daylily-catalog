@@ -49,6 +49,8 @@ function ListingEditor({ resource, ...props }: ListingEditorProps) {
     handleUpdateLists,
     markNeedsParentCommit,
     handleCultivarMutation,
+    setPriceFocused,
+    setNameSyncPending,
     hasRemoteChange,
     discardDraftAndLoadLatest,
     isDeleteDialogOpen,
@@ -86,7 +88,11 @@ function ListingEditor({ resource, ...props }: ListingEditorProps) {
             listingId={props.listingId}
             onMutationSuccess={markNeedsParentCommit}
           />
-          <ListingDetailsFields form={form} disabled={isBusy} />
+          <ListingDetailsFields
+            form={form}
+            disabled={isBusy}
+            onPriceFocusChange={setPriceFocused}
+          />
           <ListingListsSection
             disabled={isBusy}
             selectedListIds={selectedListIds}
@@ -99,6 +105,7 @@ function ListingEditor({ resource, ...props }: ListingEditorProps) {
             linkedAhs={linkedAhs}
             linkedCultivarHref={linkedCultivarHref}
             linkedCultivarReferenceImage={linkedCultivarReferenceImage}
+            onNameSyncPendingChange={setNameSyncPending}
             onNameChange={(name) =>
               form.setValue("title", name, { shouldDirty: true })
             }

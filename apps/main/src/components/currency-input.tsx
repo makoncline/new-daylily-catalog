@@ -7,29 +7,16 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 
-interface CurrencyInputProps
-  extends Omit<ComponentProps<"input">, "onChange" | "value"> {
-  value: number | null | undefined;
-  onChange: (value: number | null) => void;
-}
-
-export function CurrencyInput({
-  value,
-  onChange,
-  ...props
-}: CurrencyInputProps) {
+export function CurrencyInput({ value, ...props }: ComponentProps<"input">) {
   return (
     <InputGroup data-disabled={props.disabled}>
-      <InputGroupAddon aria-hidden="true">$</InputGroupAddon>
+      {!String(value).trimStart().startsWith("$") && (
+        <InputGroupAddon aria-hidden="true">$</InputGroupAddon>
+      )}
       <InputGroupInput
         type="text"
         inputMode="numeric"
-        pattern="[0-9]*"
-        value={value == null ? "" : String(value)}
-        onChange={(event) => {
-          const digits = event.target.value.replace(/\D/g, "");
-          onChange(digits ? Number.parseInt(digits, 10) : null);
-        }}
+        value={value}
         {...props}
       />
     </InputGroup>
