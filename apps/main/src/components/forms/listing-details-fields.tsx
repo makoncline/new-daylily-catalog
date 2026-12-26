@@ -66,6 +66,8 @@ export function ListingDetailsFields({
   onPriceFocusChange,
 }: ListingFieldsProps & { onPriceFocusChange: (focused: boolean) => void }) {
   const { textAreaRef, adjustHeight } = useAutoResizeTextArea();
+  const setPrice = (value: ListingEditorData["price"]) =>
+    form.setValue("price", value, { shouldDirty: true, shouldValidate: true });
   return (
     <>
       <Controller
@@ -113,8 +115,13 @@ export function ListingDetailsFields({
             <FieldLabel htmlFor="listing-price">Price</FieldLabel>
             <CurrencyInput
               {...field}
-              value={field.value ?? ""}
+              value={
+                typeof field.value === "object"
+                  ? field.value.rejectedPaste
+                  : (field.value ?? "")
+              }
               id="listing-price"
+              onChange={(event) => setPrice(event.target.value)}
               onFocus={() => onPriceFocusChange(true)}
               onBlur={() => {
                 field.onBlur();
@@ -127,11 +134,7 @@ export function ListingDetailsFields({
                 const input = event.currentTarget;
                 const cell = text.replace(/(?:\r\n?|\n)$/, "");
                 if (!cell.trim() || /[\r\n\t]/.test(cell)) {
-                  if (!input.value)
-                    field.onChange(text.replace(/[\r\n\t]+/g, " | "));
-                  form.setError("price", {
-                    message: "Paste one price at a time.",
-                  });
+                  setPrice({ rejectedPaste: input.value });
                   return;
                 }
                 input.setRangeText(
@@ -140,7 +143,7 @@ export function ListingDetailsFields({
                   input.selectionEnd!,
                   "end",
                 );
-                field.onChange(input.value);
+                setPrice(input.value);
               }}
               disabled={disabled}
               aria-invalid={fieldState.invalid}
@@ -151,7 +154,7 @@ export function ListingDetailsFields({
               }
             />
             <FieldDescription id="listing-price-help">
-              Optional. Enter dollars and cents, for example 12.50.
+              Optional. Price in whole dollars (no cents).
             </FieldDescription>
             <FieldError id="listing-price-error" errors={[fieldState.error]} />
           </Field>

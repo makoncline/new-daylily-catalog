@@ -50,6 +50,7 @@ function ListingEditor({ resource, ...props }: ListingEditorProps) {
     markNeedsParentCommit,
     handleCultivarMutation,
     setPriceFocused,
+    setNameSyncPending,
     hasRemoteChange,
     discardDraftAndLoadLatest,
     isDeleteDialogOpen,
@@ -104,6 +105,7 @@ function ListingEditor({ resource, ...props }: ListingEditorProps) {
             linkedAhs={linkedAhs}
             linkedCultivarHref={linkedCultivarHref}
             linkedCultivarReferenceImage={linkedCultivarReferenceImage}
+            onNameSyncPendingChange={setNameSyncPending}
             onNameChange={(name) =>
               form.setValue("title", name, { shouldDirty: true })
             }

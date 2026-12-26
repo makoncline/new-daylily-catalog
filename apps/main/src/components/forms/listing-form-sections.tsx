@@ -80,6 +80,7 @@ export function ListingCultivarLinkSection({
   linkedCultivarReferenceImage,
   listing,
   onMutationSuccess,
+  onNameSyncPendingChange,
   onNameChange,
 }: {
   linkedAhs: ComponentProps<typeof AhsListingLink>["linkedAhs"];
@@ -91,6 +92,7 @@ export function ListingCultivarLinkSection({
   onMutationSuccess: NonNullable<
     ComponentProps<typeof AhsListingLink>["onMutationSuccess"]
   >;
+  onNameSyncPendingChange: (pending: boolean) => void;
   onNameChange: (name: string) => void;
 }) {
   useDashboardSectionFocus("listing-cultivar");
@@ -102,6 +104,7 @@ export function ListingCultivarLinkSection({
         linkedAhs={linkedAhs}
         cultivarHref={linkedCultivarHref}
         cultivarReferenceImage={linkedCultivarReferenceImage}
+        onNameSyncPendingChange={onNameSyncPendingChange}
         onNameChange={onNameChange}
         onMutationSuccess={onMutationSuccess}
       />

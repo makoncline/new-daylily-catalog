@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
-import { parseCatalogPriceAmount } from "@/lib/catalog-importer";
-import { listingFormSchema } from "@/types/schemas/listing";
+import {
+  listingFormSchema,
+  type ListingFormData,
+} from "@/types/schemas/listing";
 import { useManagedFormSave } from "@/hooks/use-managed-form-save";
 import { useFormCommit } from "@/hooks/use-form-commit";
 import { useZodForm } from "@/hooks/use-zod-form";
@@ -39,65 +41,45 @@ export interface ListingFormHandle {
   hasPendingChanges: () => boolean;
 }
 
-// Keep the typed text until save so intermediate edits such as "12." survive.
-const listingEditorSchema = listingFormSchema.extend({
-  price: listingFormSchema.shape.price
-    .or(z.string())
-    .transform((value, ctx) => {
-      if (typeof value !== "string") return value;
-      if (value === "") return null;
-      const amount = parseCatalogPriceAmount(value);
-      const [, fraction = ""] = value.trim().split(".");
-      if (
-        amount === null ||
-        !Number.isSafeInteger(Math.round(amount * 100)) ||
-        !amount.toFixed(2).endsWith(`.${fraction.padEnd(2, "0")}`)
-      ) {
-        ctx.addIssue({
-          code: "custom",
-          message: "Enter a price like 12 or 12.50, or leave it blank.",
-        });
-        return z.NEVER;
-      }
-      return amount;
-    }),
-});
+const priceDraft = z
+  .string()
+  .or(z.object({ rejectedPaste: z.string() }))
+  .optional();
+export type ListingEditorData = Omit<ListingFormData, "price"> & {
+  price?: z.input<typeof priceDraft>;
+};
 
-export type ListingEditorData = z.input<typeof listingEditorSchema>;
+function matchesPrice(text: ListingEditorData["price"], price: number | null) {
+  if (text === String(price ?? "")) return true;
+  if (
+    price === null ||
+    typeof text !== "string" ||
+    !/^\$?\d+(?:\.\d+)?$/.test(text)
+  )
+    return false;
+  // Compare decimal text exactly. Number() can round a different amount to the stored price.
+  const [dollars = "", fraction = ""] = text.replace(/^\$/, "").split(".");
+  const decimal = fraction.replace(/0+$/, "");
+  return (
+    dollars.replace(/^0+(?=\d)/, "") + (decimal ? `.${decimal}` : "") ===
+    String(price)
+  );
+}
 
 function toFormValues(
   listing: ListingCollectionItem,
   draftPrice?: ListingEditorData["price"],
 ): ListingEditorData {
   // Reset controlled fields with explicit nulls. Undefined can revive an old default.
-  const values: ListingEditorData = listingFormSchema.parse({
-    ...listing,
-    status: listing.status === STATUS.HIDDEN ? STATUS.HIDDEN : null,
-  });
-  // Compare equal amounts in the draft’s format. Keep partial input distinct.
-  if (typeof draftPrice === "string") {
-    const parsed = listingEditorSchema.shape.price.safeParse(draftPrice);
-    if (parsed.success && parsed.data === values.price)
-      values.price = draftPrice;
-  }
-  return values;
-}
-
-function listingUpdate(
-  draft: ListingEditorData,
-  previous: ListingCollectionItem,
-) {
-  const data = listingEditorSchema.parse(draft);
-  const saved = toFormValues(previous);
-  for (const key of [
-    "price",
-    "description",
-    "privateNote",
-    "status",
-  ] as const) {
-    if (data[key] === null && saved[key] === null) data[key] = undefined;
-  }
-  return data;
+  return {
+    ...listingFormSchema.parse({
+      ...listing,
+      status: listing.status === STATUS.HIDDEN ? STATUS.HIDDEN : null,
+    }),
+    price: matchesPrice(draftPrice, listing.price)
+      ? draftPrice
+      : String(listing.price ?? ""),
+  };
 }
 
 export function useListingFormController({
@@ -125,8 +107,26 @@ export function useListingFormController({
     changeListingMembership,
   } = useDashboardDb();
   const [isSaving, setIsSaving] = useState(false);
+  const schema = listingFormSchema.extend({
+    price: priceDraft.transform((text, ctx): number | null | undefined => {
+      if (matchesPrice(text, committed.current.price)) return undefined;
+      if (text === "") return null;
+      if (typeof text === "string" && /^\$?\d+$/.test(text)) {
+        const amount = Number(text.replace(/^\$/, ""));
+        if (Number.isSafeInteger(amount)) return amount;
+      }
+      ctx.addIssue({
+        code: "custom",
+        message:
+          typeof text === "object"
+            ? "Paste one price at a time."
+            : "Enter whole dollars, such as 12, or leave it blank.",
+      });
+      return z.NEVER;
+    }),
+  });
   const form = useZodForm({
-    schema: listingEditorSchema,
+    schema,
     defaultValues: toFormValues(listing),
   });
   const {
@@ -175,6 +175,7 @@ export function useListingFormController({
   }, [openDeleteOnMount, openDeleteDialog]);
   const isBusy = isSaving || isDeletePending;
 
+  const [nameSyncPending, setNameSyncPending] = useState(false);
   const [priceFocused, setPriceFocused] = useState(false);
   const [cultivarUpdate, setCultivarUpdate] =
     useState<ListingCollectionItem | null>(null);
@@ -198,16 +199,16 @@ export function useListingFormController({
       if (new Date(latest.updatedAt) <= new Date(saved.updatedAt)) return;
       // A keystroke can temporarily match either price. Keep the original version until blur or Save.
       if (editingPrice && latest.price !== saved.price) {
-        const draft = listingEditorSchema.shape.price.safeParse(
-          form.getValues("price"),
-        );
+        const draft = form.getValues("price") ?? "";
         if (
-          !draft.success ||
-          (draft.data !== saved.price && draft.data !== latest.price)
+          !matchesPrice(draft, saved.price) &&
+          !matchesPrice(draft, latest.price)
         )
           setHasRemoteChange(true);
         return;
       }
+      // The collection publishes a synced name before the callback replaces the draft title.
+      if (nameSyncPending) return;
       const hadEdits = hasFieldChanges();
       rebase(latest);
       // A matching refresh advances the version without changing any inputs.
@@ -222,6 +223,7 @@ export function useListingFormController({
       hasRemoteChange,
       isSaving,
       listing,
+      nameSyncPending,
       rebase,
       setHasRemoteChange,
     ],
@@ -247,7 +249,7 @@ export function useListingFormController({
         if (hasFields) {
           const valid =
             reason === "navigate"
-              ? listingEditorSchema.safeParse(values).success
+              ? schema.safeParse(values).success
               : await form.trigger(undefined, { shouldFocus: true });
           if (!valid) return false;
         }
@@ -260,12 +262,19 @@ export function useListingFormController({
         try {
           const complete = await saveFields(
             listing,
-            (data, expectedUpdatedAt) =>
-              updateListing({
-                id: listing.id,
-                expectedUpdatedAt,
-                data: listingUpdate(data, committed.current),
-              }),
+            (draft, expectedUpdatedAt) => {
+              const data = schema.parse(draft);
+              const saved = toFormValues(committed.current);
+              for (const key of [
+                "description",
+                "privateNote",
+                "status",
+              ] as const) {
+                if (data[key] === null && saved[key] === null)
+                  data[key] = undefined;
+              }
+              return updateListing({ id: listing.id, expectedUpdatedAt, data });
+            },
           );
           if (!complete) return false;
           if (hasFields || reason === "manual") toast.success("Changes saved");
@@ -295,6 +304,7 @@ export function useListingFormController({
       },
       [
         applyRefresh,
+        schema,
         priceFocused,
         updateListing,
         committed,
@@ -386,6 +396,7 @@ export function useListingFormController({
     markNeedsParentCommit,
     handleCultivarMutation,
     setPriceFocused,
+    setNameSyncPending,
     hasRemoteChange,
     discardDraftAndLoadLatest,
     onSubmit,

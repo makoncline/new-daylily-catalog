@@ -255,3 +255,4 @@ check current code before applying them.
 - [2026-12-25] Dashboard cache: The public shell and the member dashboard use separate query clients. Refresh membership inside the member provider. Test a return with the browser Back button. A full navigation can hide stale membership and listing data.
 
 - [2026-12-25] Checkout auth gating: Rendering Clerk SignIn while useAuth().isLoaded is false puts unhydrated sign-in controls in SSR HTML and flashes sign-in for signed-in members. During dev chunk load, Playwright can click the button before React attaches handlers. Wait for isLoaded before rendering CheckoutSignIn and check SSR HTML for the absence of the sign-in prompt.
+- [2026-12-25] Listing name sync: The dashboard collection publishes the saved cultivar name before the editor receives the name callback. Wait for the callback before comparing the draft title with the new version. Keep checking for concurrent price edits while the request is pending.

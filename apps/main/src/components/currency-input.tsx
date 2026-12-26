@@ -15,7 +15,7 @@ export function CurrencyInput({ value, ...props }: ComponentProps<"input">) {
       )}
       <InputGroupInput
         type="text"
-        inputMode="decimal"
+        inputMode="numeric"
         value={value}
         {...props}
       />

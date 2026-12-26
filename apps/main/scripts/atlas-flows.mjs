@@ -1488,6 +1488,14 @@ export const ATLAS_FLOWS = [
           path: "src/components/ui/alert-dialog.tsx",
         },
         {
+          label: "Listing price and field validation",
+          path: "src/components/forms/listing-details-fields.tsx",
+        },
+        {
+          label: "Cultivar link and name sync",
+          path: "src/components/ahs-listing-link.tsx",
+        },
+        {
           label: "Listing save and draft state",
           path: "src/components/forms/use-listing-form.ts",
         },
@@ -1520,8 +1528,8 @@ export const ATLAS_FLOWS = [
         "Enforce the same non-Pro create cap for dashboard, member API, and MCP callers. Reuse the confirmed tier within each remote request.",
         "Validate before save and keep the form open when save fails.",
         "Paste one price into the current selection. Keep remote clears and equivalent amounts on refresh. Keep the original version while editing a price that changed elsewhere, even when a keystroke matches either price. Keep a conflicting draft and its original version through edits and refreshes until discard.",
-        "Preserve imported prices. Accept whole dollars and cents, keep zero distinct from a blank price, and block invalid amounts before saving.",
-        "Save listing fields through the editor; write media and membership changes at once and mark the parent for commit.",
+        "Accept only whole dollars or blank for new and changed prices. Keep zero distinct from blank. Show invalid drafts and block saves. Keep stored fractional prices visible and omit unchanged prices from updates.",
+        "Save listing fields through the editor. Write media and membership changes at once and mark the parent for commit. Apply a confirmed cultivar name before checking the draft for conflicts.",
         "Keep drafts after rejected saves and canceled browser history changes.",
         "Confirm saved values after a new page load.",
       ],

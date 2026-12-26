@@ -82,42 +82,86 @@ describe("Listing form refreshed data", () => {
     vi.clearAllMocks();
     resource.listing = listing();
     updateListing.mockImplementation(async ({ data }) =>
-      listing({ ...data, updatedAt: new Date("2026-01-03") }),
+      listing({
+        ...data,
+        price: data.price === undefined ? resource.listing.price : data.price,
+        updatedAt: new Date("2026-01-03"),
+      }),
     );
   });
+
+  function renderPriceEditor(
+    price: number | null,
+    fields: Partial<ListingCollectionItem> = {},
+  ) {
+    resource.listing = listing({ price, ...fields });
+    const props = {
+      listingId: resource.listing.id,
+      formRef: createRef<ListingFormHandle>(),
+      onDelete: vi.fn(),
+      onSave: vi.fn(),
+      onPendingChangesChange: vi.fn(),
+    };
+    const view = render(<ListingForm {...props} />);
+    return {
+      ...props,
+      user: userEvent.setup(),
+      price: screen.getByLabelText<HTMLInputElement>("Price"),
+      save: screen.getByRole("button", { name: "Save Changes" }),
+      refresh(changes: Partial<ListingCollectionItem>) {
+        resource.listing = listing({
+          updatedAt: new Date("2026-01-02"),
+          ...changes,
+        });
+        view.rerender(<ListingForm {...props} />);
+      },
+    };
+  }
 
   it.each([
     ["", null],
     ["0", 0],
     ["37", 37],
-    ["12.50", 12.5],
-    ["$1,234.56", 1234.56],
+    ["$1234", 1234],
   ])("saves price %j without changing its units", async (value, price) => {
-    resource.listing = listing({ price: 19 });
-    const onSave = vi.fn();
-    render(
-      <ListingForm listingId="listing-1" onDelete={vi.fn()} onSave={onSave} />,
-    );
+    const { onSave, save } = renderPriceEditor(19);
     fireEvent.change(screen.getByLabelText("Price"), { target: { value } });
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(save);
     await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
     expect(updateListing.mock.calls).toMatchObject([[{ data: { price } }]]);
   });
 
+  it.each(["12.5", "12.50", "$12.50"])(
+    "omits an equivalent saved price %s on unrelated edits",
+    async (value) => {
+      const { user, price, save } = renderPriceEditor(12.5);
+      expect(price).toHaveValue("12.5");
+      fireEvent.change(price, { target: { value } });
+      expect(save).toBeDisabled();
+      await user.type(screen.getByLabelText("Description"), " edited");
+      await user.click(save);
+      expect(updateListing.mock.calls).toMatchObject([
+        [
+          {
+            data: {
+              price: undefined,
+              description: "Cached description edited",
+            },
+          },
+        ],
+      ]);
+    },
+  );
+
   it("keeps invalid price drafts out of manual, close and navigation saves", async () => {
-    resource.listing = listing({ price: 12.5 });
-    const formRef = createRef<ListingFormHandle>();
-    render(
-      <ListingForm
-        listingId="listing-1"
-        formRef={formRef}
-        onSave={vi.fn()}
-        onDelete={vi.fn()}
-      />,
-    );
-    const price = screen.getByLabelText("Price");
+    const { price, formRef, save } = renderPriceEditor(19);
     for (const value of [
+      "12.50",
+      "$12.50",
+      "12.00",
       "12,50",
+      "9007199254740993",
+      "19.0000000000000001",
       "1,23.50",
       "-12",
       "12.345",
@@ -135,32 +179,23 @@ describe("Listing form refreshed data", () => {
       });
       expect(price).toHaveValue(value);
     }
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    expect(await screen.findByText(/Enter a price like/)).toBeVisible();
+    fireEvent.click(save);
+    expect(await screen.findByText(/Enter whole dollars/)).toBeVisible();
     expect(updateListing).not.toHaveBeenCalled();
   });
 
   it.each([
-    [0.25, 2, 4, "50\n", 0.5],
-    [12.75, 3, 5, "05\r\n", 12.05],
-    [12.75, 0, 2, "27\n", 27.75],
+    [123, 1, 3, "50\n", 150],
+    [12.75, 0, 5, "05\r\n", 5],
+    [1275, 0, 2, "27\n", 2775],
   ] as const)(
     "pastes a spreadsheet cell into %s at %i",
     async (initial, start, end, text, expected) => {
-      resource.listing = listing({ price: initial });
-      const user = userEvent.setup();
-      render(
-        <ListingForm
-          listingId="listing-1"
-          onDelete={vi.fn()}
-          onSave={vi.fn()}
-        />,
-      );
-      const field = screen.getByLabelText<HTMLInputElement>("Price");
+      const { user, price: field, save } = renderPriceEditor(initial);
       await user.click(field);
       field.setSelectionRange(start, end);
       await user.paste(text);
-      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await user.click(save);
       expect(updateListing.mock.calls).toMatchObject([
         [{ data: { price: expected } }],
       ]);
@@ -168,51 +203,37 @@ describe("Listing form refreshed data", () => {
   );
 
   it("rejects multiple spreadsheet cells without replacing the current price", async () => {
-    const user = userEvent.setup();
-    resource.listing = listing({ price: 12.75 });
-    render(
-      <ListingForm listingId="listing-1" onDelete={vi.fn()} onSave={vi.fn()} />,
-    );
-    const field = screen.getByLabelText<HTMLInputElement>("Price");
+    const { user, price: field, save } = renderPriceEditor(12.75);
     await user.click(field);
     field.setSelectionRange(3, 5);
     await user.paste("12\n50");
     expect(field).toHaveValue("12.75");
+    expect(await screen.findByText("Paste one price at a time.")).toBeVisible();
+    await user.click(save);
     expect(screen.getByText("Paste one price at a time.")).toBeVisible();
     expect(updateListing).not.toHaveBeenCalled();
   });
 
   it.each([
     [null, "19", ""],
-    [27, "27.00", "27.00"],
+    [27, "027", "027"],
   ] as const)(
     "keeps the refreshed price %s with a local description",
     async (remote, local, shown) => {
-      resource.listing = listing({ price: 19 });
-      const props = {
-        listingId: "listing-1",
-        onDelete: vi.fn(),
-        onSave: vi.fn(),
-      };
-      const view = render(<ListingForm {...props} />);
-      const price = screen.getByLabelText("Price");
+      const { refresh, price, save, onSave } = renderPriceEditor(19);
       fireEvent.change(price, { target: { value: local } });
       fireEvent.change(screen.getByLabelText("Description"), {
         target: { value: "Local edit" },
       });
-      resource.listing = listing({
-        price: remote,
-        updatedAt: new Date("2026-01-02"),
-      });
-      view.rerender(<ListingForm {...props} />);
+      refresh({ price: remote });
       await waitFor(() => expect(price).toHaveValue(shown));
-      fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-      await waitFor(() => expect(props.onSave).toHaveBeenCalledOnce());
+      fireEvent.click(save);
+      await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
       expect(updateListing.mock.calls).toMatchObject([
         [
           {
             expectedUpdatedAt: "2026-01-02T00:00:00.000Z",
-            data: { description: "Local edit", price: remote ?? undefined },
+            data: { description: "Local edit", price: undefined },
           },
         ],
       ]);
@@ -220,36 +241,24 @@ describe("Listing form refreshed data", () => {
   );
 
   it("keeps a newer publication and cleared notes when saving only a price", async () => {
-    resource.listing = listing({
-      price: 19,
+    const { refresh, save, onSave } = renderPriceEditor(19, {
       status: "HIDDEN",
       privateNote: "Old note",
     });
-    const props = {
-      listingId: "listing-1",
-      onDelete: vi.fn(),
-      onSave: vi.fn(),
-    };
-    const view = render(<ListingForm {...props} />);
     fireEvent.change(screen.getByLabelText("Price"), {
-      target: { value: "27.50" },
+      target: { value: "27" },
     });
-    resource.listing = listing({
-      price: 19,
-      description: null,
-      updatedAt: new Date("2026-01-02"),
-    });
-    view.rerender(<ListingForm {...props} />);
+    refresh({ price: 19, description: null });
     expect(screen.getByLabelText("Description")).toHaveValue("");
     expect(screen.getByLabelText("Private Notes")).toHaveValue("");
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    await waitFor(() => expect(props.onSave).toHaveBeenCalledOnce());
+    fireEvent.click(save);
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
     expect(updateListing.mock.calls).toMatchObject([
       [
         {
           expectedUpdatedAt: "2026-01-02T00:00:00.000Z",
           data: {
-            price: 27.5,
+            price: 27,
             status: undefined,
             description: undefined,
             privateNote: undefined,
@@ -260,37 +269,25 @@ describe("Listing form refreshed data", () => {
   });
 
   it.each([
-    [19, 45, "19.07", "19.0", "19.05"],
-    [19, null, "19.07", "19.0", "19.05"],
+    [19, 45, "197", "19", "195"],
+    [19, null, "197", "19", "195"],
     [null, 45, "7", "", "5"],
   ] as const)(
     "preserves the focused price %s when %s arrives between keystrokes",
     async (initial, remote, entry, partial, corrected) => {
-      const user = userEvent.setup();
-      resource.listing = listing({ price: initial });
-      const props = {
-        listingId: "listing-1",
-        onDelete: vi.fn(),
-        onSave: vi.fn(),
-      };
-      const view = render(<ListingForm {...props} />);
-      const price = screen.getByLabelText("Price");
+      const { refresh, user, price, save, onSave } = renderPriceEditor(initial);
       await user.clear(price);
       await user.type(price, entry);
       await user.keyboard("{Backspace}");
       expect(price).toHaveValue(partial);
-      resource.listing = listing({
-        price: remote,
-        updatedAt: new Date("2026-01-02"),
-      });
-      view.rerender(<ListingForm {...props} />);
+      refresh({ price: remote });
       expect(price).toHaveFocus();
       expect(price).toHaveValue(partial);
       await user.keyboard("5");
       expect(price).toHaveValue(corrected);
       expect(screen.getByText(/Discard this draft/)).toBeVisible();
       updateListing.mockRejectedValueOnce(new Error("Stale version"));
-      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await user.click(save);
       expect(updateListing.mock.calls).toMatchObject([
         [
           {
@@ -299,36 +296,27 @@ describe("Listing form refreshed data", () => {
           },
         ],
       ]);
-      expect(props.onSave).not.toHaveBeenCalled();
+      expect(onSave).not.toHaveBeenCalled();
     },
   );
 
   it.each([
-    [19, null, "25.50", 25.5],
+    [19, null, "25", 25],
     [125, 12, "9", 129],
     [19, null, "", undefined],
-    [125, 12, "", 12],
+    [125, 12, "", undefined],
   ] as const)(
     "protects version when %s momentarily matches %s before typing %j",
     async (initial, remote, keys, sent) => {
-      resource.listing = listing({ price: initial });
-      const user = userEvent.setup();
-      const props = {
-        listingId: "listing-1",
-        onDelete: vi.fn(),
-        onSave: vi.fn(),
-      };
-      const view = render(<ListingForm {...props} />);
+      const { refresh, user, price, onSave } = renderPriceEditor(initial);
       fireEvent.change(screen.getByLabelText("Description"), {
         target: { value: "Local edit" },
       });
-      const price = screen.getByLabelText<HTMLInputElement>("Price");
       await user.click(price);
       const match = String(remote ?? "");
       price.setSelectionRange(match.length, price.value.length);
       const updatedAt = new Date("2026-01-02");
-      resource.listing = listing({ price: remote, updatedAt });
-      view.rerender(<ListingForm {...props} />);
+      refresh({ price: remote, updatedAt });
       await user.keyboard("{Backspace}");
       expect(price).toHaveValue(match);
       expect(screen.queryByText(/Discard this draft/)).toBeNull();
@@ -349,87 +337,60 @@ describe("Listing form refreshed data", () => {
           },
         ],
       ]);
-      expect(props.onSave).toHaveBeenCalledTimes(keys ? 0 : 1);
+      expect(onSave).toHaveBeenCalledTimes(keys ? 0 : 1);
     },
   );
 
   it.each([null, 45])(
-    "keeps the draft and old version while correcting cents after a conflict with %s",
+    "keeps the draft and old version while correcting an invalid price after a conflict with %s",
     async (remote) => {
-      const user = userEvent.setup();
-      resource.listing = listing({ price: 19 });
-      const props = {
-        listingId: "listing-1",
-        onDelete: vi.fn(),
-        onSave: vi.fn(),
-      };
-      const view = render(<ListingForm {...props} />);
-      const price = screen.getByLabelText("Price");
+      const { refresh, user, price, save, onSave } = renderPriceEditor(19);
       const description = screen.getByLabelText("Description");
       fireEvent.change(description, { target: { value: "Local description" } });
       fireEvent.change(price, { target: { value: "19.07" } });
-      resource.listing = listing({
-        price: remote,
-        updatedAt: new Date("2026-01-02"),
-      });
-      view.rerender(<ListingForm {...props} />);
+      refresh({ price: remote });
       const warning = /Discard this draft/;
       expect(screen.getByText(warning)).toBeVisible();
       await user.click(price);
-      await user.keyboard("{End}{Backspace}");
-      expect(price).toHaveValue("19.0");
+      await user.keyboard("{End}{Backspace}{Backspace}{Backspace}");
+      expect(price).toHaveValue("19");
       await user.click(description);
-      resource.listing = {
-        ...resource.listing,
-        updatedAt: new Date("2026-01-03"),
-      };
-      view.rerender(<ListingForm {...props} />);
+      refresh({ price: remote, updatedAt: new Date("2026-01-03") });
       await user.click(price);
       await user.keyboard("{End}5");
-      expect(price).toHaveValue("19.05");
+      expect(price).toHaveValue("195");
       expect(screen.getByText(warning)).toBeVisible();
       updateListing.mockRejectedValueOnce(new Error("Stale version"));
-      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await user.click(save);
       await waitFor(() => expect(updateListing).toHaveBeenCalledOnce());
       expect(updateListing.mock.calls).toMatchObject([
         [
           {
             expectedUpdatedAt: "2026-01-01T00:00:00.000Z",
-            data: { price: 19.05, description: "Local description" },
+            data: { price: 195, description: "Local description" },
           },
         ],
       ]);
-      expect(props.onSave).not.toHaveBeenCalled();
-      expect(price).toHaveValue("19.05");
+      expect(onSave).not.toHaveBeenCalled();
+      expect(price).toHaveValue("195");
     },
   );
 
   it("recognizes restored and remotely matched amounts without dropping partial edits", async () => {
-    resource.listing = listing({ price: 19 });
-    const props = {
-      listingId: "listing-1",
-      onDelete: vi.fn(),
-      onSave: vi.fn(),
-      onPendingChangesChange: vi.fn(),
-    };
-    const view = render(<ListingForm {...props} />);
-    const price = screen.getByLabelText("Price");
+    const { refresh, price, save, onPendingChangesChange } =
+      renderPriceEditor(19);
     fireEvent.change(price, { target: { value: "19." } });
-    expect(props.onPendingChangesChange).toHaveBeenLastCalledWith(true);
+    expect(onPendingChangesChange).toHaveBeenLastCalledWith(true);
     fireEvent.change(price, { target: { value: "19.00" } });
-    expect(props.onPendingChangesChange).toHaveBeenLastCalledWith(false);
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(onPendingChangesChange).toHaveBeenLastCalledWith(false);
+    expect(save).toBeDisabled();
     fireEvent.change(price, { target: { value: "27" } });
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
-    resource.listing = listing({
-      price: 27,
-      updatedAt: new Date("2026-01-02"),
-    });
-    view.rerender(<ListingForm {...props} />);
+    expect(save).toBeEnabled();
+    refresh({ price: 27 });
     await waitFor(() =>
-      expect(props.onPendingChangesChange).toHaveBeenLastCalledWith(false),
+      expect(onPendingChangesChange).toHaveBeenLastCalledWith(false),
     );
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(save).toBeDisabled();
     expect(updateListing).not.toHaveBeenCalled();
   });
 
