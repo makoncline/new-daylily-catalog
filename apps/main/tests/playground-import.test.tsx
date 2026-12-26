@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { useCheckoutCanceledAnalytics } from "@/hooks/use-checkout-canceled-analytics";
 import { PlaygroundImport } from "@/app/(public)/playground/_components/playground-import";
 import { del, get, set } from "idb-keyval";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -31,8 +32,12 @@ import { resetQueryClient } from "@/trpc/query-client";
 
 const push = vi.fn();
 const capture = vi.hoisted(() => vi.fn());
+const trackPlaygroundReady = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/lib/analytics/posthog", () => ({ capturePosthogEvent: capture }));
+vi.mock("@/app/catalog-importer/preview/events", () => ({
+  trackPlaygroundReady,
+}));
 
 const happyReturnsMatch: CultivarMatchCandidate = {
   bloomSizeIn: 3.15,
@@ -313,7 +318,9 @@ describe("Continuing from Playground", () => {
     const draft = await readCatalogImporterDraft();
     expect(draft?.projectId).toMatch(/^playground-/);
     expect(push).toHaveBeenCalledWith(
-      "/catalog-importer/checkout?import_id=" + draft!.projectId!,
+      "/catalog-importer/checkout?import_id=" +
+        draft!.projectId! +
+        "&return_to=%2Fplayground",
     );
     expect(capture.mock.calls).toEqual([
       [
@@ -333,7 +340,11 @@ describe("Continuing from Playground", () => {
   });
 
   it("avoids a pitch flash for confirmed Pro growers and uses the real valid count", async () => {
-    const invalid: TempListing = { ...unmatchedListing, id: "blank", name: " " };
+    const invalid: TempListing = {
+      ...unmatchedListing,
+      id: "blank",
+      name: " ",
+    };
     const oneValid = [linkedListing, invalid];
     writeTempList(oneValid);
     const anyDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
@@ -345,7 +356,10 @@ describe("Continuing from Playground", () => {
     try {
       let resolveInitial!: (response: Response) => void;
       const fetchMock = mockViewerResponses(
-        () => new Promise<Response>((resolve) => { resolveInitial = resolve; }),
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveInitial = resolve;
+          }),
       );
       const { rerender } = render(
         <PlaygroundImport rows={select(...oneValid).rows} disabled={false} />,
@@ -361,7 +375,9 @@ describe("Continuing from Playground", () => {
       resolveInitial(Response.json({ viewerState: "pro" }));
       await screen.findByRole("button", { name: "Review listings" });
 
-      const panel = screen.getByRole("region", { name: "Save to your account" });
+      const panel = screen.getByRole("region", {
+        name: "Save to your account",
+      });
       expect(panel).toHaveTextContent("Add to your catalog");
       expect(panel).toHaveTextContent(
         "Review your listing before you import it.",
@@ -385,10 +401,11 @@ describe("Continuing from Playground", () => {
     }
   });
 
-  it("hides Sign in for signed-in free users and rechecks membership at handoff", async () => {
+  it("routes signed-in free Publish with Pro directly to Playground checkout and skips checkout if upgraded before click", async () => {
     const listings = [linkedListing];
     writeTempList(listings);
     const fetchMock = mockViewerResponses(
+      () => Response.json({ viewerState: "signed_in_nonpro" }),
       () => Response.json({ viewerState: "signed_in_nonpro" }),
       () => Response.json({ viewerState: "pro" }),
     );
@@ -405,8 +422,148 @@ describe("Continuing from Playground", () => {
 
     fireEvent.click(publish);
     await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(push).toHaveBeenCalledWith("/dashboard/imports?subscriptionSynced=1");
+    const draft = await readCatalogImporterDraft();
+    expect(draft?.projectId).toMatch(/^playground-/);
+    expect(push).toHaveBeenNthCalledWith(
+      1,
+      "/catalog-importer/checkout?import_id=" +
+        draft!.projectId! +
+        "&return_to=%2Fplayground",
+    );
+
+    window.dispatchEvent(new PageTransitionEvent("pageshow"));
+    await waitFor(() => expect(publish).toBeEnabled());
+    fireEvent.click(publish);
+    await waitFor(() => expect(push).toHaveBeenCalledTimes(2));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(push).toHaveBeenNthCalledWith(
+      2,
+      "/dashboard/imports?subscriptionSynced=1",
+    );
+  });
+
+  it("never starts checkout from a stale Pro Review listings click when auth is lost or downgraded", async () => {
+    const listings = [linkedListing];
+    writeTempList(listings);
+
+    mockViewerResponses(
+      () => Response.json({ viewerState: "pro" }),
+      () => Response.json({ viewerState: "anonymous" }),
+    );
+    const first = render(
+      <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Review listings" }),
+    );
+    await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+    expect(push).toHaveBeenLastCalledWith(
+      "/sign-in?returnTo=%2Fdashboard%2Fimports",
+    );
+    expect(trackPlaygroundReady).not.toHaveBeenCalled();
+    expect(await readCatalogImporterDraft()).not.toBeNull();
+    first.unmount();
+    push.mockClear();
+
+    mockViewerResponses(
+      () => Response.json({ viewerState: "pro" }),
+      () => Response.json({ viewerState: "signed_in_nonpro" }),
+    );
+    render(
+      <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Review listings" }),
+    );
+    await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+    expect(push).toHaveBeenLastCalledWith(
+      "/dashboard/imports?subscriptionSynced=1",
+    );
+    expect(trackPlaygroundReady).toHaveBeenCalledTimes(1);
+  });
+
+  it("times out a hanging viewer check on click without writing a draft and retries cleanly", async () => {
+    const listings = [linkedListing];
+    writeTempList(listings);
+    const timeoutController = new AbortController();
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(timeoutController.signal);
+
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) => {
+        calls++;
+        if (calls === 1) {
+          return Promise.resolve(
+            Response.json({ viewerState: "signed_in_nonpro" }),
+          );
+        }
+        if (calls === 2) {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(new DOMException("Timed out", "TimeoutError"));
+            });
+          });
+        }
+        return Promise.resolve(
+          Response.json({ viewerState: "signed_in_nonpro" }),
+        );
+      }),
+    );
+
+    render(
+      <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
+    );
+    const publish = await screen.findByRole("button", {
+      name: "Publish with Pro",
+    });
+    timeoutSpy.mockClear();
+    fireEvent.click(publish);
+    await waitFor(() => expect(calls).toBe(2));
+    expect(timeoutSpy).toHaveBeenCalledWith(PLAYGROUND_VIEWER_TIMEOUT_MS);
+    timeoutController.abort();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not check your account. Try again.",
+    );
+    expect(await readCatalogImporterDraft()).toBeNull();
+    expect(push).not.toHaveBeenCalled();
+    expect(publish).toBeEnabled();
+
+    fireEvent.click(publish);
+    await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+    const draft = await readCatalogImporterDraft();
+    expect(push).toHaveBeenCalledWith(
+      "/catalog-importer/checkout?import_id=" +
+        draft!.projectId! +
+        "&return_to=%2Fplayground",
+    );
+  });
+
+  it("captures checkout_canceled once on /playground and cleans the return URL", () => {
+    function PlaygroundCancelProbe() {
+      useCheckoutCanceledAnalytics();
+      return null;
+    }
+
+    window.history.replaceState(
+      null,
+      "",
+      "/playground?checkout=canceled&import_id=playground-abc-123#top",
+    );
+    render(<PlaygroundCancelProbe />);
+    window.dispatchEvent(new PageTransitionEvent("pageshow"));
+
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenCalledWith("checkout_canceled", {
+      import_id: "playground-abc-123",
+    });
+    expect(window.location.pathname).toBe("/playground");
+    expect(window.location.search).toBe("");
+    expect(window.location.hash).toBe("#top");
+    window.history.replaceState(null, "", "/");
   });
 
   it("bounds an unresponsive lookup with AbortSignal.timeout and retries on activation", async () => {

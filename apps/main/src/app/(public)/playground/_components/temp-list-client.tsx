@@ -31,6 +31,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useCheckoutCanceledAnalytics } from "@/hooks/use-checkout-canceled-analytics";
 import type { CultivarMatchCandidate } from "@/lib/catalog-importer";
 import {
   normalizeCatalogImportName,
@@ -151,6 +152,7 @@ function addTempListingsToList(ids: string[], title: string) {
 }
 
 export function TempListClient() {
+  useCheckoutCanceledAnalytics();
   const { listings, storageError, ready, writeBlocked, recoveryRaw } =
     useSyncExternalStore(
       subscribeToTempList,

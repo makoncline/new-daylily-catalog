@@ -1,6 +1,6 @@
 import { PrismaLibSql } from "@prisma/adapter-libsql";
 import { PrismaClient } from "@prisma/client";
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
 import { expect, test } from "./fixtures";
 import { importerUser } from "./importer-user";
@@ -10,6 +10,15 @@ const pitch = "Sell your daylilies with one link";
 const benefit =
   "Buyers pick daylilies from your catalog and email you their list.";
 const { MONTHLY_USD, ANNUAL_USD } = SUBSCRIPTION_CONFIG.OFFER;
+const provider = process.env.INTEGRATION_PROVIDER_URL!;
+const checkoutUrl = `${provider}/checkout`;
+const signInUrl = "/sign-in?returnTo=%2Fdashboard%2Fimports";
+const importAttribute = "data-ph-capture-attribute-import_id";
+
+async function expectCheckoutCount(request: APIRequestContext, count: number) {
+  const state = await request.get(`${provider}/__checkout`);
+  expect(state.headers()["x-checkout-attempts"]).toBe(String(count));
+}
 
 function playgroundOffer(page: Page) {
   const region = page.getByRole("region", {
@@ -79,9 +88,7 @@ test.afterAll(async () => {
 });
 
 test.beforeEach(async ({ request }) => {
-  const reset = await request.delete(
-    `${process.env.INTEGRATION_PROVIDER_URL}/__checkout`,
-  );
+  const reset = await request.delete(`${provider}/__checkout`);
   expect(reset.ok()).toBe(true);
   const existingImporter = await db.user.findUnique({
     where: { clerkUserId: importerUser.id },
@@ -98,6 +105,7 @@ test.beforeEach(async ({ request }) => {
         in: [
           "stripe:customer:cus_integration_checkout",
           "stripe:customer:cus_integration_catalog_importer",
+          "stripe:customer:cus_integration_playground_past_due",
         ],
       },
     },
@@ -148,7 +156,6 @@ test("anonymous Playground list survives verification, cancel, retry, and explic
   await context.addCookies([
     { name: "integration-auth", value: "anonymous", url: baseURL },
   ]);
-  const checkoutUrl = `${process.env.INTEGRATION_PROVIDER_URL}/checkout`;
   await page.route(checkoutUrl, (route) => route.continue());
 
   await page.goto("/playground");
@@ -231,14 +238,14 @@ test("anonymous Playground list survives verification, cancel, retry, and explic
 
   // Account verification must precede Stripe checkout.
   await expect(page).toHaveURL(
-    /\/catalog-importer\/checkout\?import_id=playground-/,
+    /\/catalog-importer\/checkout\?import_id=playground-[^&#]+&return_to=%2Fplayground$/,
     { timeout: 15_000 },
   );
   await expect(
     page.getByRole("heading", { name: "Verify your email to continue." }),
   ).toBeVisible();
-  const project = new URL(page.url()).searchParams.get("import_id");
-  expect((await request.get(checkoutUrl)).status()).toBe(404);
+  const project = new URL(page.url()).searchParams.get("import_id")!;
+  await expectCheckoutCount(request, 0);
 
   await page
     .getByRole("button", { name: "Verify importer@example.test" })
@@ -247,30 +254,32 @@ test("anonymous Playground list survives verification, cancel, retry, and explic
   await expect(page).toHaveURL(checkoutUrl, { timeout: 15_000 });
   await expect(page.getByText("importer@example.test")).toBeVisible();
 
-  // Cancel checkout safely, verify Playground storage is preserved, then retry from Playground.
-  await page.getByRole("link", { name: "Cancel" }).click();
-  await expect(page).toHaveURL(/\/catalog-importer(?:\?|$)/, {
-    timeout: 15_000,
-  });
-
+  const cancel = page.getByRole("link", { name: "Cancel" });
+  const cancelUrl = `${baseURL}/playground?checkout=canceled&import_id=${encodeURIComponent(project)}`;
+  await expect(cancel).toHaveAttribute("href", cancelUrl);
+  // The sign-in fixture sets integration-auth. The viewer endpoint also needs a session.
   await context.addCookies([
     { name: "__session", value: "integration-importer", url: baseURL },
   ]);
-  await page.goto("/playground");
+  await cancel.click();
+  await expect(page).toHaveURL("/playground", { timeout: 15_000 });
   await expect(
     page.getByRole("heading", { name: "Your catalog (2)" }),
   ).toBeVisible();
+  for (const row of beforeStorage) {
+    await expect(
+      page.getByRole("button", { name: `Edit ${row.name}`, exact: true }),
+    ).toBeVisible();
+  }
   expect(await readPlaygroundStorage(page)).toEqual(beforeStorage);
   await expect(publish).toBeEnabled();
   await expect(signIn).toHaveCount(0);
   await expect(region).toContainText(pitch);
+  await expectCheckoutCount(request, 1);
   await publish.click();
-  await expect(page.getByText("Pro required")).toBeVisible({ timeout: 15_000 });
-  await expect(
-    page.locator("#dashboard-catalog-import-workflow"),
-  ).toHaveAttribute("data-ph-capture-attribute-import_id", project!);
-  await page.getByTestId("dashboard-upgrade-to-pro").click();
   await expect(page).toHaveURL(checkoutUrl, { timeout: 15_000 });
+  await expect(cancel).toHaveAttribute("href", cancelUrl);
+  await expectCheckoutCount(request, 2);
   await page.getByRole("button", { name: "Pay" }).click();
 
   await expect(page).toHaveURL(/\/dashboard\/imports(?:\?|$)/, {
@@ -279,6 +288,9 @@ test("anonymous Playground list survives verification, cancel, retry, and explic
   await expect(
     page.getByRole("heading", { name: "2 listings are ready to import" }),
   ).toBeVisible({ timeout: 15_000 });
+  await expect(
+    page.locator("#dashboard-catalog-import-workflow"),
+  ).toHaveAttribute(importAttribute, project);
   await expect(
     page.getByLabel("Save together in a named list (optional)"),
   ).toHaveValue("Spring Sale");
@@ -343,39 +355,33 @@ test("anonymous Playground list survives verification, cancel, retry, and explic
   expect(await readPlaygroundStorage(page)).toEqual(beforeStorage);
 });
 
-test("existing Pro skips payment and can go back to Playground without duplicating listings", async ({
-  request,
-  context,
-  page,
-  baseURL,
-}) => {
+async function openMemberPlayground(
+  page: Page,
+  baseURL: string | undefined,
+  stripeCustomerId = "cus_integration_catalog_importer",
+) {
   if (!baseURL) throw new Error("Integration baseURL is required.");
   await db.user.create({
-    data: {
-      clerkUserId: importerUser.id,
-      stripeCustomerId: "cus_integration_checkout",
-    },
+    data: { clerkUserId: importerUser.id, stripeCustomerId },
   });
-  await db.keyValue.create({
-    data: {
-      key: "stripe:customer:cus_integration_checkout",
-      value: JSON.stringify({
-        subscriptionId: "sub_integration_pro",
-        status: "active",
-        priceId: "price_integration",
-        cancelAtPeriodEnd: false,
-      }),
-    },
-  });
-  await context.addCookies([
+  await page.context().addCookies([
     { name: "integration-auth", value: "importer", url: baseURL },
     { name: "__session", value: "integration-importer", url: baseURL },
   ]);
   await page.goto("/playground");
-  await expect(page.getByLabel("Search cultivars")).toBeVisible();
   await addUnlinkedFlower(page, "Seedling A");
+  return playgroundOffer(page);
+}
 
-  const { region, publish, signIn, review } = playgroundOffer(page);
+test("existing Pro skips payment and can go back to Playground without duplicating listings", async ({
+  request,
+  page,
+  baseURL,
+}) => {
+  const { region, publish, signIn, review } = await openMemberPlayground(
+    page,
+    baseURL,
+  );
   await expect(review).toBeEnabled();
   await expect(region).toContainText("Add to your catalog");
   await expect(region).not.toContainText(pitch);
@@ -384,15 +390,19 @@ test("existing Pro skips payment and can go back to Playground without duplicati
   await expect(region).not.toContainText(ANNUAL_USD);
   await expect(publish).toHaveCount(0);
   await expect(signIn).toHaveCount(0);
+  await page.context().setOffline(true);
+  try {
+    await review.click();
+    await expect(region.getByRole("alert")).toContainText("Try again.");
+    await expect(page).toHaveURL("/playground");
+  } finally {
+    await page.context().setOffline(false);
+  }
   await review.click();
   await expect(page).toHaveURL(/\/dashboard\/imports(?:\?|$)/, {
     timeout: 15_000,
   });
-  expect(
-    await (
-      await request.get(`${process.env.INTEGRATION_PROVIDER_URL}/__checkout`)
-    ).json(),
-  ).toBeNull();
+  await expectCheckoutCount(request, 0);
 
   await expect(
     page.getByRole("heading", { name: "1 listing is ready to import" }),
@@ -441,10 +451,72 @@ test("existing Pro skips payment and can go back to Playground without duplicati
     orderBy: { title: "asc" },
   });
   expect(flowers).toEqual([{ title: "Seedling A" }, { title: "Seedling B" }]);
+  await expectCheckoutCount(request, 0);
+});
+
+for (const change of ["signed out", "no longer Pro"] as const) {
+  test(`Review listings never starts checkout if the grower is ${change}`, async ({
+    request,
+    page,
+    context,
+    baseURL,
+  }) => {
+    const { review } = await openMemberPlayground(page, baseURL);
+    await expect(review).toBeEnabled();
+    const where = { clerkUserId: importerUser.id };
+    if (change === "signed out") {
+      await context.clearCookies({ name: "__session" });
+      await context.addCookies([
+        { name: "integration-auth", value: "anonymous", url: baseURL! },
+      ]);
+    } else {
+      await db.user.update({ where, data: { stripeCustomerId: null } });
+    }
+    await review.click();
+    if (change === "signed out") {
+      await expect(page).toHaveURL(signInUrl);
+      await page
+        .getByRole("button", { name: "Sign in as importer@example.test" })
+        .click();
+      await expect(
+        page.getByRole("checkbox", { name: "Include Seedling A" }),
+      ).toBeVisible({ timeout: 15_000 });
+    } else {
+      await expect(
+        page.getByRole("heading", { name: "Create 1 prepared listing" }),
+      ).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId("dashboard-upgrade-to-pro")).toBeVisible();
+    }
+    await expect(page).toHaveURL(/\/dashboard\/imports(?:\?|$)/);
+    await expectCheckoutCount(request, 0);
+    expect(await db.listing.count({ where: { user: where } })).toBe(0);
+  });
+}
+
+test("Publish with Pro sends a past-due member to Update billing without a new checkout", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const { publish } = await openMemberPlayground(
+    page,
+    baseURL,
+    "cus_integration_playground_past_due",
+  );
+  await publish.click();
+  await expect(page.getByTestId("dashboard-update-billing")).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.getByTestId("dashboard-upgrade-to-pro")).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Create 1 prepared listing" }),
+  ).toBeVisible();
+  await expectCheckoutCount(request, 0);
 });
 
 test("prevents silent overwrite of an unrelated importer draft and supports sign-in handoff", async ({
   context,
+  request,
   page,
   baseURL,
 }) => {
@@ -485,7 +557,7 @@ test("prevents silent overwrite of an unrelated importer draft and supports sign
     .getByRole("button", { name: "Replace draft and continue" })
     .click();
 
-  await expect(page).toHaveURL(/\/sign-in\?returnTo=%2Fdashboard%2Fimports$/);
+  await expect(page).toHaveURL(signInUrl);
   await page
     .getByRole("button", { name: "Sign in as importer@example.test" })
     .click();
@@ -494,12 +566,23 @@ test("prevents silent overwrite of an unrelated importer draft and supports sign
   await expect(
     page.getByRole("heading", { name: "Create 1 prepared listing" }),
   ).toBeVisible();
+  await expectCheckoutCount(request, 0);
+  await page.route(checkoutUrl, (route) => route.continue());
+  await page.getByTestId("dashboard-upgrade-to-pro").click();
+  await expect(page).toHaveURL(checkoutUrl, { timeout: 15_000 });
+  await page.getByRole("link", { name: "Cancel" }).click();
+  await expect(page).toHaveURL("/playground");
+  await expect(
+    page.getByRole("button", { name: "Edit Seedling Guard Check" }),
+  ).toBeVisible();
+  await expectCheckoutCount(request, 1);
 });
 
 for (const action of ["offer click", "Forward"] as const) {
   test(`Playground checks membership on ${action} after payment in another tab`, async ({
     context,
     page,
+    request,
     baseURL,
   }) => {
     test.setTimeout(90_000);
@@ -508,35 +591,12 @@ for (const action of ["offer click", "Forward"] as const) {
       { name: "integration-auth", value: "importer", url: baseURL },
       { name: "__session", value: "integration-importer", url: baseURL },
     ]);
-    const checkoutUrl = `${process.env.INTEGRATION_PROVIDER_URL}/checkout`;
-    let checkouts = 0;
-    context.on("request", (request) => {
-      if (
-        /catalogImporter\.createSignedInCheckout|stripe\.generateCheckout/.test(
-          request.url(),
-        )
-      ) {
-        checkouts++;
-      }
-    });
     await page.goto("/playground");
     await addUnlinkedFlower(page, "Spring Seedling");
     const { publish, signIn, review } = playgroundOffer(page);
     await expect(publish).toBeEnabled();
     await expect(signIn).toHaveCount(0);
-    expect(checkouts).toBe(0);
-    await publish.click();
-    await expect(page.getByTestId("dashboard-upgrade-to-pro")).toBeVisible({
-      timeout: 15_000,
-    });
-    await expect(page).toHaveURL(/\/dashboard\/imports$/);
-    const workflow = page.locator("#dashboard-catalog-import-workflow");
-    const attribute = "data-ph-capture-attribute-import_id";
-    const projectId = await workflow.getAttribute(attribute);
-    if (!projectId?.startsWith("playground-"))
-      throw new Error("Missing import ID.");
-    await page.goBack();
-    await expect(publish).toBeEnabled();
+    await expectCheckoutCount(request, 0);
 
     const paying = await context.newPage();
     await paying.bringToFront();
@@ -546,9 +606,23 @@ for (const action of ["offer click", "Forward"] as const) {
         ? route.continue()
         : route.abort("blockedbyclient");
     });
-    await paying.goto("/dashboard/imports");
-    await paying.getByTestId("dashboard-upgrade-to-pro").click();
+    await paying.goto("/playground");
+    await playgroundOffer(paying).publish.click();
     await expect(paying).toHaveURL(checkoutUrl, { timeout: 15_000 });
+
+    await page.bringToFront();
+    await page.goto("/dashboard/imports");
+    await expect(page.getByTestId("dashboard-upgrade-to-pro")).toBeVisible({
+      timeout: 15_000,
+    });
+    const workflow = page.locator("#dashboard-catalog-import-workflow");
+    const projectId = await workflow.getAttribute(importAttribute);
+    if (!projectId?.startsWith("playground-"))
+      throw new Error("Missing import ID.");
+    await page.goBack();
+    await expect(publish).toBeEnabled();
+
+    await paying.bringToFront();
     await paying.getByRole("button", { name: "Pay" }).click();
     await expect(paying).toHaveURL(/\/dashboard\/imports$/, {
       timeout: 15_000,
@@ -573,9 +647,9 @@ for (const action of ["offer click", "Forward"] as const) {
     await expect(page.getByRole("checkbox", row)).toBeVisible({
       timeout: 15_000,
     });
-    await expect(workflow).toHaveAttribute(attribute, projectId);
+    await expect(workflow).toHaveAttribute(importAttribute, projectId);
     await expect(page.getByTestId("dashboard-upgrade-to-pro")).toHaveCount(0);
-    expect(checkouts).toBe(1);
+    await expectCheckoutCount(request, 1);
     expect(
       await db.listing.count({
         where: { user: { clerkUserId: importerUser.id } },

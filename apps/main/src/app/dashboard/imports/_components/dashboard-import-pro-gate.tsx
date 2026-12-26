@@ -7,7 +7,11 @@ import { CatalogImporterDownloadOptions } from "@/app/(public)/catalog-importer/
 import { useCatalogImporterSession } from "@/hooks/use-catalog-importer-session";
 import { useCatalogImporterDownloads } from "@/hooks/use-catalog-importer-downloads";
 import { getCatalogImportState } from "@/lib/catalog-importer";
-import { getCatalogImporterCheckoutPath } from "@/lib/catalog-importer-membership";
+import {
+  CATALOG_IMPORTER_RETURN_PATH,
+  getCatalogImporterCheckoutPath,
+  PLAYGROUND_RETURN_PATH,
+} from "@/lib/catalog-importer-membership";
 import { ProMembershipAction } from "@/components/pro-membership-action";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -31,7 +35,12 @@ export function DashboardImportProGate({
     ).length ?? 0;
   const checkoutPath =
     initialDraft?.parsedSpreadsheet && preparedListingCount > 0
-      ? getCatalogImporterCheckoutPath(initialDraft.projectId)
+      ? getCatalogImporterCheckoutPath(
+          initialDraft.projectId,
+          initialDraft.parsedSpreadsheet.source === "playground"
+            ? PLAYGROUND_RETURN_PATH
+            : CATALOG_IMPORTER_RETURN_PATH,
+        )
       : null;
 
   return (

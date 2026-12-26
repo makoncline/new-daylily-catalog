@@ -17,6 +17,7 @@ import {
   CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
   catalogImporterViewerResponseSchema,
   getCatalogImporterCheckoutPath,
+  PLAYGROUND_RETURN_PATH,
   type CatalogImporterViewerState,
 } from "@/lib/catalog-importer-membership";
 import { withSubscribeSuccessSyncedParam } from "@/lib/utils/safe-redirect";
@@ -40,7 +41,7 @@ const mapping: CatalogColumnMapping = {
   cultivarReferenceId: 4,
 };
 
-export type PlaygroundHandoffIntent = "continue" | "sign-in";
+export type PlaygroundHandoffIntent = "continue" | "review" | "sign-in";
 
 export function selectPlaygroundListingsForImport(rows: TempPreviewRow[]) {
   const valid: TempPreviewRow[] = [];
@@ -201,17 +202,39 @@ async function resolvePlaygroundDestination(
   intent: PlaygroundHandoffIntent,
   projectId?: string,
 ) {
+  const signInDestination = `/sign-in?returnTo=${encodeURIComponent(CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH)}`;
   if (intent === "sign-in") {
-    return `/sign-in?returnTo=${encodeURIComponent(CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH)}`;
+    return signInDestination;
   }
-  const viewerState = await fetchPlaygroundViewerState();
+
+  let viewerState: CatalogImporterViewerState | null;
+  try {
+    viewerState = await fetchPlaygroundViewerState(
+      PLAYGROUND_VIEWER_TIMEOUT_MS,
+    );
+  } catch {
+    viewerState = null;
+  }
   if (!viewerState) throw new Error("Could not check your account. Try again.");
-  if (viewerState !== "anonymous") {
+
+  if (intent === "review") {
+    return viewerState === "anonymous"
+      ? signInDestination
+      : withSubscribeSuccessSyncedParam(
+          CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
+        );
+  }
+
+  if (viewerState === "pro") {
     return withSubscribeSuccessSyncedParam(
       CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
     );
   }
-  const checkout = getCatalogImporterCheckoutPath(projectId);
+
+  const checkout = getCatalogImporterCheckoutPath(
+    projectId,
+    PLAYGROUND_RETURN_PATH,
+  );
   if (!checkout) throw new Error("Could not prepare checkout. Try again.");
   return checkout;
 }

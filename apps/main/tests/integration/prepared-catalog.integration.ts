@@ -529,7 +529,8 @@ test("unfinished review survives an incoming shared link", async ({
   expect(await savedListings(page)).toEqual([]);
 });
 
-test("desktop uses the native continuation and returns to the same draft after checkout cancellation", async ({
+test("Cancel returns to the editor that opened checkout, even when both use the same draft", async ({
+  baseURL,
   page,
   request,
   preview,
@@ -560,23 +561,53 @@ test("desktop uses the native continuation and returns to the same draft after c
   await expect(verify).toBeVisible({ timeout: 15000 });
   const project = new URL(page.url()).searchParams.get("import_id");
   expect(project).toMatch(/^playground-/);
+  await expect(page).toHaveURL(
+    `/catalog-importer/checkout?import_id=${project}&return_to=%2Fplayground`,
+  );
   expect((await request.get(provider + "/checkout")).status()).toBe(404);
   await verify.click();
   await expect(page).toHaveURL(provider + "/checkout", { timeout: 15000 });
+  await page
+    .context()
+    .addCookies([
+      { name: "__session", value: "integration-importer", url: baseURL! },
+    ]);
   const checkout: unknown = await (
     await request.get(provider + "/__checkout")
   ).json();
   expect(checkout).toMatchObject({
+    cancelUrl: `${baseURL}/playground?checkout=canceled&import_id=${project}`,
     metadata: { import_id: project, entry_source: "catalog_importer" },
   });
   await page.getByRole("link", { name: "Cancel" }).click();
+  await expectPlayground(page, 3);
+  expect(await savedListings(page)).toEqual(before);
+
+  // Editing in the importer keeps the original Playground project ID.
+  await page.goto("/catalog-importer");
+  const prepare = page.getByRole("button", { name: "Prepare", exact: true });
+  const price = page.getByRole("combobox", { name: "Price", exact: true });
+  await prepare.click();
+  await price.click();
+  await page.getByRole("option", { name: "Do not include" }).click();
+  await page.getByRole("button", { name: "Build catalog preview" }).click();
+  await page
+    .getByRole("button", { name: "Continue to secure checkout" })
+    .click();
+  await expect(page).toHaveURL(provider + "/checkout", { timeout: 15000 });
+  const cancel = page.getByRole("link", { name: "Cancel" });
+  await expect(cancel).toHaveAttribute(
+    "href",
+    `${baseURL}/catalog-importer?checkout=canceled&import_id=${project}`,
+  );
+  await cancel.click();
+  await expect(page).toHaveURL("/catalog-importer");
   await expect(page.locator("#catalog-importer-workbench")).toHaveAttribute(
     "data-ph-capture-attribute-import_id",
     project!,
-    { timeout: 15000 },
   );
-  await page.goto("/playground");
-  await expectPlayground(page, 3);
+  await prepare.click();
+  await expect(price).toHaveText("Do not include");
   expect(await savedListings(page)).toEqual(before);
 });
 

@@ -509,9 +509,10 @@ export const ATLAS_FLOWS = [
         "Keep the active editor mounted when matches arrive. On phones, show cards first unless the grower chose a view. Keep Save Changes in reach.",
         "Download the full catalog, including private notes, with the original importer’s first six columns. Print only the filtered rows. Downloads and printing never start checkout.",
         "Keep the Playground copy. Resume the same draft on retry. Ask before replacing a changed import. Preserve row IDs, cultivar links, sale names, prices, notes and a shared list title. Never send Playground cells to upload sampling.",
-        "Keep the free editor and downloads available while cultivar details load. Wait for those details before import. Check the signed-in member's billing status in dashboard imports.",
+        "Keep the free editor and downloads available while cultivar details load. Wait for those details before import.",
         "Show Publish with Pro and the configured prices to guests and signed-in growers without Pro. Offer Sign in only to guests. Show active members Review listings without a sales pitch or prices.",
-        "Recheck membership on the way to import. Verify the account before checkout. Never start checkout on arrival. Create listings only after confirmation.",
+        "Publish with Pro verifies guests and takes free members directly to plan selection. Cancel returns to the editable Playground. Keep the same draft on retry.",
+        "Recheck membership before import. Sign in and Review listings must never start checkout, even after a change of account. Never start checkout on arrival. Create listings only after confirmation.",
       ],
     },
     tests: {
@@ -629,6 +630,7 @@ export const ATLAS_FLOWS = [
         testRef("integration", "tests/catalog-importer.test.ts"),
         testRef("integration", "tests/temp-list.test.ts"),
         testRef("integration", "tests/stage-catalog-preview.test.ts"),
+        testRef("integration", "tests/catalog-importer-client.test.tsx"),
         testRef("integration", "tests/catalog-importer-draft.test.ts"),
         testRef("integration", "tests/catalog-importer-workbench.test.tsx"),
         testRef("integration", "tests/catalog-importer-session.test.tsx"),
@@ -973,6 +975,14 @@ export const ATLAS_FLOWS = [
           path: "src/app/catalog-importer/checkout/page.tsx",
         },
         {
+          label: "Allowed checkout return paths",
+          path: "src/lib/catalog-importer-membership.ts",
+        },
+        {
+          label: "Record checkout cancellation and clear the return URL",
+          path: "src/hooks/use-checkout-canceled-analytics.ts",
+        },
+        {
           label: "Check for existing memberships before checkout",
           path: "src/server/stripe/create-subscription-checkout.ts",
         },
@@ -998,6 +1008,7 @@ export const ATLAS_FLOWS = [
         "Use the active PostHog API survey and existing SDK identity. Keep support available when feedback is unavailable.",
         "Keep previews and downloads public. Start account verification only after the paid checkout action. Continue directly to account-bound Stripe checkout or skip payment for active members.",
         "Use the saved import ID for a prepared catalog upgrade. Preserve ordinary dashboard checkout and billing recovery. Recheck membership before charging again if another tab completed checkout.",
+        "Return to /catalog-importer unless checkout explicitly came from /playground. Use the saved spreadsheet source for dashboard upgrades. Never infer the editor from the import ID. Record each cancellation once and remove the checkout parameters.",
         "Refresh the member's dashboard cache on return. Send members who need a billing update to the saved import with Update billing available.",
         "If the sign-in email differs from the checkout email, let the member switch accounts and return to the same checkout without paying again.",
       ],
@@ -1014,6 +1025,7 @@ export const ATLAS_FLOWS = [
         ),
         testRef("integration", "tests/catalog-importer-workbench.test.tsx"),
         testRef("integration", "tests/dashboard-import-pro-gate.test.tsx"),
+        testRef("integration", "tests/catalog-importer-checkout-page.test.tsx"),
         testRef(
           "integration",
           "tests/catalog-importer-checkout-router.test.ts",

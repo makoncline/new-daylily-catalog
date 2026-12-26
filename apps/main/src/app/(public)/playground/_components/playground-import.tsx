@@ -136,7 +136,7 @@ export function PlaygroundImport({
         import_id: result.draft.projectId,
         ...getCatalogImportTelemetryCounts(result.draft.matchedRows ?? []),
       });
-      if (intent === "continue")
+      if (intent !== "sign-in" && !result.destination.startsWith("/sign-in"))
         trackPlaygroundReady(result.draft, selection.rows.length);
       router.push(result.destination);
     } catch (cause) {
@@ -231,7 +231,7 @@ export function PlaygroundImport({
               type="button"
               className="max-sm:h-11 max-sm:flex-1"
               disabled={cannotContinue}
-              onClick={() => void runHandoff("continue")}
+              onClick={() => void runHandoff(isPro ? "review" : "continue")}
             >
               {continuing ? <Spinner data-icon="inline-start" /> : null}
               {isPro ? "Review listings" : "Publish with Pro"}
