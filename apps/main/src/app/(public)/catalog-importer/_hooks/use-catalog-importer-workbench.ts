@@ -28,6 +28,7 @@ import type {
   CultivarMatchCandidate,
   ParsedSpreadsheet,
 } from "@/lib/catalog-importer";
+import { createCatalogImporterProjectId } from "@/lib/catalog-importer-draft";
 import type {
   CatalogImporterDraft,
   CatalogImporterSession,
@@ -495,10 +496,24 @@ export function useCatalogImporterWorkbench(
     }
 
     setPreparation({ stage: "detecting" });
+    const original = session.importSource;
     const rows = createCatalogImportRows({
       headerRowIndex: nextHeaderRowIndex,
       mapping: nextMapping,
       rows: sheet.rows,
+    }).map((row) => {
+      if (!original) return row;
+      if (
+        nextSheetIndex !== original.sheetIndex ||
+        nextMapping.title !== original.titleColumn
+      ) {
+        return {
+          ...row,
+          id: `sheet-${nextSheetIndex}-column-${nextMapping.title}-${row.id}`,
+        };
+      }
+      const id = original.rowIds?.[row.sourceRow - 1];
+      return id ? { ...row, id } : row;
     });
     const rowsToMatch = rows.filter(
       (row) =>
@@ -718,15 +733,17 @@ export function useCatalogImporterWorkbench(
     setLastLinkAction(null);
   };
 
-  const resetImporter = () => {
+  const resetImporter = async () => {
     fileRequest.cancel();
-    resetSession();
+    cancelMatchRequests();
+    if (!(await resetSession())) return false;
     setFileError(null);
     setReadingFile(false);
     setDownloadError(null);
     resetMatches();
     setLiveAnnouncement("Local progress cleared.");
     previewTracked.current = false;
+    return true;
   };
 
   const setImportRowsIncluded = (rowIds: string[], included: boolean) => {
@@ -778,14 +795,15 @@ export function useCatalogImporterWorkbench(
   };
 
   const getOriginalImportRow = (rowId: string) => {
-    if (!selectedSheet) return null;
+    const current = matchedRows?.find((row) => row.id === rowId);
+    if (!selectedSheet || !current) return null;
 
     return (
       createCatalogImportRows({
         headerRowIndex,
         mapping,
         rows: selectedSheet.rows,
-      }).find((row) => row.id === rowId) ?? null
+      }).find((row) => row.sourceRow === current.sourceRow) ?? null
     );
   };
 
@@ -907,7 +925,7 @@ export function useCatalogImporterWorkbench(
   const replaceManualCatalogRows = (
     rows: ParsedSpreadsheet["sheets"][number]["rows"],
   ) => {
-    if (parsedSpreadsheet?.source !== "manual") {
+    if (parsedSpreadsheet?.source !== "manual" || !selectedSheet) {
       return;
     }
     const nextSpreadsheet: ParsedSpreadsheet = {
@@ -917,7 +935,17 @@ export function useCatalogImporterWorkbench(
       ),
     };
     resetMatches();
+    const original = session.importSource;
+    const oldIds = original?.rowIds;
+    const rowIds =
+      oldIds &&
+      rows.map(
+        (row) =>
+          oldIds[selectedSheet.rows.indexOf(row)] ??
+          createCatalogImporterProjectId(),
+      );
     void clearPreparedRows({
+      importSource: original && { ...original, rowIds },
       parsedSpreadsheet: nextSpreadsheet,
       reviewedIssueActions: [],
     });
@@ -1647,6 +1675,7 @@ export function useCatalogImporterWorkbench(
     fileError,
     finishReviewRow,
     flushDraft,
+    saveBeforeImport: () => commitSession(),
     getSourceCellsForRow,
     getOriginalImportRow,
     handleHeaderChange,

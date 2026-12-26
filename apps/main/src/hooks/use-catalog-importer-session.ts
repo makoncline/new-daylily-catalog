@@ -13,15 +13,17 @@ import type {
   CatalogImportRow,
 } from "@/lib/catalog-importer";
 import {
-  clearCatalogImporterDraft,
   createCatalogImporterProjectId,
   serializeCatalogImporterSession,
-  writeCatalogImporterDraft,
+  replaceCatalogImporterDraft,
 } from "@/lib/catalog-importer-draft";
 import type {
   CatalogImporterDraft,
   CatalogImporterSession,
 } from "@/lib/catalog-importer-draft";
+
+const changedMessage =
+  "Another tab changed the saved import. Copy any unsaved edits before you reload.";
 
 export const EMPTY_CATALOG_IMPORT_MAPPING: CatalogColumnMapping = {
   cultivarReferenceId: null,
@@ -30,6 +32,23 @@ export const EMPTY_CATALOG_IMPORT_MAPPING: CatalogColumnMapping = {
   privateNote: null,
   title: null,
 };
+
+function getImportSource(draft: CatalogImporterDraft | null) {
+  if (draft?.importSource) return draft.importSource;
+  if (!draft?.matchedRows) return undefined;
+
+  const source = draft.parsedSpreadsheet?.source;
+  const rowIds: string[] | undefined =
+    source === "manual" || source === "playground" ? [] : undefined;
+  if (rowIds) {
+    for (const row of draft.matchedRows) rowIds[row.sourceRow - 1] = row.id;
+  }
+  return {
+    sheetIndex: draft.selectedSheetIndex,
+    titleColumn: draft.mapping.title,
+    rowIds,
+  };
+}
 
 export function useCatalogImporterSession(
   initialDraft: CatalogImporterDraft | null = null,
@@ -57,40 +76,50 @@ export function useCatalogImporterSession(
     selectedSheetIndex: initialDraft?.selectedSheetIndex ?? 0,
     importListTitle: initialDraft?.importListTitle ?? "",
     importListId: initialDraft?.importListId,
+    importOwnerId: initialDraft?.importOwnerId,
+    importSource: getImportSource(initialDraft),
   }));
   const sessionRef = useRef(session);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const savedDraft = useRef(initialDraft);
   const draftWriteChain = useRef(Promise.resolve());
   const commitSession = useCallback(
     (updates: Partial<CatalogImporterSession> = {}) => {
-      const nextSession = { ...sessionRef.current, ...updates };
+      const previous = sessionRef.current;
+      const nextSession = { ...previous, ...updates };
       sessionRef.current = nextSession;
-      setSession(nextSession);
-      const draft = serializeCatalogImporterSession(nextSession);
-
-      draftWriteChain.current = draftWriteChain.current.then(async () => {
-        if (!draft.parsedSpreadsheet) {
-          await clearCatalogImporterDraft();
-          setStorageWarning(null);
-          return;
-        }
-
-        const result = await writeCatalogImporterDraft(draft);
-        setStorageWarning(
-          result === "unavailable"
-            ? "Browser progress could not be saved on this device."
-            : null,
+      if (nextSession.parsedSpreadsheet) setSession(nextSession);
+      const draft = nextSession.parsedSpreadsheet
+        ? serializeCatalogImporterSession(nextSession)
+        : undefined;
+      const write = draftWriteChain.current.then(async () => {
+        const result = await replaceCatalogImporterDraft(
+          draft,
+          savedDraft.current,
         );
+        if (!draft && sessionRef.current === nextSession) {
+          if (result === "saved") setSession(nextSession);
+          else sessionRef.current = previous;
+        }
+        if (result === "saved") savedDraft.current = draft ?? null;
+        setStorageWarning(
+          result === "changed"
+            ? changedMessage
+            : result === "unavailable"
+              ? "Browser progress could not be saved on this device."
+              : null,
+        );
+        return result === "saved";
       });
-
-      return draftWriteChain.current;
+      draftWriteChain.current = write.then(() => undefined);
+      return write;
     },
     [],
   );
 
   const resetSession = useCallback(() => {
     const nextProjectId = createCatalogImporterProjectId();
-    void commitSession({
+    return commitSession({
       activeReviewRowId: null,
       headerRowIndex: null,
       initialIssueCount: 0,
@@ -104,8 +133,9 @@ export function useCatalogImporterSession(
       selectedSheetIndex: 0,
       importListTitle: "",
       importListId: undefined,
+      importOwnerId: undefined,
+      importSource: undefined,
     });
-    setStorageWarning(null);
   }, [commitSession]);
   const flushDraft = useCallback(() => draftWriteChain.current, []);
   const { headerRowIndex, mapping, parsedSpreadsheet, selectedSheetIndex } =

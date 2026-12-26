@@ -21,6 +21,7 @@ import { Spinner } from "@/components/ui/spinner";
 import type { CatalogImporterDraft } from "@/lib/catalog-importer-draft";
 import { DashboardImportExcludedRows } from "./dashboard-import-excluded-rows";
 import { DashboardImportAlreadyExistingRows } from "./dashboard-import-existing-listings";
+import { DashboardImportPublicCatalogLink } from "./dashboard-import-public-catalog-link";
 import { DashboardImportStartOver } from "./dashboard-import-start-over";
 import { DashboardImportTable } from "./dashboard-import-table";
 import {
@@ -29,6 +30,28 @@ import {
 } from "./dashboard-import-config";
 import { useDashboardCatalogImport } from "./use-dashboard-catalog-import";
 
+const CHECK_FAILURE_COPY = {
+  owner: {
+    title: "This import belongs to another account",
+    description:
+      "Sign in to the account that started the import and retry, or start over to begin a new import.",
+  },
+  catalog: {
+    title: "Your existing catalog could not be checked",
+    description: "Your import is still saved locally.",
+  },
+  "list-missing": {
+    title: "The saved list for this import was not found",
+    description:
+      "It may have been deleted, or it may belong to another account. Sign in to the right account and retry, or start over to begin a new import. Your import is still saved locally.",
+  },
+  "list-renamed": {
+    title: "The saved list for this import was renamed",
+    description:
+      "Restore the original list name and retry, or start over to begin a new import. Your import is still saved locally.",
+  },
+} as const;
+
 export function DashboardCatalogImporter({
   initialDraft,
 }: {
@@ -36,13 +59,18 @@ export function DashboardCatalogImporter({
 }) {
   const {
     batchResult,
+    canShareCatalog,
     builderExcludedRows,
-    existingListings,
+    checkingCatalog,
+    checkFailure,
+    retryCheck,
     existingMatchRows,
     getSourceCellsForRow,
     hasPreparedRows,
     hasSpreadsheet,
     importedRows,
+    importListingCount,
+    savedListCount,
     importedRowCount,
     importError,
     isImporting,
@@ -96,7 +124,7 @@ export function DashboardCatalogImporter({
     );
   }
 
-  if (existingListings.isLoading || existingListings.isFetching) {
+  if (checkingCatalog) {
     return (
       <p className="text-muted-foreground flex items-center gap-2 py-8 text-sm">
         <Spinner />
@@ -105,27 +133,59 @@ export function DashboardCatalogImporter({
     );
   }
 
-  if (existingListings.isError) {
+  if (checkFailure) {
+    const copy = CHECK_FAILURE_COPY[checkFailure];
     return (
       <div className="flex flex-col gap-4">
         <Alert variant="destructive">
           <AlertCircle />
-          <AlertTitle>Your existing catalog could not be checked</AlertTitle>
-          <AlertDescription>
-            Your import is still saved locally.
-          </AlertDescription>
+          <AlertTitle>{copy.title}</AlertTitle>
+          <AlertDescription>{copy.description}</AlertDescription>
         </Alert>
-        <Button
-          type="button"
-          variant="outline"
-          className="self-start"
-          onClick={() => void existingListings.refetch()}
-        >
-          Retry check
-        </Button>
+        {storageWarning ? <p role="alert">{storageWarning}</p> : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" onClick={retryCheck}>
+            Retry check
+          </Button>
+          {checkFailure !== "catalog" ? (
+            <DashboardImportStartOver onStartOver={startOver} />
+          ) : null}
+        </div>
       </div>
     );
   }
+
+  const catalogCount = importedRows.length + existingMatchRows.length;
+  const addedThisVisit = batchResult?.totalCreatedCount ?? 0;
+  const startOverControl = (
+    <DashboardImportStartOver disabled={isImporting} onStartOver={startOver} />
+  );
+  const namedListField = (
+    <div className="flex max-w-md flex-col gap-2">
+      <Label htmlFor="import-list-title">
+        Save together in a named list (optional)
+      </Label>
+      <Input
+        id="import-list-title"
+        value={listTitle}
+        maxLength={200}
+        disabled={isImporting || !!listId}
+        onChange={(event) => setListTitle(event.target.value)}
+        placeholder="Club plant sale"
+        aria-describedby="import-list-help"
+      />
+      <p id="import-list-help" className="text-muted-foreground text-sm">
+        Leave blank to add listings to your catalog only. Exact matches already
+        in your catalog can join the list without being duplicated.
+      </p>
+      {listId ? (
+        <Link className="underline" href={`/dashboard/lists/${listId}`}>
+          View saved list
+        </Link>
+      ) : null}
+      {storageWarning ? <p role="alert">{storageWarning}</p> : null}
+    </div>
+  );
 
   return (
     <AlertDialog>
@@ -146,7 +206,7 @@ export function DashboardCatalogImporter({
                 className="text-xl font-semibold tracking-tight"
               >
                 {readyRows.length === 0
-                  ? importedRows.length + existingMatchRows.length > 0
+                  ? catalogCount > 0
                     ? "All ready listings are in your catalog"
                     : "No listings can be imported yet"
                   : batchResult
@@ -169,46 +229,33 @@ export function DashboardCatalogImporter({
                     selected.
                   </span>
                 </p>
+              ) : canShareCatalog ? (
+                <p className="text-muted-foreground text-sm">
+                  {importListingCount.toLocaleString()}{" "}
+                  {importListingCount === 1 ? "listing" : "listings"} from this
+                  import
+                  {savedListCount > importListingCount
+                    ? ` · ${savedListCount.toLocaleString()} in the saved list`
+                    : null}
+                  {addedThisVisit > 0 && addedThisVisit < importListingCount
+                    ? ` · ${addedThisVisit.toLocaleString()} new this visit`
+                    : null}
+                </p>
               ) : null}
             </div>
-            <DashboardImportStartOver
-              disabled={isImporting}
-              onStartOver={startOver}
-            />
+            {canShareCatalog ? null : startOverControl}
           </div>
 
-          <div className="flex max-w-md flex-col gap-2">
-            <Label htmlFor="import-list-title">
-              Save together in a named list (optional)
-            </Label>
-            <Input
-              id="import-list-title"
-              value={listTitle}
-              maxLength={200}
-              disabled={isImporting || !!listId}
-              onChange={(event) => setListTitle(event.target.value)}
-              placeholder="Club plant sale"
-              aria-describedby="import-list-help"
-            />
-            <p id="import-list-help" className="text-muted-foreground text-sm">
-              Leave blank to add listings to your catalog only. Exact matches
-              already in your catalog can join the list without being
-              duplicated.
-            </p>
-            {listId ? (
-              <Link className="underline" href={`/dashboard/lists/${listId}`}>
-                View saved list
-              </Link>
-            ) : null}
-            {storageWarning ? <p role="alert">{storageWarning}</p> : null}
-          </div>
+          {canShareCatalog ? <DashboardImportPublicCatalogLink /> : null}
 
-          {batchResult ? (
+          {canShareCatalog ? null : namedListField}
+
+          {batchResult && !canShareCatalog ? (
             <Alert>
               <AlertTitle>
-                {batchResult.createdCount.toLocaleString()}{" "}
-                {batchResult.createdCount === 1 ? "listing" : "listings"}{" "}
-                imported
+                {batchResult.createdCount === 0
+                  ? "No new listings needed"
+                  : `${batchResult.createdCount.toLocaleString()} ${batchResult.createdCount === 1 ? "listing" : "listings"} imported`}
               </AlertTitle>
               <AlertDescription>
                 {batchResult.alreadyExistedCount > 0
@@ -294,12 +341,15 @@ export function DashboardCatalogImporter({
                   )}
                 </Button>
               </AlertDialogTrigger>
-            ) : importedRows.length + existingMatchRows.length > 0 ? (
-              <Button asChild>
+            ) : catalogCount > 0 ? (
+              <Button asChild variant={canShareCatalog ? "outline" : "default"}>
                 <Link href="/dashboard/listings">View listings</Link>
               </Button>
             ) : null}
+            {canShareCatalog ? startOverControl : null}
           </div>
+
+          {canShareCatalog ? namedListField : null}
 
           <DashboardImportAlreadyExistingRows
             importedRows={importedRows}

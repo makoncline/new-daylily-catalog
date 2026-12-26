@@ -10,6 +10,12 @@ import {
   type ParsedSpreadsheet,
 } from "@/lib/catalog-importer";
 
+interface ImportSource {
+  sheetIndex: number;
+  titleColumn: number | null;
+  rowIds?: string[];
+}
+
 export interface CatalogImporterDraft {
   activeReviewRowId: string | null;
   headerRowIndex: number | null;
@@ -25,6 +31,8 @@ export interface CatalogImporterDraft {
   selectedSheetIndex: number;
   importListTitle?: string;
   importListId?: string;
+  importOwnerId?: string;
+  importSource?: ImportSource;
   version: 3;
 }
 
@@ -42,6 +50,8 @@ export interface CatalogImporterSession {
   selectedSheetIndex: number;
   importListTitle?: string;
   importListId?: string;
+  importOwnerId?: string;
+  importSource?: ImportSource;
 }
 
 export interface CatalogImporterReviewedIssueAction {
@@ -426,9 +436,10 @@ export async function writeCatalogImporterDraft(
 }
 
 export async function replaceCatalogImporterDraft(
-  draft: CatalogImporterDraft,
+  draft: CatalogImporterDraft | undefined,
   expectedDraft: CatalogImporterDraft | null,
 ): Promise<"saved" | "changed" | "unavailable"> {
+  if (!getStorage()) return "unavailable";
   const changed = new Error("The saved import changed.");
   try {
     await update<unknown>(CATALOG_IMPORT_DRAFT_STORAGE_KEY, (current) => {
@@ -444,12 +455,16 @@ export async function replaceCatalogImporterDraft(
         !isCatalogImporterDraft(current) ||
         current.projectId !== expectedDraft.projectId ||
         JSON.stringify(normalizeCatalogImporterDraft(current)) !==
-          JSON.stringify(expectedDraft)
+          JSON.stringify(normalizeCatalogImporterDraft(expectedDraft))
       ) {
         throw changed;
       }
       return draft;
     });
+    if (!draft) {
+      window.localStorage.removeItem(CATALOG_IMPORT_DRAFT_STORAGE_KEY);
+      window.localStorage.removeItem(CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY);
+    }
     return "saved";
   } catch (error) {
     return error === changed ? "changed" : "unavailable";

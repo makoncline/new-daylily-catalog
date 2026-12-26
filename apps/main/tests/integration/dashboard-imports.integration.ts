@@ -5,6 +5,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { PrismaLibSql } from "@prisma/adapter-libsql";
 import { PrismaClient } from "@prisma/client";
 import type { Page } from "@playwright/test";
+import writeExcelFile from "write-excel-file/node";
 import readXlsxFile from "read-excel-file/node";
 import { expect, test as base } from "./fixtures";
 
@@ -108,7 +109,12 @@ async function capture(page: Page, name: string) {
     fullPage: (await page.getByRole("alertdialog").count()) === 0,
   });
 }
-async function prepare(page: Page, count = 3, extra: string[] = []) {
+async function prepare(
+  page: Page,
+  count = 3,
+  extra: string[] = [],
+  review?: () => Promise<void>,
+) {
   await page.route("**/api/v1/cultivars/match", async (route) => {
     const { names } = route.request().postDataJSON() as { names: string[] };
     await route.fulfill({
@@ -177,6 +183,7 @@ async function prepare(page: Page, count = 3, extra: string[] = []) {
   await expect(
     page.getByRole("heading", { name: "Your catalog preview", exact: true }),
   ).toBeVisible();
+  await review?.();
   await page.getByRole("button", { name: "Finish", exact: true }).click();
   await page
     .getByRole("link", { name: "Continue to import", exact: true })
@@ -381,6 +388,9 @@ for (const [device, viewport] of [
     expect(
       await db.listing.count({ where: { importKey: { not: null } } }),
     ).toBe(0);
+    await expect(
+      page.getByRole("link", { name: "View public catalog" }),
+    ).toHaveCount(0);
     await capture(page, `${device}-failed-write`);
     await button.click();
     await page
@@ -418,6 +428,9 @@ for (const [device, viewport] of [
         exact: true,
       }),
     ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByRole("link", { name: "View public catalog" }),
+    ).toHaveCount(0);
     await capture(page, `${device}-refresh-failed-after-write`);
     await expect(
       page.getByText("Import did not finish", { exact: true }),
@@ -450,6 +463,24 @@ for (const [device, viewport] of [
     expect(
       await db.listing.count({ where: { importKey: { not: null } } }),
     ).toBe(100);
+    if (device === "desktop") {
+      await page.reload();
+      await expect(
+        page.getByRole("heading", {
+          name: "5 listings are ready to import",
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("checkbox", {
+          name: "Include Reference Bloom 101",
+          exact: true,
+        }),
+      ).toBeChecked();
+      await expect(
+        page.getByRole("link", { name: "View public catalog" }),
+      ).toHaveCount(0);
+    }
     await page
       .getByRole("button", { name: "Import 5 listings", exact: true })
       .click();
@@ -461,6 +492,17 @@ for (const [device, viewport] of [
         name: "All ready listings are in your catalog",
         exact: true,
       }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        device === "desktop"
+          ? "105 listings from this import · 5 new this visit"
+          : "105 listings from this import",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "View public catalog" }),
     ).toBeVisible();
     await capture(page, `${device}-complete`);
     const saved = await db.listing.findMany({
@@ -491,6 +533,14 @@ for (const [device, viewport] of [
     await expect(
       page.getByText("105 listings are in your catalog", { exact: true }),
     ).toBeVisible();
+    await expect(
+      page.getByRole("heading", {
+        name: "All ready listings are in your catalog",
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /^Import \d+ listings?$/ }),
+    ).toHaveCount(0);
     const [reopened] = await Promise.all([
       page.waitForEvent("popup"),
       page
@@ -538,6 +588,683 @@ for (const [device, viewport] of [
     ).toBe(105);
   });
 }
+
+test("resuming a named list blocks renamed lists and still offers exact matches outside it", async ({
+  page,
+}) => {
+  await prepare(page);
+  await page
+    .getByLabel("Save together in a named list (optional)")
+    .fill("Spring collection");
+  await page
+    .getByRole("checkbox", { name: "Include Reference Bloom 3" })
+    .click();
+  await page.getByRole("button", { name: "Import 2 listings" }).click();
+  await page.getByRole("button", { name: "Import listings" }).click();
+  await expect(
+    page.getByRole("heading", { name: "1 listing remains" }),
+  ).toBeVisible();
+  const existing = await db.listing.create({
+    data: {
+      userId: "integration-user",
+      title: "Reference Bloom 3",
+      slug: "existing-third-bloom",
+      price: 17,
+      description: "Reference description 3",
+      privateNote: "Reference note 3",
+      cultivarReferenceId: "imports-ref-3",
+      importKey: "other-project:third",
+    },
+  });
+  const saved = await db.list.findFirstOrThrow({
+    where: { userId: "integration-user", title: "Spring collection" },
+    select: { id: true },
+  });
+  await db.list.update({
+    where: { id: saved.id },
+    data: { title: "Renamed collection" },
+  });
+  try {
+    await page.reload();
+    await expect(
+      page.getByText("The saved list for this import was renamed", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(page.getByText("Spring collection")).toHaveCount(0);
+    await expect(page.getByText("Renamed collection")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Start over", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /^Import \d+ listings?$/ }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: "View public catalog" }),
+    ).toHaveCount(0);
+  } finally {
+    await db.list.update({
+      where: { id: saved.id },
+      data: { title: "Spring collection" },
+    });
+  }
+  await page.getByRole("button", { name: "Retry check", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "1 listing is ready to import" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "Include Reference Bloom 3" }),
+  ).toBeChecked();
+  await page.getByRole("button", { name: "Import 1 listing" }).click();
+  await page.getByRole("button", { name: "Import listings" }).click();
+  await expect(
+    page.getByRole("heading", {
+      name: "All ready listings are in your catalog",
+    }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", {
+      name: "All ready listings are in your catalog",
+    }),
+  ).toBeVisible();
+  const list = await db.list.findFirstOrThrow({
+    where: { userId: "integration-user", title: "Spring collection" },
+    select: { listings: { select: { id: true } } },
+  });
+  expect(list.listings).toHaveLength(3);
+  expect(list.listings).toContainEqual({ id: existing.id });
+});
+
+async function leaveCultivarsUnmatched(page: Page) {
+  await page.route("**/api/v1/cultivars/match", async (route) => {
+    const { names } = route.request().postDataJSON() as { names: string[] };
+    await route.fulfill({
+      json: {
+        results: names.map((inputName) => ({
+          inputName,
+          normalizedInput: inputName.toLowerCase(),
+          candidates: [],
+          exactMatch: null,
+        })),
+      },
+    });
+  });
+}
+
+test("a stale builder cannot move a pending plant into an imported row or discard the saved draft", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(90_000);
+  await leaveCultivarsUnmatched(page);
+  const button = (name: string | RegExp) =>
+    page.getByRole("button", { name, exact: true });
+  const reviewFirst = async () => {
+    await button("Build catalog preview").click();
+    await button(/^Review 0\//).click();
+    await button("Leave unmatched").click();
+    await button("Finish").click();
+  };
+  await page.goto("/catalog-importer");
+  await button("Add listings manually").click();
+  for (const title of ["Purple Dusk", "Pink Dawn"]) {
+    await page.getByLabel("Search cultivar name").fill(title);
+    await button(`Add “${title}” without a cultivar link`).click();
+  }
+  await reviewFirst();
+  const imports = await page.context().newPage();
+  await imports.route("**/*", (route) =>
+    new URL(route.request().url()).origin === new URL(baseURL!).origin
+      ? route.continue()
+      : route.abort(),
+  );
+  await imports.goto("/dashboard/imports");
+  await expect(
+    imports.getByRole("checkbox", { name: "Include Purple Dusk" }),
+  ).toBeChecked();
+  await imports.getByRole("button", { name: "Import 1 listing" }).click();
+  await imports.getByRole("button", { name: "Import listings" }).click();
+  await expect(
+    imports.getByRole("link", { name: "View public catalog" }),
+  ).toBeVisible();
+
+  await button("Prepare").click();
+  await button("Remove Purple Dusk").click();
+  await reviewFirst();
+  await checkOtherAccount(imports, baseURL!);
+  await expect(page.getByText(/Another tab changed/)).toBeVisible();
+  await page.getByRole("link", { name: "Continue to import" }).click();
+  await button("Prepare").click();
+  await button("Clear local progress").click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Clear local progress" })
+    .click();
+  await expect(button("Remove Pink Dawn")).toBeVisible();
+
+  await imports.reload();
+  await expect(
+    imports.getByRole("link", { name: "View public catalog" }),
+  ).toBeVisible();
+  await page.reload();
+  await button("Prepare").click();
+  await button("Remove Purple Dusk").click();
+  await reviewFirst();
+  await page.getByRole("link", { name: "Continue to import" }).click();
+  await expect(
+    page.getByRole("checkbox", { name: "Include Pink Dawn" }),
+  ).toBeChecked();
+  await expect(
+    page.getByRole("link", { name: "View public catalog" }),
+  ).toHaveCount(0);
+
+  await imports.getByRole("button", { name: "Start over" }).click();
+  await imports.getByRole("button", { name: "Discard import" }).click();
+  await expect(imports.getByText(/Another tab changed/)).toBeVisible();
+  await expect(imports.getByText("Build an import first")).toHaveCount(0);
+  await expect(
+    imports.getByRole("link", { name: "View public catalog" }),
+  ).toHaveCount(0);
+  await imports.reload();
+  await expect(
+    imports.getByRole("checkbox", { name: "Include Pink Dawn" }),
+  ).toBeChecked();
+  await imports.close();
+});
+
+for (const source of ["manual rows", "worksheets"] as const) {
+  test(`rebuilding ${source} keeps the saved list and imports the correct plant`, async ({
+    page,
+  }) => {
+    test.setTimeout(100_000);
+    await leaveCultivarsUnmatched(page);
+    const button = (name: string | RegExp) =>
+      page.getByRole("button", { name, exact: true });
+    const chooseSheet = async (name: string) => {
+      await page.getByRole("combobox", { name: "Spreadsheet sheet" }).click();
+      await page.getByRole("option", { name: new RegExp(name) }).click();
+    };
+    const prepareRows = async () => {
+      await button("Build catalog preview").click();
+      await button(/^Review 0\//).click();
+      await button("Leave unmatched").click();
+      await button("Finish").click();
+      await page.getByRole("link", { name: "Continue to import" }).click();
+      await expect(
+        page.getByRole("heading", { name: "Import catalog", exact: true }),
+      ).toBeVisible({ timeout: 20000 });
+    };
+    const save = async () => {
+      await button("Import 1 listing").click();
+      await button("Import listings").click();
+      await expect(
+        page.getByRole("link", { name: "View public catalog" }),
+      ).toBeVisible();
+    };
+    await page.goto("/catalog-importer");
+    if (source === "manual rows") {
+      await button("Add listings manually").click();
+      for (const title of ["Purple Dusk", "Pink Dawn"]) {
+        await page.getByLabel("Search cultivar name").fill(title);
+        await button(`Add “${title}” without a cultivar link`).click();
+      }
+    } else {
+      const buffer = await writeExcelFile([
+        {
+          sheet: "Spring",
+          data: [
+            ["Name", "Price"],
+            ["Purple Dusk", 12],
+          ],
+        },
+        {
+          sheet: "Summer",
+          data: [
+            ["Name", "Price"],
+            ["Pink Dawn", 15],
+          ],
+        },
+      ]).toBuffer();
+      await page.locator('input[type="file"]').setInputFiles({
+        name: "garden.xlsx",
+        mimeType:
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        buffer,
+      });
+      await chooseSheet("Spring");
+    }
+    await prepareRows();
+    await expect(
+      page.getByRole("checkbox", { name: "Include Purple Dusk" }),
+    ).toBeChecked();
+    await page
+      .getByLabel("Save together in a named list (optional)")
+      .fill("Spring collection");
+    await save();
+    const list = await db.list.findFirstOrThrow({
+      where: { title: "Spring collection", userId: "integration-user" },
+      select: { id: true, listings: { select: { id: true, title: true } } },
+    });
+    expect(list.listings).toMatchObject([{ title: "Purple Dusk" }]);
+    await page.getByRole("link", { name: "Return to import builder" }).click();
+    await button("Prepare").click();
+    if (source === "manual rows") await button("Remove Purple Dusk").click();
+    else await chooseSheet("Summer");
+    await prepareRows();
+    await page.reload();
+    const savedList = page.getByRole("link", { name: "View saved list" });
+    await expect(savedList).toHaveAttribute(
+      "href",
+      `/dashboard/lists/${list.id}`,
+    );
+    await expect(
+      page.getByRole("checkbox", { name: "Include Pink Dawn" }),
+    ).toBeChecked();
+    await expect(
+      page.getByRole("link", { name: "View public catalog" }),
+    ).toHaveCount(0);
+    await save();
+    await page.reload();
+    await expect(savedList).toHaveAttribute(
+      "href",
+      `/dashboard/lists/${list.id}`,
+    );
+    await expect(
+      page.getByRole("link", { name: "View public catalog" }),
+    ).toBeVisible();
+    await expect(button(/^Import \d+ listings?$/)).toHaveCount(0);
+    await expect(
+      page.getByText("1 listing from this import · 2 in the saved list"),
+    ).toBeVisible();
+    if (source === "worksheets") {
+      await db.listing.update({
+        where: { id: list.listings[0]!.id },
+        data: { title: "Renamed Dusk" },
+      });
+      await page
+        .getByRole("link", { name: "Return to import builder" })
+        .click();
+      await button("Prepare").click();
+      await chooseSheet("Spring");
+      await prepareRows();
+      await expect(
+        page.getByRole("link", { name: "Renamed Dusk" }),
+      ).toBeVisible();
+      await expect(button(/^Import \d+ listings?$/)).toHaveCount(0);
+      await expect(
+        page.getByRole("link", { name: "View public catalog" }),
+      ).toBeVisible();
+    }
+    const stored = await db.list.findUniqueOrThrow({
+      where: { id: list.id },
+      select: {
+        listings: {
+          select: { title: true, importKey: true },
+          orderBy: { title: "asc" },
+        },
+      },
+    });
+    expect(stored.listings.map((row) => row.title)).toEqual([
+      "Pink Dawn",
+      source === "worksheets" ? "Renamed Dusk" : "Purple Dusk",
+    ]);
+    expect(new Set(stored.listings.map((row) => row.importKey)).size).toBe(2);
+  });
+}
+
+async function checkOtherAccount(page: Page, url: string) {
+  const stripeCustomerId = "cus_integration_import_other";
+  const key = `stripe:customer:${stripeCustomerId}`;
+  const subscription = await db.keyValue.findUniqueOrThrow({
+    where: { key: "stripe:customer:cus_integration_seller" },
+  });
+  await db.keyValue.create({ data: { key, value: subscription.value } });
+  const other = await db.user.create({
+    data: {
+      clerkUserId: "user_integration_other",
+      stripeCustomerId,
+    },
+  });
+  try {
+    await page
+      .context()
+      .addCookies([{ name: "integration-auth", value: "other-member", url }]);
+    await page.reload();
+    await expect(
+      page.getByText("This import belongs to another account"),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /^Import \d+ listings?/ }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: "View public catalog" }),
+    ).toHaveCount(0);
+    expect(await db.listing.count({ where: { userId: other.id } })).toBe(0);
+  } finally {
+    await page.context().clearCookies({ name: "integration-auth" });
+    await db.user.delete({ where: { id: other.id } });
+    await db.keyValue.delete({ where: { key } });
+  }
+}
+
+test("an unnamed import stays with its owner after an account switch", async ({
+  page,
+  baseURL,
+}) => {
+  await prepare(page, 105);
+  await page.getByRole("button", { name: "Import 100 listings" }).click();
+  await page.getByRole("button", { name: "Import listings" }).click();
+  await expect(
+    page.getByRole("heading", { name: "5 listings remain" }),
+  ).toBeVisible();
+  await checkOtherAccount(page, baseURL!);
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "5 listings are ready to import" }),
+  ).toBeVisible();
+});
+
+test("a lost response preserves the owner, retained duplicates and renamed rows across batches", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  await db.cultivarReference.createMany({
+    data: Array.from({ length: 169 }, (_, i) => ({
+      id: `imports-ref-${i + 106}`,
+      normalizedName: `reference bloom ${i + 106}`,
+    })),
+  });
+  await prepare(
+    page,
+    99,
+    [
+      "Unreviewed Bloom,22,Seedling,Note",
+      "Reference Bloom 1,35,Second size,Note",
+      ...Array.from(
+        { length: 173 },
+        (_, i) => `Reference Bloom ${i + 102},25,,`,
+      ),
+    ],
+    async () => {
+      await page.getByRole("button", { name: "Review 0/1" }).click();
+      await page.getByRole("button", { name: "Leave unmatched" }).click();
+      await page.getByRole("button", { name: /^Issues 0\// }).click();
+      await page.getByRole("button", { name: "Keep 2", exact: true }).click();
+    },
+  );
+  await page
+    .getByLabel("Save together in a named list (optional)")
+    .fill("Spring collection");
+  const submit = async (count: number) => {
+    await page
+      .getByRole("button", { name: `Import ${count} listings` })
+      .click();
+    await page.getByRole("button", { name: "Import listings" }).click();
+  };
+  await page.route(
+    "**/api/trpc/dashboardV2.listing.importRows**",
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await submit(100);
+  await expect(page.getByText("Import did not finish")).toBeVisible();
+  const where = { userId: "integration-user", title: "Spring collection" };
+  const list = await db.list.findFirstOrThrow({
+    where,
+    select: { id: true, _count: { select: { listings: true } } },
+  });
+  expect(list._count.listings).toBe(100);
+  await checkOtherAccount(page, baseURL!);
+  await page.reload();
+  await expect(
+    page.getByRole("link", { name: "View saved list" }),
+  ).toHaveAttribute("href", `/dashboard/lists/${list.id}`);
+  await expect(
+    page.getByRole("heading", { name: "174 listings are ready to import" }),
+  ).toBeVisible();
+  const seedling = await db.listing.findFirstOrThrow({
+    where: {
+      userId: "integration-user",
+      title: "Unreviewed Bloom",
+      cultivarReferenceId: null,
+    },
+  });
+  await db.listing.update({
+    where: { id: seedling.id },
+    data: { title: "Named seedling" },
+  });
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "174 listings are ready to import" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Named seedling" }),
+  ).toBeVisible();
+  await submit(100);
+  await expect(
+    page.getByRole("heading", { name: "74 listings remain" }),
+  ).toBeVisible();
+  await page.reload();
+  await submit(74);
+  const view = page.getByRole("link", { name: "View public catalog" });
+  await expect(view).toBeVisible();
+  await page.reload();
+  await expect(view).toBeVisible();
+  await expect(
+    page.getByText("274 listings from this import", { exact: true }),
+  ).toBeVisible();
+  const { listings } = await db.list.findUniqueOrThrow({
+    where: { id: list.id },
+    select: {
+      listings: { select: { title: true, price: true, importKey: true } },
+    },
+  });
+  expect(listings).toHaveLength(274);
+  expect(new Set(listings.map((row) => row.importKey)).size).toBe(274);
+  expect(
+    listings
+      .filter((row) => row.title === "Reference Bloom 1")
+      .map((row) => row.price)
+      .sort(),
+  ).toEqual([15, 35]);
+});
+
+test("resuming a 274-row named list finishes with public sharing at #listings", async ({
+  browser,
+  page,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error("Integration baseURL is required.");
+  test.setTimeout(120_000);
+  await db.cultivarReference.createMany({
+    data: Array.from({ length: 169 }, (_, i) => ({
+      id: `imports-ref-${i + 106}`,
+      normalizedName: `reference bloom ${i + 106}`,
+    })),
+  });
+  const profile = await db.userProfile.findUniqueOrThrow({
+    where: { userId: "integration-user" },
+    select: { id: true, slug: true },
+  });
+  const slug = "resumed-grower-garden";
+  const view = page.getByRole("link", { name: "View public catalog" });
+  const copy = page.getByRole("button", { name: "Copy link", exact: true });
+  const buyer = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+  });
+  try {
+    await db.userProfile.update({ where: { id: profile.id }, data: { slug } });
+    await buyer
+      .context()
+      .addCookies([
+        { name: "integration-auth", value: "anonymous", url: baseURL },
+      ]);
+    await buyer.route("**/*", (route) =>
+      new URL(route.request().url()).origin === new URL(baseURL).origin
+        ? route.continue()
+        : route.abort(),
+    );
+
+    await prepare(page, 274);
+    await page
+      .getByLabel("Save together in a named list (optional)")
+      .fill("Spring collection");
+    await expect(view).toHaveCount(0);
+    await expect(copy).toHaveCount(0);
+
+    await page
+      .getByRole("button", { name: "Import 100 listings", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Import listings", exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "174 listings remain", exact: true }),
+    ).toBeVisible();
+    await expect(view).toHaveCount(0);
+    await expect(copy).toHaveCount(0);
+
+    let releaseListCheck!: () => void;
+    let listCheckHit!: () => void;
+    const listCheckReady = new Promise<void>((resolve) => {
+      listCheckHit = resolve;
+    });
+    const heldListCheck = new Promise<void>((resolve) => {
+      releaseListCheck = resolve;
+    });
+    const listRoute = /\/api\/trpc\/.*dashboardV2\.listing\.importStatus/;
+    await page.route(listRoute, async (route) => {
+      listCheckHit();
+      await heldListCheck;
+      await route.continue();
+    });
+    try {
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await listCheckReady;
+      await expect(
+        page.getByText("Checking your existing catalog…", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("checkbox", { name: /^Include / }),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: /^Import \d+ listings?$/ }),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole("link", { name: "View saved list", exact: true }),
+      ).toHaveCount(0);
+      await expect(view).toHaveCount(0);
+      await expect(copy).toHaveCount(0);
+    } finally {
+      releaseListCheck();
+      await page.unroute(listRoute);
+    }
+    await expect(
+      page.getByRole("heading", {
+        name: "174 listings are ready to import",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("checkbox", {
+        name: "Include Reference Bloom 101",
+        exact: true,
+      }),
+    ).toBeChecked();
+    await expect(
+      page.getByRole("checkbox", {
+        name: "Include Reference Bloom 1",
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(view).toHaveCount(0);
+    await expect(copy).toHaveCount(0);
+
+    await page
+      .getByRole("button", { name: "Import 100 listings", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Import listings", exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "74 listings remain", exact: true }),
+    ).toBeVisible();
+    await expect(view).toHaveCount(0);
+    await expect(copy).toHaveCount(0);
+
+    await page
+      .getByRole("button", { name: "Import 74 listings", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Import listings", exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", {
+        name: "All ready listings are in your catalog",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("274 listings from this import · 174 new this visit", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /^Import \d+ listings?$/ }),
+    ).toHaveCount(0);
+    const publicPath = `/${slug}#listings`;
+    await expect(view).toHaveAttribute("href", publicPath);
+    await expect(copy).toBeVisible();
+
+    const saved = await db.listing.findMany({
+      where: { userId: "integration-user", importKey: { not: null } },
+      select: { id: true, importKey: true },
+    });
+    expect(saved).toHaveLength(274);
+    expect(new Set(saved.map((row) => row.importKey)).size).toBe(274);
+    const list = await db.list.findFirstOrThrow({
+      where: { userId: "integration-user", title: "Spring collection" },
+      select: { listings: { select: { id: true } } },
+    });
+    expect(list.listings.map(({ id }) => id).sort()).toEqual(
+      saved.map(({ id }) => id).sort(),
+    );
+
+    await page.reload();
+    await expect(
+      page.getByRole("heading", {
+        name: "All ready listings are in your catalog",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("274 listings from this import", { exact: true }),
+    ).toBeVisible();
+    await expect(view).toHaveAttribute("href", publicPath);
+    await expect(
+      page.getByRole("button", { name: /^Import \d+ listings?$/ }),
+    ).toHaveCount(0);
+
+    await buyer.goto(new URL(publicPath, baseURL).href);
+    await expect(buyer).toHaveURL(new URL(publicPath, baseURL).href);
+    await expect(
+      buyer.getByText("Reference Bloom 1", { exact: true }),
+    ).toBeInViewport();
+    await expect(buyer.getByText("Reference note 1")).toHaveCount(0);
+  } finally {
+    await buyer.close();
+    await db.userProfile.update({
+      where: { id: profile.id },
+      data: { slug: profile.slug },
+    });
+  }
+});
 
 test("excluded source context, builder return and non-Pro downloads", async ({
   page,
@@ -673,26 +1400,29 @@ test("existing catalog retry and builder exclusions keep the source rows", async
     releaseCheck = resolve;
   });
   let failCheck = true;
-  await page.route("**/api/trpc/dashboardV2.listing.list**", async (route) => {
-    await heldCheck;
-    if (!failCheck) {
-      await route.continue();
-      return;
-    }
-    await route.fulfill({
-      status: 500,
-      contentType: "application/json",
-      body: JSON.stringify({
-        error: {
-          json: {
-            message: "Injected catalog check failure",
-            code: -32603,
-            data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 },
+  await page.route(
+    "**/api/trpc/dashboardV2.listing.importStatus**",
+    async (route) => {
+      await heldCheck;
+      if (!failCheck) {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: {
+            json: {
+              message: "Injected catalog check failure",
+              code: -32603,
+              data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 },
+            },
           },
-        },
-      }),
-    });
-  });
+        }),
+      });
+    },
+  );
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(
     page.getByText("Checking your existing catalog…", { exact: true }),
@@ -939,5 +1669,111 @@ test("public preparation restores an interrupted match and clear rejects its lat
     for (const attempt of attempts) attempt.held.resolve();
     await page.unrouteAll({ behavior: "wait" });
     await rm(candidateDirectory, { recursive: true, force: true });
+  }
+});
+
+test("a completed import opens and copies the saved public catalog for a buyer", async ({
+  browser,
+  page,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error("Integration baseURL is required.");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const profile = await db.userProfile.findUniqueOrThrow({
+    where: { userId: "integration-user" },
+    select: { id: true, slug: true },
+  });
+  const updateSlug = (slug: string | null) =>
+    db.userProfile.update({ where: { id: profile.id }, data: { slug } });
+  const view = page.getByRole("link", { name: "View public catalog" });
+  const copy = page.getByRole("button", { name: "Copy link", exact: true });
+  const captured: string[] = [];
+  await page.exposeFunction("copyCatalog", (text: string) => {
+    if (captured.length) throw new Error("Clipboard denied");
+    captured.push(text);
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: Reflect.get(window, "copyCatalog") as (
+          text: string,
+        ) => Promise<void>,
+      },
+    });
+  });
+
+  const buyer = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+  });
+  try {
+    await buyer
+      .context()
+      .addCookies([
+        { name: "integration-auth", value: "anonymous", url: baseURL },
+      ]);
+    await buyer.route("**/*", (route) =>
+      new URL(route.request().url()).origin === new URL(baseURL).origin
+        ? route.continue()
+        : route.abort(),
+    );
+    await prepare(page, 2);
+    await expect(view).toHaveCount(0);
+    await expect(copy).toHaveCount(0);
+    await updateSlug("import-public-garden");
+    await page.getByRole("button", { name: "Import 2 listings" }).click();
+    await expect(view).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Import listings", exact: true })
+      .click();
+    const path = "/import-public-garden#listings";
+    await expect(view).toHaveAttribute("href", path);
+    const startOver = page.getByRole("button", {
+      name: "Start over",
+      exact: true,
+    });
+    const [viewBox, startOverBox, listBox] = await Promise.all([
+      view.boundingBox(),
+      startOver.boundingBox(),
+      page.getByRole("textbox", { name: /Save together/ }).boundingBox(),
+    ]);
+    expect(viewBox).not.toBeNull();
+    expect(startOverBox).not.toBeNull();
+    expect(listBox).not.toBeNull();
+    expect(viewBox!.y + viewBox!.height).toBeLessThan(startOverBox!.y);
+    expect(viewBox!.y + viewBox!.height).toBeLessThan(listBox!.y);
+    await expect(
+      page.getByRole("link", { name: "View listings" }),
+    ).toBeVisible();
+    await copy.click();
+    await expect(page.getByText("Catalog link copied")).toBeVisible();
+    expect(captured).toEqual([new URL(path, baseURL).href]);
+    await copy.click();
+    await expect(
+      page.getByText("Could not copy the link.", { exact: false }),
+    ).toBeVisible();
+    await expect(page.getByText(captured[0]!, { exact: true })).toBeVisible();
+
+    await buyer.goto(captured[0]!);
+    await expect(
+      buyer.getByText("Reference Bloom 1", { exact: true }),
+    ).toBeInViewport();
+    await expect(
+      buyer.getByText("Reference Bloom 2", { exact: true }),
+    ).toBeVisible();
+    await expect(buyer.getByText("Reference note 1")).toHaveCount(0);
+
+    await updateSlug(null);
+    await page.reload();
+    await expect(view).toHaveAttribute("href", "/integration-user#listings");
+    await view.click();
+    await expect(page).toHaveURL(
+      new URL("/integration-user#listings", baseURL).href,
+    );
+    await expect(
+      page.getByText("Reference Bloom 1", { exact: true }),
+    ).toBeInViewport();
+  } finally {
+    await buyer.close();
+    await updateSlug(profile.slug);
   }
 });

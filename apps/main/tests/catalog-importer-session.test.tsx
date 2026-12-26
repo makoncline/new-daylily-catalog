@@ -5,7 +5,7 @@ import { useCatalogImporterSession } from "@/hooks/use-catalog-importer-session"
 import {
   clearCatalogImporterDraft,
   readCatalogImporterDraft,
-  writeCatalogImporterDraft,
+  replaceCatalogImporterDraft,
 } from "@/lib/catalog-importer-draft";
 
 vi.mock("@/lib/catalog-importer-draft", async (importOriginal) => {
@@ -13,7 +13,7 @@ vi.mock("@/lib/catalog-importer-draft", async (importOriginal) => {
     await importOriginal<typeof import("@/lib/catalog-importer-draft")>();
   return {
     ...original,
-    writeCatalogImporterDraft: vi.fn(original.writeCatalogImporterDraft),
+    replaceCatalogImporterDraft: vi.fn(original.replaceCatalogImporterDraft),
   };
 });
 
@@ -33,7 +33,7 @@ const spreadsheet = (fileName: string) => ({
 describe("catalog importer session", () => {
   beforeEach(async () => {
     await clearCatalogImporterDraft();
-    vi.mocked(writeCatalogImporterDraft).mockClear();
+    vi.mocked(replaceCatalogImporterDraft).mockClear();
   });
 
   it("flushes queued edits and clear before a replacement workbook is restored", async () => {
@@ -44,10 +44,10 @@ describe("catalog importer session", () => {
     const heldWrite = new Promise<void>((resolve) => {
       releaseWrite = resolve;
     });
-    vi.mocked(writeCatalogImporterDraft).mockImplementationOnce(
-      async (draft) => {
+    vi.mocked(replaceCatalogImporterDraft).mockImplementationOnce(
+      async (draft, expected) => {
         await heldWrite;
-        return original.writeCatalogImporterDraft(draft);
+        return original.replaceCatalogImporterDraft(draft, expected);
       },
     );
     const editor = renderHook(() => useCatalogImporterSession());
@@ -57,7 +57,7 @@ describe("catalog importer session", () => {
       void editor.result.current.commitSession({
         parsedSpreadsheet: spreadsheet("first.csv"),
       });
-      editor.result.current.resetSession();
+      void editor.result.current.resetSession();
       void editor.result.current.commitSession({
         parsedSpreadsheet: spreadsheet("replacement.csv"),
         headerRowIndex: 0,
@@ -97,10 +97,10 @@ describe("catalog importer session", () => {
     const heldWrite = new Promise<void>((resolve) => {
       releaseWrite = resolve;
     });
-    vi.mocked(writeCatalogImporterDraft).mockImplementationOnce(
-      async (draft) => {
+    vi.mocked(replaceCatalogImporterDraft).mockImplementationOnce(
+      async (draft, expected) => {
         await heldWrite;
-        return original.writeCatalogImporterDraft(draft);
+        return original.replaceCatalogImporterDraft(draft, expected);
       },
     );
     const editor = renderHook(() => useCatalogImporterSession());
@@ -109,7 +109,7 @@ describe("catalog importer session", () => {
       void editor.result.current.commitSession({
         parsedSpreadsheet: spreadsheet("cleared.csv"),
       });
-      editor.result.current.resetSession();
+      void editor.result.current.resetSession();
       flushed = editor.result.current.flushDraft();
     });
     await act(async () => {
@@ -118,5 +118,68 @@ describe("catalog importer session", () => {
     });
     editor.unmount();
     expect(await readCatalogImporterDraft()).toBeNull();
+  });
+
+  it("saves rapid changes against the last successful write in this tab", async () => {
+    const editor = renderHook(() => useCatalogImporterSession());
+    await act(async () => {
+      const first = editor.result.current.commitSession({
+        parsedSpreadsheet: spreadsheet("current.csv"),
+        mapping: {
+          title: 0,
+          price: 1,
+          description: null,
+          privateNote: null,
+          cultivarReferenceId: null,
+        },
+      });
+      const second = editor.result.current.commitSession({
+        importListTitle: "S",
+      });
+      const third = editor.result.current.commitSession({
+        importListTitle: "Spring",
+      });
+      expect(await Promise.all([first, second, third])).toEqual([
+        true,
+        true,
+        true,
+      ]);
+    });
+    expect(editor.result.current.storageWarning).toBeNull();
+    expect((await readCatalogImporterDraft())?.importListTitle).toBe("Spring");
+    editor.unmount();
+  });
+
+  it("rejects stale edits and clears even when both tabs opened the same project", async () => {
+    const current = renderHook(() => useCatalogImporterSession());
+    await act(() =>
+      current.result.current.commitSession({
+        parsedSpreadsheet: spreadsheet("current.csv"),
+      }),
+    );
+    const saved = await readCatalogImporterDraft();
+    const stale = renderHook(() => useCatalogImporterSession(saved));
+    await act(() =>
+      current.result.current.commitSession({
+        importListTitle: "Current title",
+      }),
+    );
+    await act(async () => {
+      expect(await stale.result.current.commitSession()).toBe(false);
+    });
+    await act(() =>
+      stale.result.current.commitSession({ importListTitle: "Old title" }),
+    );
+    expect(stale.result.current.storageWarning).toMatch(/Another tab/);
+    await act(async () => {
+      expect(await stale.result.current.resetSession()).toBe(false);
+    });
+    expect(stale.result.current.session.importListTitle).toBe("Old title");
+    expect((await readCatalogImporterDraft())?.importListTitle).toBe(
+      "Current title",
+    );
+    expect(stale.result.current.storageWarning).toMatch(/Another tab/);
+    current.unmount();
+    stale.unmount();
   });
 });

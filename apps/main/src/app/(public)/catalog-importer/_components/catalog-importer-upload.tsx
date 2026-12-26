@@ -203,9 +203,8 @@ export function CatalogImporterUpload({
                 <AlertDialogFooter>
                   <AlertDialogCancel>Cancel</AlertDialogCancel>
                   <AlertDialogAction
-                    onClick={() => {
-                      controller.resetImporter();
-                      onClear?.();
+                    onClick={async () => {
+                      if (await controller.resetImporter()) onClear?.();
                     }}
                   >
                     Clear local progress
