@@ -82,6 +82,9 @@ test("verify a new account before Stripe, then return to the prepared import", a
   await expect(verify).toBeVisible();
   expect((await request.get(checkoutUrl)).status()).toBe(404);
   const resume = page.url();
+  await expect(page).toHaveURL(
+    /\/catalog-importer\/checkout\?import_id=[^&#]+$/,
+  );
   await verify.click();
 
   await expect(page).toHaveURL(checkoutUrl, { timeout: 15_000 });
@@ -92,7 +95,7 @@ test("verify a new account before Stripe, then return to the prepared import", a
     /\/catalog-importer\?checkout=canceled/,
   );
   await cancel.click();
-  await expect(page).toHaveURL(/\/catalog-importer(?:\?|$)/);
+  await expect(page).toHaveURL("/catalog-importer");
   await page.goto("/dashboard/imports");
   await expect(page.getByTestId("dashboard-upgrade-to-pro")).toBeVisible();
   await page.goto(resume);
@@ -240,7 +243,7 @@ test("sign in instead from importer upgrades saved draft through importer checko
   });
 
   await page.getByRole("link", { name: "Cancel" }).click();
-  await expect(page).toHaveURL(/\/catalog-importer(?:\?|$)/);
+  await expect(page).toHaveURL("/catalog-importer");
   await expect(workbench).toHaveAttribute(importIdAttribute, draftProjectId);
 
   await page.goto("/dashboard/imports");

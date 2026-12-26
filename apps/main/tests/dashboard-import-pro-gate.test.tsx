@@ -151,6 +151,33 @@ describe("DashboardImportProGate", () => {
     expect(mocks.sendToCheckout).not.toHaveBeenCalled();
     await waitFor(() => expect(upgradeButton).toBeEnabled());
   });
+  it("adds Playground return_to only when the saved draft came from Playground", async () => {
+    const playgroundDraft = preparedDraft();
+    playgroundDraft.projectId = "playground-garden";
+    playgroundDraft.parsedSpreadsheet = {
+      ...playgroundDraft.parsedSpreadsheet!,
+      source: "playground",
+    };
+
+    const { rerender } = render(
+      <DashboardImportProGate initialDraft={playgroundDraft} />,
+    );
+
+    fireEvent.click(screen.getByTestId("dashboard-upgrade-to-pro"));
+    expect(mocks.routerPush).toHaveBeenLastCalledWith(
+      "/catalog-importer/checkout?import_id=playground-garden&return_to=%2Fplayground",
+    );
+
+    // An uploaded spreadsheet that reused a playground-* projectId must still return to /catalog-importer.
+    const replacedDraft = preparedDraft();
+    replacedDraft.projectId = "playground-reused";
+    rerender(<DashboardImportProGate initialDraft={replacedDraft} />);
+
+    fireEvent.click(screen.getByTestId("dashboard-upgrade-to-pro"));
+    expect(mocks.routerPush).toHaveBeenLastCalledWith(
+      "/catalog-importer/checkout?import_id=playground-reused",
+    );
+  });
   it.each([
     { label: "no draft", draft: null },
     {

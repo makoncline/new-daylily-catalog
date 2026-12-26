@@ -6,6 +6,7 @@ let customerEmail = "";
 let checkoutSuccessUrl = "";
 let checkoutCancelUrl = "";
 let lastCheckoutSession = null;
+let checkoutAttempts = 0;
 let paid = false;
 
 function queryValues(params, prefix) {
@@ -88,10 +89,15 @@ export const integrationNetworkHandlers = [
       has_more: false,
     });
   }),
-  http.get("*/__checkout", () => HttpResponse.json(lastCheckoutSession)),
+  http.get("*/__checkout", () =>
+    HttpResponse.json(lastCheckoutSession, {
+      headers: { "x-checkout-attempts": String(checkoutAttempts) },
+    }),
+  ),
   http.delete("*/__checkout", () => {
     customerEmail = checkoutSuccessUrl = checkoutCancelUrl = "";
     lastCheckoutSession = null;
+    checkoutAttempts = 0;
     paid = false;
     return new HttpResponse(null, { status: 204 });
   }),
@@ -108,6 +114,7 @@ export const integrationNetworkHandlers = [
     });
   }),
   http.post("*/v1/checkout/sessions", async ({ request }) => {
+    checkoutAttempts++;
     const body = await request.formData();
     if (!customerEmail || body.get("customer") !== customerId) {
       return HttpResponse.json(
@@ -159,17 +166,21 @@ export const integrationNetworkHandlers = [
     const active =
       (paid && customer === customerId) ||
       customer === "cus_integration_catalog_importer";
+    const pastDue = customer === "cus_integration_playground_past_due";
     return HttpResponse.json({
       object: "list",
-      data: active
-        ? [
-            {
-              id: "sub_integration_checkout",
-              status: "active",
-              items: { data: [{ price: { id: "price_integration_monthly" } }] },
-            },
-          ]
-        : [],
+      data:
+        active || pastDue
+          ? [
+              {
+                id: "sub_integration_checkout",
+                status: pastDue ? "past_due" : "active",
+                items: {
+                  data: [{ price: { id: "price_integration_monthly" } }],
+                },
+              },
+            ]
+          : [],
       has_more: false,
     });
   }),

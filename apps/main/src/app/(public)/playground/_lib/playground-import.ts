@@ -17,6 +17,8 @@ import {
   CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
   catalogImporterViewerResponseSchema,
   getCatalogImporterCheckoutPath,
+  PLAYGROUND_RETURN_PATH,
+  type CatalogImporterViewerState,
 } from "@/lib/catalog-importer-membership";
 import { withSubscribeSuccessSyncedParam } from "@/lib/utils/safe-redirect";
 import {
@@ -39,7 +41,7 @@ const mapping: CatalogColumnMapping = {
   cultivarReferenceId: 4,
 };
 
-export type PlaygroundHandoffIntent = "continue" | "sign-in";
+export type PlaygroundHandoffIntent = "continue" | "review" | "sign-in";
 
 export function selectPlaygroundListingsForImport(rows: TempPreviewRow[]) {
   const valid: TempPreviewRow[] = [];
@@ -174,26 +176,65 @@ function canResumePlaygroundImport(
   );
 }
 
+export const PLAYGROUND_VIEWER_QUERY_KEY = ["playground-viewer-state"] as const;
+export const PLAYGROUND_VIEWER_TIMEOUT_MS = 5_000;
+
+export async function fetchPlaygroundViewerState(
+  timeoutMs?: number,
+): Promise<CatalogImporterViewerState | null> {
+  const signal =
+    timeoutMs !== undefined && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined;
+  const response = await fetch("/api/catalog-importer/viewer-state", {
+    cache: "no-store",
+    credentials: "same-origin",
+    signal,
+  });
+  if (!response.ok) return null;
+  return (
+    catalogImporterViewerResponseSchema.safeParse(await response.json()).data
+      ?.viewerState ?? null
+  );
+}
+
 async function resolvePlaygroundDestination(
   intent: PlaygroundHandoffIntent,
   projectId?: string,
 ) {
+  const signInDestination = `/sign-in?returnTo=${encodeURIComponent(CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH)}`;
   if (intent === "sign-in") {
-    return `/sign-in?returnTo=${encodeURIComponent(CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH)}`;
+    return signInDestination;
   }
-  const response = await fetch("/api/catalog-importer/viewer-state", {
-    cache: "no-store",
-  });
-  const viewer = response.ok
-    ? catalogImporterViewerResponseSchema.safeParse(await response.json()).data
-    : null;
-  if (!viewer) throw new Error("Could not check your account. Try again.");
-  if (viewer.viewerState !== "anonymous") {
+
+  let viewerState: CatalogImporterViewerState | null;
+  try {
+    viewerState = await fetchPlaygroundViewerState(
+      PLAYGROUND_VIEWER_TIMEOUT_MS,
+    );
+  } catch {
+    viewerState = null;
+  }
+  if (!viewerState) throw new Error("Could not check your account. Try again.");
+
+  if (intent === "review") {
+    return viewerState === "anonymous"
+      ? signInDestination
+      : withSubscribeSuccessSyncedParam(
+          CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
+        );
+  }
+
+  if (viewerState === "pro") {
     return withSubscribeSuccessSyncedParam(
       CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
     );
   }
-  const checkout = getCatalogImporterCheckoutPath(projectId);
+
+  const checkout = getCatalogImporterCheckoutPath(
+    projectId,
+    PLAYGROUND_RETURN_PATH,
+  );
   if (!checkout) throw new Error("Could not prepare checkout. Try again.");
   return checkout;
 }

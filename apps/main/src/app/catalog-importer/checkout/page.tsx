@@ -8,6 +8,8 @@ import { capturePosthogEvent } from "@/lib/analytics/posthog";
 import {
   catalogImporterImportIdSchema,
   createCatalogImporterCheckoutSource,
+  getCatalogImporterCheckoutPath,
+  parseCatalogImporterReturnPath,
 } from "@/lib/catalog-importer-membership";
 import { api } from "@/trpc/react";
 import { CheckoutSignIn } from "./checkout-sign-in";
@@ -16,11 +18,16 @@ import { CheckoutStatusPage } from "./checkout-status-page";
 export default function ImporterCheckoutPage({
   searchParams,
 }: {
-  searchParams: Promise<{ import_id?: string | string[] }>;
+  searchParams: Promise<{
+    import_id?: string | string[];
+    return_to?: string | string[];
+  }>;
 }) {
+  const params = use(searchParams);
   const importId = catalogImporterImportIdSchema.safeParse(
-    use(searchParams).import_id,
+    params.import_id,
   ).data;
+  const returnPath = parseCatalogImporterReturnPath(params.return_to);
   const { isLoaded, userId } = useAuth();
   const started = useRef(false);
   const { mutate, error } =
@@ -29,7 +36,7 @@ export default function ImporterCheckoutPage({
   useEffect(() => {
     if (!isLoaded || !userId || !importId || started.current) return;
     started.current = true;
-    const input = createCatalogImporterCheckoutSource(importId);
+    const input = createCatalogImporterCheckoutSource(importId, returnPath);
     const properties = {
       source: input.entrySource,
       import_id: input.importId,
@@ -45,7 +52,7 @@ export default function ImporterCheckoutPage({
       },
       onError: () => capturePosthogEvent("checkout_failed", properties),
     });
-  }, [importId, isLoaded, userId, mutate]);
+  }, [importId, isLoaded, mutate, returnPath, userId]);
 
   if (!importId || error) {
     return (
@@ -68,12 +75,12 @@ export default function ImporterCheckoutPage({
               </Button>
             )}
             {userId && error && (
-              <SignOutButton redirectUrl="/catalog-importer">
+              <SignOutButton redirectUrl={returnPath}>
                 <Button variant="outline">Switch accounts</Button>
               </SignOutButton>
             )}
             <Button asChild variant="outline">
-              <Link href="/catalog-importer">Return to catalog</Link>
+              <Link href={returnPath}>Return to catalog</Link>
             </Button>
             <Button asChild variant="outline">
               <a href="mailto:admin@daylilycatalog.com">Contact support</a>
@@ -87,7 +94,10 @@ export default function ImporterCheckoutPage({
   if (isLoaded && !userId) {
     return (
       <CheckoutSignIn
-        returnTo={`/catalog-importer/checkout?import_id=${encodeURIComponent(importId)}`}
+        returnTo={
+          getCatalogImporterCheckoutPath(importId, returnPath) ?? returnPath
+        }
+        returnPath={returnPath}
       />
     );
   }

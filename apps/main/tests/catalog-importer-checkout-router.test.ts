@@ -10,6 +10,7 @@ import { withTempAppDb } from "@/lib/test-utils/app-test-db";
 import {
   CATALOG_IMPORTER_ENTRY_SOURCE,
   CATALOG_IMPORTER_RETURN_PATH,
+  PLAYGROUND_RETURN_PATH,
 } from "@/lib/catalog-importer-membership";
 
 process.env.SKIP_ENV_VALIDATION = "1";
@@ -408,5 +409,49 @@ describe("catalog importer checkout", () => {
           "https://daylilycatalog.test/subscribe/success?redirect=%2Fdashboard%2Fimports",
       }),
     );
+  });
+
+  it("uses /playground as cancel_url only when requested via allowlisted returnTo", async () => {
+    const caller = importerCaller();
+    const input = {
+      ...checkoutInput(),
+      importId: "playground-123e4567-e89b-42d3-a456-426614174000",
+      returnTo: PLAYGROUND_RETURN_PATH,
+    } as const;
+
+    await caller.createSignedInCheckout(input);
+
+    expect(stripeMocks.checkoutCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cancel_url:
+          "https://daylilycatalog.test/playground?checkout=canceled&import_id=playground-123e4567-e89b-42d3-a456-426614174000",
+        success_url:
+          "https://daylilycatalog.test/subscribe/success?redirect=%2Fdashboard%2Fimports",
+        metadata: {
+          userId: "user-importer",
+          billing_choice: "stripe_checkout_upsell",
+          membership_currency: "usd",
+          membership_product_id: "prod_membership",
+          source: "catalog_importer",
+          import_id: input.importId,
+          entry_source: CATALOG_IMPORTER_ENTRY_SOURCE,
+        },
+      }),
+    );
+
+    stripeMocks.checkoutCreate.mockClear();
+    for (const invalidReturnTo of [
+      "/dashboard",
+      "https://evil.example/playground",
+      "/playground?catalog=abc",
+    ]) {
+      await expect(
+        caller.createSignedInCheckout({
+          ...checkoutInput(),
+          returnTo: invalidReturnTo as never,
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(stripeMocks.checkoutCreate).not.toHaveBeenCalled();
   });
 });

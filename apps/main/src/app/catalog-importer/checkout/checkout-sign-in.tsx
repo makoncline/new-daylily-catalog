@@ -1,12 +1,19 @@
 import { SignIn } from "@clerk/nextjs";
 import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
+import {
+  CATALOG_IMPORTER_RETURN_PATH,
+  PLAYGROUND_RETURN_PATH,
+  type CatalogImporterReturnPath,
+} from "@/lib/catalog-importer-membership";
 
 export function CheckoutSignIn({
   returnTo,
   paidEmail,
+  returnPath = CATALOG_IMPORTER_RETURN_PATH,
 }: {
   returnTo: string;
   paidEmail?: string;
+  returnPath?: CatalogImporterReturnPath;
 }) {
   return (
     <div
@@ -31,7 +38,9 @@ export function CheckoutSignIn({
             {paidEmail
               ? "Use the email from checkout. We will send your one-time login code."
               : "Use the email you want for your paid membership. After verification, you’ll go straight to Stripe to choose monthly or yearly billing."}{" "}
-            Your spreadsheet and progress remain in this browser.
+            {returnPath === PLAYGROUND_RETURN_PATH
+              ? "Your Playground catalog remains in this browser."
+              : "Your spreadsheet and progress remain in this browser."}
           </p>
         </div>
 
