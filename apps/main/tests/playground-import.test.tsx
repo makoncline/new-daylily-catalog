@@ -431,7 +431,7 @@ describe("Continuing from Playground", () => {
         "&return_to=%2Fplayground",
     );
 
-    window.dispatchEvent(new PageTransitionEvent("pageshow"));
+    fireEvent(window, new PageTransitionEvent("pageshow"));
     await waitFor(() => expect(publish).toBeEnabled());
     fireEvent.click(publish);
     await waitFor(() => expect(push).toHaveBeenCalledTimes(2));
