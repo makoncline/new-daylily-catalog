@@ -504,7 +504,9 @@ export const ATLAS_FLOWS = [
         "Read shared links with a same-origin POST. Keep access codes out of telemetry and storage. Open directly in Playground, preserve edits on return and ask before replacing a different catalog.",
         "Read the original browser list. Save edits and unfinished reviews locally. Keep failed additions available for retry. Block writes to unreadable storage until explicit reset. Never overwrite a different tab’s newer save.",
         "Limit new additions to 5,000 rows. Match in batches of at most 250. Preserve restored rows above the limit. Undo restores removed IDs once.",
+        "Map the Daylily column to the cultivar name. Keep private notes off the cards and in the private note column of the download.",
         "Only exact matches link automatically. Keep sale names, donor details and extra columns. Skip repeated names on paste and exact duplicate spreadsheet rows. Keep invalid and unresolved entries for review.",
+        "Check the saved mapping and the source headers for private notes before matching or adding a saved batch. Keep the batch until the grower changes the source.",
         "Ask how to read commas in dashboard list names before checking the sheet. Keep the choice on reload. Preserve commas in Playground downloads.",
         "Keep the active editor mounted when matches arrive. On phones, show cards first unless the grower chose a view. Keep Save Changes in reach.",
         "Download the full catalog, including private notes, with the original importer’s first six columns. Print only the filtered rows. Downloads and printing never start checkout.",
@@ -616,8 +618,10 @@ export const ATLAS_FLOWS = [
         },
       ],
       invariants: [
+        "Keep Daylily names separate from private notes. Require review for ambiguous prices and use the corrected price in the preview and both downloads.",
         "Cancel obsolete file, preparation, row-candidate, search, and saved-ID requests independently. Ignore their late results.",
         "Keep row inclusion, identity, issue repairs, undo, and browser drafts separate from preparation progress.",
+        "Require review if the name column was mapped or labeled as private notes, even if the saved draft missed the header. Check old comma price conversions. Keep saved edits intact.",
         "Keep the saved import ID across reloads. A failed read or migration must not clear the saved catalog.",
         "Preserve edits made during saved-ID rematching and clear prepared data when the source changes.",
       ],
@@ -634,6 +638,9 @@ export const ATLAS_FLOWS = [
         testRef("integration", "tests/catalog-importer-draft.test.ts"),
         testRef("integration", "tests/catalog-importer-workbench.test.tsx"),
         testRef("integration", "tests/catalog-importer-session.test.tsx"),
+        fullAppIntegrationRef(
+          "tests/integration/temp-list-input.integration.ts",
+        ),
       ],
       e2e: [testRef("e2e", "tests/e2e/catalog-importer.e2e.ts")],
     },
@@ -820,6 +827,7 @@ export const ATLAS_FLOWS = [
         },
       ],
       invariants: [
+        "Check both the saved mapping and source headers for a private note used as a name before showing import or download actions.",
         "Keep the prepared draft and source rows across reloads and rejected writes.",
         "Check existing listings again when returning to Imports. Wait for the check before offering another import.",
         "Create eligible, selected rows in batches of at most 100. Block a second submission before render and until refresh finishes.",

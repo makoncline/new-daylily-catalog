@@ -464,6 +464,15 @@ export function getCatalogImportState(
   };
 }
 
+const NOTE_HEADERS = [
+  /^private notes?$/i,
+  /^private[_-]?notes?$/i,
+  /^notes?$/i,
+  /^private[ _-]?comments?$/i,
+] as const;
+const PRICE_LIKE =
+  /^(?:\p{Sc}\s*|[a-z]{3}\s+)?[+-]?\d[\d.,]*(?:\s*\p{Sc}|\s+[a-z]{3})?$/iu;
+const HEADER_SCAN_LIMIT = 12;
 const HEADER_PATTERNS = {
   cultivarReferenceId: [
     /^daylily catalog id$/,
@@ -477,10 +486,10 @@ const HEADER_PATTERNS = {
     /^details?$/,
     /^color(?: description)?$/,
   ],
+  lists: [/^lists?$/],
   price: [/^price$/, /^cost$/, /^amount$/, /^\$$/],
   privateNote: [
-    /^private notes?$/,
-    /^notes?$/,
+    ...NOTE_HEADERS,
     /^location$/,
     /^garden$/,
     /^from$/,
@@ -488,7 +497,15 @@ const HEADER_PATTERNS = {
     /^inventory$/,
     /^pedigree$/,
   ],
-  title: [/^cultivar name$/, /^cultivar$/, /^variety$/, /^name$/, /^title$/],
+  title: [
+    /^cultivar name$/,
+    /^cultivar$/,
+    /^variety$/,
+    /^name$/,
+    /^title$/,
+    /^daylily name$/,
+    /^daylily$/,
+  ],
 } as const;
 
 const TRAILING_QUANTITY_PATTERN =
@@ -632,49 +649,139 @@ function getHeaderField(label: string) {
   return null;
 }
 
+function isNoteHeader(label: string) {
+  return NOTE_HEADERS.some((pattern) => pattern.test(label));
+}
+
+function getFirstTableRow(rows: SpreadsheetCell[][]) {
+  const start = rows.slice(0, HEADER_SCAN_LIMIT);
+  return (
+    start.find((row) => row.filter((cell) => !isBlankCell(cell)).length > 1) ??
+    start.find((row) => row.some((cell) => !isBlankCell(cell)))
+  );
+}
+
 export function detectHeaderRow(rows: SpreadsheetCell[][]): number | null {
-  let best:
-    | {
-        fieldCount: number;
-        index: number;
-        labeledCellCount: number;
+  const first = getFirstTableRow(rows);
+  const candidates = [];
+  let titleFallback: "any" | "leading" | "none" = "any";
+
+  for (const [index, row] of rows.slice(0, HEADER_SCAN_LIMIT).entries()) {
+    const labels = row.map(cellToText).filter(Boolean);
+    if (!labels.length) continue;
+    const fields = new Map<keyof typeof HEADER_PATTERNS, number>();
+    const canonical = new Set<string>();
+    for (const label of labels) {
+      const field = getHeaderField(label);
+      if (!field) continue;
+      fields.set(
+        field,
+        Math.max(fields.get(field) ?? 0, getHeaderMatchScore(field, label)),
+      );
+      const normalized = label.toLowerCase();
+      if (HEADER_PATTERNS[field][0].test(normalized) || normalized === "name") {
+        canonical.add(field);
       }
-    | undefined;
+    }
 
-  for (let index = 0; index < Math.min(rows.length, 12); index += 1) {
-    const row = rows[index] ?? [];
-    const fields = new Set<string>();
-    let labeledCellCount = 0;
-
-    for (const cell of row) {
-      const label = cellToText(cell);
-      if (!label) {
+    const hasAmount = labels.some(
+      (label) => PRICE_LIKE.test(label) && !SECTION_HEADING_PATTERN.test(label),
+    );
+    if (hasAmount && (fields.size < 2 || (row === first && !canonical.size))) {
+      titleFallback = "none";
+      continue;
+    }
+    const leadingTitle = getHeaderField(labels[0] ?? "") === "title";
+    const hasNote = labels.some(isNoteHeader);
+    if (fields.size < 2) {
+      const explicitTitle =
+        (titleFallback === "any" && fields.has("title")) ||
+        (titleFallback === "leading" && leadingTitle);
+      const leadingNote =
+        titleFallback !== "none" && isNoteHeader(labels[0] ?? "");
+      if (!explicitTitle && !leadingNote) {
+        if (hasNote) titleFallback = "none";
+        else if (
+          titleFallback === "any" &&
+          labels.length > 1 &&
+          !labels.some((label) => SECTION_HEADING_PATTERN.test(label))
+        ) {
+          titleFallback = "leading";
+        }
         continue;
       }
-
-      labeledCellCount += 1;
-      const field = getHeaderField(label);
-      if (field) {
-        fields.add(field);
-      }
     }
+    if (hasNote) canonical.add("privateNote");
+    if (fields.size === 1 || leadingTitle || hasNote) titleFallback = "none";
 
-    if (
-      fields.size >= 2 &&
-      (!best ||
-        fields.size > best.fieldCount ||
-        (fields.size === best.fieldCount &&
-          labeledCellCount > best.labeledCellCount))
-    ) {
-      best = {
-        fieldCount: fields.size,
-        index,
-        labeledCellCount,
-      };
-    }
+    candidates.push({
+      index,
+      canonicalCount: canonical.size,
+      fieldCount: fields.size,
+      score: [...fields.values()].reduce((sum, value) => sum + value, 0),
+      labeledCellCount: labels.length,
+    });
   }
 
-  return best?.index ?? null;
+  return (
+    candidates.sort(
+      (left, right) =>
+        right.canonicalCount - left.canonicalCount ||
+        right.fieldCount - left.fieldCount ||
+        right.score - left.score ||
+        right.labeledCellCount - left.labeledCellCount,
+    )[0]?.index ?? null
+  );
+}
+
+function hasNoteHeading(
+  rows: SpreadsheetCell[][],
+  headerRowIndex: number | null,
+  column: number,
+) {
+  if (headerRowIndex === null) {
+    return isNoteHeader(cellToText(getFirstTableRow(rows)?.[column]));
+  }
+
+  // A banner can label the same column as the actual header below it.
+  // Stop at the first data value instead of scanning listings for note text.
+  const header = rows[headerRowIndex];
+  const label = cellToText(header?.[column]);
+  if (isNoteHeader(label)) return true;
+  if (getHeaderField(label) !== "title") return false;
+  for (const row of rows.slice(headerRowIndex + 1, HEADER_SCAN_LIMIT)) {
+    if (row.every(isBlankCell)) continue;
+    const next = cellToText(row[column]);
+    const note = isNoteHeader(next);
+    if (!note && getHeaderField(next) !== "title") break;
+    if (
+      row.some(
+        (cell, index) =>
+          PRICE_LIKE.test(cellToText(cell)) &&
+          getHeaderField(cellToText(header?.[index])) === "price",
+      )
+    )
+      break;
+    if (note) return true;
+  }
+  return false;
+}
+
+export function usesPrivateNoteAsTitle(
+  mapping: CatalogColumnMapping,
+  sheet: SpreadsheetSheet | null | undefined,
+  headerRowIndex: number | null | undefined,
+) {
+  const { title, privateNote } = mapping;
+  if (title === null) return false;
+  if (title === privateNote) return true;
+  if (!sheet) return false;
+
+  const { rows } = sheet;
+  if (headerRowIndex != null && hasNoteHeading(rows, headerRowIndex, title))
+    return true;
+  // Older drafts can have neither a saved header row nor a private note mapping.
+  return hasNoteHeading(rows, detectHeaderRow(rows), title);
 }
 
 export function getSourceColumns(
@@ -724,7 +831,17 @@ function getColumnValues(
     .filter((value) => !isBlankCell(value));
 }
 
-function parsePriceValue(value: SpreadsheetCell | undefined) {
+export function parseCatalogPriceAmount(value: string) {
+  const amount = value.trim().replace(/^\$/, "").trim();
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(amount)) {
+    return null;
+  }
+
+  const price = Number(amount.replaceAll(",", ""));
+  return Number.isFinite(price) ? price : null;
+}
+
+export function parseCatalogPriceValue(value: SpreadsheetCell | undefined) {
   const source = cellToText(value);
   if (!source) {
     return { price: null, source, warning: null };
@@ -746,17 +863,8 @@ function parsePriceValue(value: SpreadsheetCell | undefined) {
     return { price: null, source, warning: null };
   }
 
-  const normalized = source.replaceAll(",", "").replace(/^\$/, "").trim();
-  if (!/^\d+(?:\.\d+)?$/.test(normalized)) {
-    return { price: null, source, warning: source };
-  }
-
-  const price = Number(normalized);
-  if (!Number.isFinite(price) || price < 0) {
-    return { price: null, source, warning: source };
-  }
-
-  return { price, source, warning: null };
+  const price = parseCatalogPriceAmount(source);
+  return { price, source, warning: price === null ? source : null };
 }
 
 function getHeaderMatchScore(
@@ -808,9 +916,10 @@ function getColumnStats(
 ) {
   const values = getColumnValues(rows, headerRowIndex, columnIndex);
   const textValues = values.map(cellToText);
-  const numericValues = values.filter(
-    (value) => parsePriceValue(value).warning === null,
-  );
+  const numericValues = values.filter((value) => {
+    const { source, warning } = parseCatalogPriceValue(value);
+    return warning === null || PRICE_LIKE.test(source);
+  });
   const urlValues = textValues.filter((value) => URL_PATTERN.test(value));
   const uniqueValues = new Set(textValues.map((value) => value.toLowerCase()))
     .size;
@@ -853,6 +962,14 @@ export function suggestColumnMapping(
       : findUniqueCanonicalHeaderColumn("privateNote", columns),
     title: findHeaderMappedColumn("title", columns),
   };
+  if (mapping.title !== null) {
+    if (hasNoteHeading(rows, headerRowIndex, mapping.title))
+      mapping.title = null;
+    return mapping;
+  }
+
+  const first = headerRowIndex === null ? getFirstTableRow(rows) : undefined;
+  const possibleHeaders = first ? rows.slice(0, HEADER_SCAN_LIMIT) : [];
   const stats = new Map(
     columns.map((column) => [
       column.index,
@@ -860,15 +977,31 @@ export function suggestColumnMapping(
     ]),
   );
 
-  mapping.title ??=
-    columns
-      .filter((column) => {
-        const columnStats = stats.get(column.index);
-        return (
-          (columnStats?.numericRatio ?? 0) < 0.65 &&
-          (columnStats?.urlRatio ?? 0) < 0.6
-        );
-      })
+  const candidates = columns.filter((column) => {
+    const columnStats = stats.get(column.index);
+    if (!columnStats?.nonEmptyCount) return false;
+    const label = first ? cellToText(first[column.index]) : column.label;
+    const field = getHeaderField(label);
+    if (field && field !== "title") return false;
+    if (
+      possibleHeaders.some(
+        (row) =>
+          getHeaderField(cellToText(row[column.index])) === "privateNote",
+      )
+    )
+      return false;
+    return columnStats.numericRatio < 0.65 && columnStats.urlRatio < 0.6;
+  });
+  if (
+    candidates.length > 1 &&
+    possibleHeaders.some((row) =>
+      row.some((cell) => getHeaderField(cellToText(cell)) === "title"),
+    )
+  )
+    return mapping;
+
+  mapping.title =
+    candidates
       .map((column) => {
         const columnStats = stats.get(column.index);
         return {
@@ -935,7 +1068,7 @@ export function createCatalogImportRows({
       continue;
     }
 
-    const price = parsePriceValue(
+    const price = parseCatalogPriceValue(
       mapping.price === null ? undefined : row[mapping.price],
     );
     const description =
@@ -1009,7 +1142,7 @@ export function getCatalogImportDownloadSummary({
     }
 
     const originalPriceHadIssue =
-      parsePriceValue(row.sourcePrice).warning !== null;
+      parseCatalogPriceValue(row.sourcePrice).warning !== null;
     const priceWasCorrected =
       originalPriceHadIssue && row.priceWarning === null;
 

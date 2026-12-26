@@ -76,7 +76,7 @@ export function TempListSpreadsheetInput({
   reviewing: boolean;
   sheetDraft: CatalogSpreadsheetInput | null;
   onSheetChange: (sheet: CatalogSpreadsheetInput | null) => void;
-  onAdd: (batch: TempInputBatch) => Promise<boolean>;
+  onAdd?: (batch: TempInputBatch) => Promise<boolean>;
   onSourceChange: () => void;
 }) {
   const inputId = useId();
@@ -114,8 +114,9 @@ export function TempListSpreadsheetInput({
     row.some((cell) => cellToText(cell)),
   ).length;
   const busy = disabled || reading;
-  const mappingHelp =
-    rowCount === 0
+  const mappingHelp = !onAdd
+    ? "Check the cultivar name column before matching."
+    : rowCount === 0
       ? "No rows to check. Check the sheet and header row."
       : mapping?.title == null
         ? "Choose “Cultivar name” for the column with flower names."
@@ -178,7 +179,7 @@ export function TempListSpreadsheetInput({
   });
 
   async function addSheet() {
-    if (!sheet || !mapping || busy || needsListChoice) return;
+    if (!onAdd || !sheet || !mapping || busy || needsListChoice) return;
     setError(null);
     try {
       const batch = readTempListSheet(

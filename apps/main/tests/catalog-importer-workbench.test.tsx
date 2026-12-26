@@ -1,5 +1,6 @@
 import { expectPrivateSelectors } from "./preview-sentry";
 import "fake-indexeddb/auto";
+import { File as NodeFile } from "node:buffer";
 import { autocapturePropertiesForElement } from "posthog-js/lib/src/autocapture";
 import {
   preparePlaygroundHandoff,
@@ -44,7 +45,9 @@ import type {
 } from "@/lib/catalog-importer-membership";
 
 const capturePosthogEventMock = vi.hoisted(() => vi.fn());
-const downloadCatalogImportFileMock = vi.hoisted(() => vi.fn());
+const downloadCatalogImportFileMock = vi.hoisted(() =>
+  vi.fn<typeof CatalogImporterFileModule.downloadCatalogImportFile>(),
+);
 const requestCultivarMatchesMock = vi.hoisted(() => vi.fn());
 const routerPushMock = vi.hoisted(() => vi.fn());
 
@@ -329,6 +332,94 @@ describe("CatalogImporterWorkbench", () => {
     expect(JSON.stringify(capturePosthogEventMock.mock.calls)).not.toContain(
       previewId,
     );
+  });
+
+  it("preserves a restored review but withholds preview and export when names use the private note column", async () => {
+    const draft = createSavedIdDraft();
+    draft.mapping.privateNote = draft.mapping.title;
+    await writeCatalogImporterDraft(draft);
+    const saved = await readCatalogImporterDraft();
+    vi.mocked(writeCatalogImporterDraft).mockClear();
+
+    render(<CatalogImporterWorkbench initialDraft={saved} />);
+
+    expect(
+      screen.getByRole("button", { name: "Build catalog preview" }),
+    ).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Finish" })).toBeNull();
+    expect(requestCultivarMatchesMock).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Use private notes as names" }),
+    );
+    expect(screen.getByRole("button", { name: "Finish" })).toBeEnabled();
+    expect(writeCatalogImporterDraft).not.toHaveBeenCalled();
+    expect(await readCatalogImporterDraft()).toEqual(saved);
+  });
+
+  it.each([false, true])(
+    "checks original headings when a saved draft missed the private mapping (banner %s)",
+    async (banner) => {
+      const rows = [
+        ...(banner ? [["Spring Inventory", "Daylily"]] : []),
+        [banner ? "Selection" : "Daylily", "Private note"],
+        ["Happy Returns", "Hold two for our customer"],
+      ];
+      const draft = createSavedIdDraft();
+      draft.headerRowIndex = null;
+      draft.mapping = {
+        title: 1,
+        privateNote: null,
+        price: null,
+        description: null,
+        cultivarReferenceId: null,
+      };
+      draft.parsedSpreadsheet!.sheets.push({ name: "Sale", rows });
+      draft.selectedSheetIndex = 1;
+      draft.matchedRows = createCatalogImportRows({
+        rows,
+        headerRowIndex: null,
+        mapping: draft.mapping,
+      });
+      draft.matchedRows.at(-1)!.description = "Saved edit";
+      await writeCatalogImporterDraft(draft);
+      const saved = await readCatalogImporterDraft();
+      vi.mocked(writeCatalogImporterDraft).mockClear();
+
+      render(<CatalogImporterWorkbench initialDraft={saved} />);
+
+      expect(screen.getByText("Check the cultivar name column")).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Build catalog preview" }),
+      ).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Finish" })).toBeNull();
+      expect(requestCultivarMatchesMock).not.toHaveBeenCalled();
+      expect(writeCatalogImporterDraft).not.toHaveBeenCalled();
+      expect(await readCatalogImporterDraft()).toEqual(saved);
+    },
+  );
+
+  it("opens clean restored drafts with separate columns directly even when name and note text match", async () => {
+    const draft = createSavedIdDraft();
+    draft.mapping.privateNote = 3;
+    draft.matchedRows = draft.matchedRows!.map((row) => ({
+      ...row,
+      cultivarReferenceIdWarning: null,
+      linkState: "linked",
+      match: savedIdCandidate,
+      privateNote: row.title,
+    }));
+    await writeCatalogImporterDraft(draft);
+    const saved = await readCatalogImporterDraft();
+
+    render(<CatalogImporterWorkbench initialDraft={saved} />);
+
+    expect(
+      screen.queryByRole("button", { name: "Use private notes as names" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("region", { name: "Your catalog preview" }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Finish" })).toBeEnabled();
   });
 
   it("starts directly with concise source choices", () => {
@@ -1035,6 +1126,62 @@ describe("CatalogImporterWorkbench", () => {
     ).toBeVisible();
   });
 
+  it("keeps a confirmed price when a later ID repair replaces its undo entry", async () => {
+    const draft = createSavedIdDraft();
+    draft.parsedSpreadsheet!.sheets[0]!.rows[1]![1] = "12,50";
+    draft.matchedRows = draft.matchedRows!.map((row) => ({
+      ...row,
+      price: 1250,
+      sourcePrice: "12,50",
+    }));
+    draft.initialIssueCount = 1;
+    await writeCatalogImporterDraft(draft);
+    requestCultivarMatchesMock.mockResolvedValue(createSavedIdMatchResults());
+
+    const editor = render(
+      <CatalogImporterWorkbench
+        initialDraft={await readCatalogImporterDraft()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Issues 0/2" }));
+    expect(screen.getByText(/The draft showed 1250/)).toBeVisible();
+    const input = screen.getByLabelText("Correct price for row 2");
+    expect(input).toHaveValue("12,50");
+    fireEvent.change(input, { target: { value: "$1,250.00" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save price for row 2" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Match by name" }));
+    await waitFor(async () => {
+      const saved = await readCatalogImporterDraft();
+      expect(saved?.matchedRows?.[0]?.linkState).toBe("linked");
+      expect(saved?.reviewedIssueActions).toHaveLength(1);
+    });
+    editor.unmount();
+
+    render(
+      <CatalogImporterWorkbench
+        initialDraft={await readCatalogImporterDraft()}
+      />,
+    );
+    expect(
+      screen.getByRole("region", { name: "Your catalog preview" }),
+    ).toHaveTextContent("$1,250.00");
+    fireEvent.click(screen.getByRole("button", { name: "Issues complete" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Undo issue change for row 2" }),
+    );
+    await waitFor(async () => {
+      expect(
+        (await readCatalogImporterDraft())?.matchedRows?.[0],
+      ).toMatchObject({
+        cultivarReferenceIdWarning: "missing-id",
+        price: 1250,
+        priceWarning: null,
+      });
+    });
+  });
+
   it("restores an incomplete draft and retries a failed match", async () => {
     const spreadsheet = createCatalogImportSampleSpreadsheet();
     const initialDraft: CatalogImporterDraft = {
@@ -1105,6 +1252,76 @@ describe("CatalogImporterWorkbench", () => {
         name: "We matched 1 listing to registered cultivars",
       }),
     ).toBeVisible();
+  });
+
+  it("keeps a quoted decimal comma for review until the price is corrected", async () => {
+    requestCultivarMatchesMock.mockResolvedValue(createSavedIdMatchResults());
+    render(<CatalogImporterWorkbench />);
+    const upload = screen.getByRole("button", { name: "Upload spreadsheet" });
+    const file = new NodeFile(
+      ['name,price\r\nA.W. Shucks,"12,50"\r\n'],
+      "prices.csv",
+      { type: "text/csv" },
+    );
+    fireEvent.change(upload.querySelector("input")!, {
+      target: { files: [file] },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Build catalog preview" }),
+    );
+    const preview = await screen.findByRole("region", {
+      name: "Your catalog preview",
+    });
+    expect(preview).not.toHaveTextContent("$1,250.00");
+    await waitFor(async () => {
+      expect(
+        (await readCatalogImporterDraft())?.matchedRows?.[0],
+      ).toMatchObject({
+        linkState: "linked",
+        price: null,
+        priceWarning: "12,50",
+        sourcePrice: "12,50",
+      });
+    });
+
+    async function checkDownloads(expectedPrice: string | number) {
+      fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+      downloadCatalogImportFileMock.mockClear();
+      for (const name of [
+        "Download prepared import file",
+        "Download enhanced original",
+      ]) {
+        const button = screen.getByRole("button", { name });
+        fireEvent.click(button);
+        if (expectedPrice === "12,50") {
+          fireEvent.click(
+            screen.getByRole("button", { name: "Download anyway" }),
+          );
+        }
+        await waitFor(() => expect(button).toBeEnabled());
+      }
+      expect(downloadCatalogImportFileMock).toHaveBeenCalledTimes(2);
+      for (const [{ spreadsheet }] of downloadCatalogImportFileMock.mock
+        .calls) {
+        expect(spreadsheet.sheets[0]?.rows[1]?.[1]).toBe(expectedPrice);
+      }
+    }
+
+    await checkDownloads("12,50");
+    fireEvent.click(screen.getByRole("button", { name: "Issues 0/1" }));
+    const input = screen.getByLabelText("Correct price for row 2");
+    expect(input).toHaveValue("12,50");
+    expect(input).toHaveAccessibleDescription(/Use a decimal point for cents/);
+    const save = screen.getByRole("button", { name: "Save price for row 2" });
+    expect(save).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save all" })).toBeDisabled();
+    fireEvent.change(input, { target: { value: "12.50" } });
+    fireEvent.click(save);
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(
+      screen.getByRole("region", { name: "Your catalog preview" }),
+    ).toHaveTextContent("$12.50");
+    await checkDownloads(12.5);
   });
 
   it("preserves issue repairs made while a saved ID rematch is pending", async () => {

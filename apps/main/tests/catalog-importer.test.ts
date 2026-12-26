@@ -15,6 +15,7 @@ import {
   getCatalogImportState,
   getSourceColumns,
   suggestColumnMapping,
+  usesPrivateNoteAsTitle,
   prepareCatalogImportListing,
   type SpreadsheetCell,
 } from "@/lib/catalog-importer";
@@ -22,6 +23,62 @@ import { getCultivarMatchConfidence } from "@/lib/cultivar-match-score";
 import { getCatalogImporterSubmissionSample } from "@/lib/catalog-importer-submission-sample";
 
 describe("catalog importer normalization", () => {
+  it.each([
+    ["Inventory", "Daylily"],
+    ["Spring Inventory", "Daylily"],
+    ["Spring sale", "Name"],
+    ["Spring sale", "Cultivar name"],
+  ])(
+    "requires a name choice when %s, %s conflicts with a private header",
+    (banner, title) => {
+      const rows = [
+        [banner, title],
+        ["Selection", "Private note"],
+        ["Happy Returns", "Hold two for our customer"],
+      ];
+      const header = detectHeaderRow(rows);
+      const mapping = suggestColumnMapping(rows, header);
+      expect(mapping.title).toBeNull();
+      for (const savedHeader of [null, 0, 1]) {
+        expect(
+          usesPrivateNoteAsTitle(
+            { ...mapping, title: 1, privateNote: null },
+            { name: "Sale", rows },
+            savedHeader,
+          ),
+        ).toBe(true);
+      }
+      expect(suggestColumnMapping(rows, 1)).toMatchObject({
+        title: 0,
+        privateNote: 1,
+      });
+    },
+  );
+
+  it.each([
+    [
+      ["Daylily", "Price"],
+      ["Notes", 8],
+    ],
+    [
+      ["Daylily", "Private note"],
+      ["Happy Returns", "Happy Returns"],
+    ],
+    [
+      ["Daylily", "Public Notes"],
+      ["Happy Returns", "Private note"],
+    ],
+    [
+      ["Daylily", "Notes"],
+      ["Happy Returns", "Hold two for our customer"],
+    ],
+  ])("does not flag a clean title under %j", (header, listing) => {
+    const sheet = { name: "Sale", rows: [header, listing] };
+    const mapping = suggestColumnMapping(sheet.rows, 0);
+    expect(mapping.title).toBe(0);
+    expect(usesPrivateNoteAsTitle(mapping, sheet, 0)).toBe(false);
+  });
+
   it("maps unique canonical seller columns without dropping their data", () => {
     const rows: SpreadsheetCell[][] = [
       ["Cultivar", "Price", "Description", "Private Note"],
@@ -34,6 +91,142 @@ describe("catalog importer normalization", () => {
       price: 1,
       privateNote: 3,
       title: 0,
+    });
+  });
+
+  it("keeps Daylily names and private notes separate in the prepared file", () => {
+    const rows = [
+      ["Daylily", "Price", "Private note"],
+      ["Amber Trial", 8, "Hold two for the display bed"],
+      ["Rose Trial", 12, "Keep one plant for division in June"],
+    ];
+    const headerRowIndex = detectHeaderRow(rows);
+    const mapping = suggestColumnMapping(rows, headerRowIndex);
+    const prepared = createCatalogCleanSpreadsheet({
+      matchedRows: createCatalogImportRows({ headerRowIndex, mapping, rows }),
+      parsedSpreadsheet: {
+        fileName: "sale.csv",
+        sheets: [{ name: "CSV", rows }],
+      },
+    });
+
+    expect(
+      prepared.sheets[0]?.rows.slice(1).map((row) => row.slice(0, 4)),
+    ).toEqual([
+      ["Amber Trial", 8, "", "Hold two for the display bed"],
+      ["Rose Trial", 12, "", "Keep one plant for division in June"],
+    ]);
+  });
+
+  it.each([
+    "Notes",
+    "Private notes",
+    "Private note",
+    "private_note",
+    "PrivateNote",
+    "private-note",
+  ])("excludes %s when inferring a custom name column", (label) => {
+    const rows = [
+      ["Spring offerings"],
+      [label, "Selection"],
+      ["Keep this in the north bed", "Amber Trial"],
+      ["Divide after the spring sale", "Rose Trial"],
+    ];
+    const headerRowIndex = detectHeaderRow(rows);
+    expect(headerRowIndex).toBe(1);
+    expect(suggestColumnMapping(rows, headerRowIndex)).toMatchObject({
+      title: 1,
+      description: null,
+    });
+  });
+
+  it("recognizes a reordered Daylily name column without other known headers", () => {
+    const rows = [
+      ["Donor", "Daylily name"],
+      ["Long Valley Gardens", "Amber Trial"],
+    ];
+    const header = detectHeaderRow(rows);
+    expect(header).toBe(0);
+    expect(suggestColumnMapping(rows, header).title).toBe(1);
+  });
+
+  it("excludes a possible note column when the other header is unknown", () => {
+    const rows = [
+      ["Spring offerings"],
+      ["Notes", "Our flower label"],
+      ["Reserve two for the display bed", "Rose"],
+      ["Keep a division for the west bed", "Lily"],
+    ];
+    expect(suggestColumnMapping(rows, detectHeaderRow(rows)).title).toBe(1);
+  });
+
+  it("leaves the name unset for a single private column", () => {
+    const rows = [["Private note"], ["Reserve two divisions"]];
+    expect(suggestColumnMapping(rows, detectHeaderRow(rows))).toMatchObject({
+      privateNote: 0,
+      title: null,
+    });
+  });
+
+  it("keeps private columns out of name suggestions across blank cells", () => {
+    const rows = [
+      ["Handling", "$8"],
+      ["", "", "Private note"],
+      ["", "", "Keep two for the display bed"],
+      ["", "", "Hold one for the donor"],
+    ];
+    expect(suggestColumnMapping(rows, null).title).toBeNull();
+  });
+
+  it("does not suggest a private comments column for missing names", () => {
+    const rows = [
+      ["Price", "Private comments"],
+      [8, "Keep two for the display bed"],
+      [12, "Divide in June"],
+    ];
+    expect(suggestColumnMapping(rows, detectHeaderRow(rows)).title).toBeNull();
+  });
+
+  it("prefers established name and private note headers over aliases", () => {
+    const rows = [
+      [
+        "Daylily",
+        "Daylily name",
+        "Name",
+        "Notes",
+        "PrivateNote",
+        "Private note",
+      ],
+      ["Extra", "Alternate", "Amber Trial", "Bed 3", "North", "Keep two"],
+    ];
+    expect(suggestColumnMapping(rows, detectHeaderRow(rows))).toMatchObject({
+      title: 2,
+      privateNote: 5,
+    });
+  });
+
+  it.each([
+    ["Daylily", 8, "Notes"],
+    ["Amber Trial", "$1,250.50", "Notes"],
+    ["Name", "12,50", "West bed"],
+  ])("keeps a first data row that starts with %s", (name, price, note) => {
+    const rows = [
+      [name, price, note],
+      ["Rose Trial", 12, "East bed"],
+    ];
+    expect(detectHeaderRow(rows)).toBeNull();
+  });
+
+  it("requires a name choice when only other fields are present", () => {
+    const rows = [
+      ["Description", "Notes", "Cultivar reference ID", "Private note"],
+      ["Red", "West bed", "id-1", "Keep one plant for division"],
+    ];
+    const mapping = suggestColumnMapping(rows, detectHeaderRow(rows));
+    expect(mapping).toMatchObject({
+      title: null,
+      description: 0,
+      privateNote: 3,
     });
   });
 
@@ -200,6 +393,11 @@ describe("catalog importer normalization", () => {
         ["All American Chief", "0.00"],
         ["Always Afternoon", "12.00"],
         ["American Revolution", "12.50"],
+        ["Native price", 12.5],
+        ["Grouped price", "$1,250.50"],
+        ["Bad grouping", "1,23,456"],
+        ["Mixed separators", "1.250,50"],
+        ["Currency suffix", "14,50 USD"],
       ],
     });
 
@@ -215,6 +413,11 @@ describe("catalog importer normalization", () => {
       { price: 0, priceWarning: null },
       { price: 12, priceWarning: null },
       { price: 12.5, priceWarning: null },
+      { price: 12.5, priceWarning: null },
+      { price: 1250.5, priceWarning: null },
+      { price: null, priceWarning: "1,23,456" },
+      { price: null, priceWarning: "1.250,50" },
+      { price: null, priceWarning: "14,50 USD" },
     ]);
   });
 

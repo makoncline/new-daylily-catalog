@@ -30,15 +30,16 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { CatalogImporterWorkbenchController } from "@/app/(public)/catalog-importer/_hooks/use-catalog-importer-workbench";
-import { type CatalogImportRow } from "@/lib/catalog-importer";
+import {
+  parseCatalogPriceAmount,
+  type CatalogImportRow,
+} from "@/lib/catalog-importer";
 import { cn } from "@/lib/utils";
 
 interface DuplicateGroup {
   id: string;
   rows: CatalogImportRow[];
 }
-
-type ParsedInput<T> = { valid: true; value: T } | { valid: false; value: null };
 
 function IssueTable({
   className,
@@ -83,25 +84,6 @@ function getDuplicateGroups(rows: CatalogImportRow[]) {
       rows: duplicateRows,
     }),
   );
-}
-
-function parsePrice(value: string): ParsedInput<number | null> {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return { valid: true, value: null };
-  }
-
-  const normalized = trimmed.replaceAll(",", "").replace(/^\$/, "");
-  if (!/^\d+(?:\.\d+)?$/.test(normalized)) {
-    return { valid: false, value: null };
-  }
-
-  const price = Number(normalized);
-  if (!Number.isFinite(price) || price < 0) {
-    return { valid: false, value: null };
-  }
-
-  return { valid: true, value: price };
 }
 
 function ExcludeRowButton({
@@ -270,12 +252,9 @@ function PriceIssuesTable({
     Object.fromEntries(rows.map((row) => [row.id, row.sourcePrice])),
   );
   const parsedRows = rows.map((row) => {
-    const parsed = parsePrice(values[row.id] ?? row.sourcePrice);
-    return {
-      canSave: parsed.valid,
-      parsed,
-      row,
-    };
+    const value = values[row.id] ?? row.sourcePrice;
+    const price = parseCatalogPriceAmount(value);
+    return { canSave: price !== null || !value.trim(), price, row, value };
   });
   const canSaveAll = parsedRows.every(({ canSave }) => canSave);
 
@@ -333,12 +312,12 @@ function PriceIssuesTable({
             disabled={!canSaveAll}
             onClick={() =>
               controller.resolvePriceIssues(
-                parsedRows.flatMap(({ canSave, parsed, row }) =>
+                parsedRows.flatMap(({ canSave, price, row }) =>
                   canSave
                     ? [
                         {
                           preserveOriginalOffer: false,
-                          price: parsed.value,
+                          price,
                           rowId: row.id,
                         },
                       ]
@@ -373,7 +352,7 @@ function PriceIssuesTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {parsedRows.map(({ canSave, parsed, row }) => (
+          {parsedRows.map(({ canSave, price, row, value }) => (
             <TableRow
               key={row.id}
               className="grid grid-cols-2 gap-x-3 gap-y-3 py-4 md:table-row md:py-0"
@@ -396,6 +375,9 @@ function PriceIssuesTable({
                   Invalid price
                 </span>
                 <span className="break-words">{row.sourcePrice}</span>
+                {row.priceWarning !== row.sourcePrice ? (
+                  <p className="text-xs">{row.priceWarning}</p>
+                ) : null}
               </TableCell>
               <TableCell className="min-w-0 p-0 md:table-cell md:p-2">
                 <span className="text-muted-foreground mb-1 block text-xs font-medium md:hidden">
@@ -404,15 +386,15 @@ function PriceIssuesTable({
                 <InputGroup className="h-8 md:w-40">
                   <InputGroupInput
                     aria-label={`Correct price for row ${row.sourceRow}`}
-                    aria-invalid={!parsed.valid}
+                    aria-invalid={!canSave}
                     aria-describedby={
-                      !parsed.valid
+                      !canSave
                         ? `catalog-importer-price-message-${row.sourceRow}`
                         : undefined
                     }
-                    inputMode="numeric"
+                    inputMode="decimal"
                     className="h-8"
-                    value={values[row.id] ?? row.sourcePrice}
+                    value={value}
                     onChange={(event) => {
                       const value = event.currentTarget.value;
                       setValues((current) => ({
@@ -428,11 +410,11 @@ function PriceIssuesTable({
                       aria-label={`Save price for row ${row.sourceRow}`}
                       title={`Save price for row ${row.sourceRow}`}
                       onClick={() => {
-                        if (canSave && parsed.valid) {
+                        if (canSave) {
                           controller.resolvePriceIssues([
                             {
                               preserveOriginalOffer: false,
-                              price: parsed.value,
+                              price,
                               rowId: row.id,
                             },
                           ]);
@@ -443,12 +425,14 @@ function PriceIssuesTable({
                     </InputGroupButton>
                   </InputGroupAddon>
                 </InputGroup>
-                {!parsed.valid ? (
+                {!canSave ? (
                   <p
                     id={`catalog-importer-price-message-${row.sourceRow}`}
                     className="text-destructive mt-1 text-xs"
                   >
-                    Price must be a nonnegative number.
+                    {value.includes(",")
+                      ? "Use a decimal point for cents. Use commas only for thousands."
+                      : "Price must be a nonnegative number."}
                   </p>
                 ) : null}
               </TableCell>

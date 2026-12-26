@@ -55,7 +55,7 @@ import type { CatalogImporterWorkbenchController } from "@/app/(public)/catalog-
 
 interface CatalogImporterMappingProps {
   controller: CatalogImporterWorkbenchController;
-  onSubmit: () => void;
+  onSubmit?: () => void;
 }
 
 const PROCESSING_LABELS = {
@@ -404,6 +404,7 @@ export function CatalogImporterMapping({
             className="w-full"
             data-ph-capture-attribute-action="build-preview"
             disabled={
+              !onSubmit ||
               controller.mapping.title === null ||
               controller.processingStage !== null
             }

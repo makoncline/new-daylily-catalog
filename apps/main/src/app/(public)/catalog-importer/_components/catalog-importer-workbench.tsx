@@ -5,6 +5,7 @@ import { useState } from "react";
 import { CircleAlert, Info } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { usePrivateColumnReview } from "@/hooks/use-private-column-review";
 import { CatalogImporterMapping } from "@/app/(public)/catalog-importer/_components/catalog-importer-mapping";
 import { CatalogImporterManualTable } from "@/app/(public)/catalog-importer/_components/catalog-importer-manual-table";
 import { CatalogImporterResults } from "@/app/(public)/catalog-importer/_components/catalog-importer-results";
@@ -25,8 +26,13 @@ export function CatalogImporterWorkbench({
   viewerResolution: CatalogImporterViewerResolution;
 }) {
   const controller = useCatalogImporterWorkbench(initialDraft);
+  const columnReview = usePrivateColumnReview(
+    controller.mapping,
+    controller.selectedSheet,
+    controller.headerRowIndex,
+  );
   const [activeStep, setActiveStep] = useState<CatalogImporterStep>(() =>
-    initialDraft?.matchedRows
+    initialDraft?.matchedRows && !columnReview
       ? "preview"
       : initialDraft?.parsedSpreadsheet
         ? "prepare"
@@ -45,6 +51,7 @@ export function CatalogImporterWorkbench({
     );
   };
   const buildCatalog = async () => {
+    if (columnReview) return;
     const built = await controller.buildCatalogPreview();
     if (built) {
       changeStep("preview");
@@ -67,11 +74,13 @@ export function CatalogImporterWorkbench({
       data-workbook-active={controller.parsedSpreadsheet ? "true" : undefined}
     >
       <div className="flex flex-col gap-6">
-        <CatalogImporterStepNav
-          activeStep={activeStep}
-          controller={controller}
-          onStepChange={changeStep}
-        />
+        {columnReview ?? (
+          <CatalogImporterStepNav
+            activeStep={activeStep}
+            controller={controller}
+            onStepChange={changeStep}
+          />
+        )}
 
         {activeStep === "start" ? (
           <div
@@ -141,7 +150,9 @@ export function CatalogImporterWorkbench({
               ) : (
                 <CatalogImporterMapping
                   controller={controller}
-                  onSubmit={() => void buildCatalog()}
+                  onSubmit={
+                    columnReview ? undefined : () => void buildCatalog()
+                  }
                 />
               )
             ) : null}
@@ -159,7 +170,7 @@ export function CatalogImporterWorkbench({
           </Alert>
         ) : null}
 
-        {controller.matchError ? (
+        {controller.matchError && !columnReview ? (
           <Alert variant="destructive">
             <CircleAlert className="size-4" />
             <AlertTitle>Cultivar matching did not finish</AlertTitle>
@@ -177,7 +188,9 @@ export function CatalogImporterWorkbench({
           </Alert>
         ) : null}
 
-        {controller.mapping.title !== null && controller.matchedRows ? (
+        {!columnReview &&
+        controller.mapping.title !== null &&
+        controller.matchedRows ? (
           <CatalogImporterResults
             activeStep={activeStep}
             controller={controller}

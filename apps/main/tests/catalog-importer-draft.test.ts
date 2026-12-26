@@ -12,7 +12,11 @@ import {
   writeCatalogImporterDraft,
   type CatalogImporterDraft,
 } from "@/lib/catalog-importer-draft";
-import { createCatalogImportRows } from "@/lib/catalog-importer";
+import {
+  createCatalogImportRows,
+  getCatalogImportDownloadSummary,
+  getCatalogImportRowDisposition,
+} from "@/lib/catalog-importer";
 
 function createStorage() {
   const values = new Map<string, unknown>();
@@ -94,6 +98,63 @@ describe("catalog importer browser draft", () => {
     await expect(readCatalogImporterDraft(storage)).resolves.toMatchObject(
       draft,
     );
+  });
+
+  it("reopens only prices that match the old comma conversion, including undo rows", async () => {
+    const draft = savedCatalog();
+    const rows = [
+      ["name", "price"],
+      ["Unreviewed", "12,50"],
+      ["Corrected", "12,50"],
+      ["Removed price", "12,50"],
+      ["Confirmed", "12,50"],
+      ["Grouped", "$1,250.00"],
+      ["Numeric", 1250],
+    ];
+    draft.parsedSpreadsheet!.sheets[0]!.rows = rows;
+    const original = createCatalogImportRows({
+      rows,
+      headerRowIndex: 0,
+      mapping: draft.mapping,
+    });
+    const prices = [1250, 12.5, null, 1250, 1250, 1250];
+    draft.matchedRows = original.map((row, index) => ({
+      ...row,
+      linkState: "intentionally-unmatched",
+      price: prices[index] ?? null,
+      priceWarning: null,
+      privateNote: "Keep this edit",
+    }));
+    draft.reviewedIssueActions = [
+      {
+        id: 1,
+        message: "Kept listings.",
+        previousRows: [draft.matchedRows[0]!],
+      },
+      { id: 2, message: "Price updated.", previousRows: [original[3]!] },
+    ];
+    draft.initialIssueCount = 4;
+    await writeCatalogImporterDraft(draft);
+
+    const restored = (await readCatalogImporterDraft())!;
+    const [suspect, ...unchanged] = restored.matchedRows!;
+    expect(getCatalogImportRowDisposition(suspect!)).toBe("issue");
+    expect(suspect).toMatchObject({
+      price: null,
+      sourcePrice: "12,50",
+      privateNote: "Keep this edit",
+    });
+    expect(suspect?.priceWarning).toContain("1250");
+    expect(unchanged).toEqual(draft.matchedRows.slice(1));
+    expect(restored.reviewedIssueActions?.[0]?.previousRows).toEqual([suspect]);
+    expect(restored.initialIssueCount).toBe(5);
+    expect(
+      getCatalogImportDownloadSummary({
+        matchedRows: restored.matchedRows!,
+        parsedSpreadsheet: restored.parsedSpreadsheet!,
+      }),
+    ).toMatchObject({ appliedCorrectionCount: 3, unresolvedValueCount: 1 });
+    expect(await readCatalogImporterDraft()).toEqual(restored);
   });
 
   it("keeps drafts larger than the old localStorage limit", async () => {
