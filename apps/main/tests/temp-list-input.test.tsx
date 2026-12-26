@@ -9,9 +9,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TempListClient } from "@/app/(public)/playground/_components/temp-list-client";
 import { TempListCultivarSearch } from "@/app/(public)/playground/_components/temp-list-cultivar-search";
 import {
+  createTempListing,
   TEMP_LIST_STORAGE_KEY,
   type TempPreviewRow,
 } from "@/app/(public)/playground/_lib/temp-list";
+import { updateTempReview } from "@/app/(public)/playground/_lib/temp-list-review-store";
 import { resetQueryClient } from "@/trpc/query-client";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -177,3 +179,62 @@ it("refreshes a repeated cultivar search after an empty result", async () => {
     await screen.findByRole("button", { name: "Link Coffee Frenzy" }),
   ).toBeVisible();
 });
+
+it.each([
+  { privateNote: 1, banner: false },
+  { privateNote: null, banner: false },
+  { privateNote: null, banner: true },
+])(
+  "retains a conflicting batch after reopening it (saved note column $privateNote, banner $banner)",
+  ({ privateNote, banner }) => {
+    const note = "Hold two for display";
+    const listing = {
+      ...createTempListing(note),
+      privateNote: privateNote === null ? "" : note,
+      description: "Saved edit",
+    };
+    updateTempReview((current) => ({
+      ...current,
+      input: "spreadsheet",
+      sheet: {
+        workbook: {
+          fileName: "plants.csv",
+          sheets: [
+            {
+              name: "Plants",
+              rows: [
+                ...(banner ? [["Spring Inventory", "Daylily"]] : []),
+                [banner ? "Selection" : "Daylily", "Private note"],
+                ["Amber Trial", note],
+              ],
+            },
+          ],
+        },
+        index: 0,
+        header: privateNote === null ? null : 0,
+        mapping: {
+          title: 1,
+          privateNote,
+          description: null,
+          price: null,
+          cultivarReferenceId: null,
+          lists: null,
+        },
+      },
+      issues: [],
+      review: [{ listing, match: null, candidates: [], keepUnlinked: true }],
+    }));
+    const saved = localStorage.getItem("daylily-catalog:temp-review");
+    const { unmount } = render(<TempListClient />);
+    expect(screen.getByRole("button", { name: "Check names" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add ready" })).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Use private notes as names" }),
+    );
+    expect(screen.getByRole("button", { name: "Add ready" })).toBeEnabled();
+    unmount();
+    render(<TempListClient />);
+    expect(screen.getByRole("button", { name: "Add ready" })).toBeDisabled();
+    expect(localStorage.getItem("daylily-catalog:temp-review")).toBe(saved);
+  },
+);

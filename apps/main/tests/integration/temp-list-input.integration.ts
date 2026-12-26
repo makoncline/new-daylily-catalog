@@ -8,6 +8,7 @@ import { PrismaClient } from "@prisma/client";
 import { expect, test } from "./fixtures";
 import { DASHBOARD_LISTINGS_EXPORT_HEADERS } from "@/app/dashboard/listings/_lib/dashboard-listings-export";
 import { createSpreadsheetCsv } from "@/lib/catalog-importer";
+import { parseCatalogImportFile } from "@/lib/catalog-importer-file";
 
 import {
   checkPlaygroundCsv,
@@ -312,6 +313,203 @@ test("review accepts suggestions, skips duplicates and keeps unresolved names", 
   await expect(page.getByLabel("Cultivar names", { exact: true })).toHaveValue(
     "",
   );
+});
+
+test.describe("CSV imports", () => {
+  const note = "Reserve two divisions for the west display bed";
+  const csv = `Daylily,Price,Private note\nHappy Returns,8,${note}`;
+
+  async function uploadCsv(page: Page, text: string) {
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "spring.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(text),
+    });
+  }
+
+  async function downloadRow(
+    page: Page,
+    button: string,
+    reviewIncomplete = false,
+  ) {
+    const downloaded = page.waitForEvent("download");
+    await page.getByRole("button", { name: button, exact: true }).click();
+    if (reviewIncomplete) {
+      await page.getByRole("button", { name: "Download anyway" }).click();
+    }
+    const file = await downloaded;
+    const path = await file.path();
+    const name = file.suggestedFilename();
+    const rows = name.endsWith(".xlsx")
+      ? (await readExcelFile(path))[0]!.data
+      : (
+          await parseCatalogImportFile(
+            new File([await fs.readFile(path)], name),
+          )
+        ).sheets[0]!.rows;
+    expect(rows).toHaveLength(2);
+    return Object.fromEntries(
+      rows[0]!.map((header, i) => [String(header), rows[1]![i]]),
+    );
+  }
+
+  async function buildPreview(page: Page) {
+    await page.getByRole("button", { name: "Build catalog preview" }).click();
+    const preview = page.getByRole("region", { name: "Catalog listings" });
+    await expect(
+      preview.getByRole("heading", { name: "Happy Returns", exact: true }),
+    ).toBeVisible();
+    return preview;
+  }
+
+  test("Playground keeps private notes out of Daylily names", async ({
+    page,
+  }) => {
+    await page.getByRole("tab", { name: "Upload file" }).click();
+    await uploadCsv(page, csv);
+    await expect(
+      page.getByRole("combobox", { name: "Map Daylily" }),
+    ).toHaveText("Cultivar name");
+    await page.getByRole("button", { name: "Check names" }).click();
+    await page.getByRole("button", { name: "Add ready", exact: true }).click();
+    const preview = page.getByRole("region", {
+      name: "Playground catalog preview",
+    });
+    await preview.getByRole("tab", { name: "Cards" }).click();
+    await expect(
+      preview.getByRole("heading", { name: "Happy Returns", exact: true }),
+    ).toBeVisible();
+    await expect(preview).not.toContainText(note);
+    expect(await downloadRow(page, "Download spreadsheet")).toMatchObject({
+      "Cultivar name": "Happy Returns",
+      "Registered name": "Happy Returns",
+      "Private note": note,
+    });
+  });
+
+  test("Catalog Importer keeps private notes out of Daylily names", async ({
+    page,
+  }) => {
+    await page.goto("/catalog-importer");
+    await uploadCsv(page, csv);
+    await expect(
+      page.getByRole("combobox", { name: "Cultivar name" }),
+    ).toContainText("Daylily");
+    const preview = await buildPreview(page);
+    await expect(preview).not.toContainText(note);
+    await page.getByRole("button", { name: "Finish", exact: true }).click();
+    expect(
+      await downloadRow(page, "Download prepared import file"),
+    ).toMatchObject({
+      Name: "Happy Returns",
+      "Private Note": note,
+      "Daylily Catalog Cultivar Name": "Happy Returns",
+    });
+  });
+
+  test("conflicting name and private note headings require a choice in both tools", async ({
+    page,
+  }) => {
+    const source = `Spring Inventory,Daylily\nSelection,Private note\nHappy Returns,${note}`;
+    await page.getByRole("tab", { name: "Upload file" }).click();
+    await uploadCsv(page, source);
+    await expect(page.getByText(/Choose “Cultivar name”/)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Check names" }),
+    ).toBeDisabled();
+    await page.getByRole("combobox", { name: "Header row" }).click();
+    await page.getByRole("option", { name: "Row 2", exact: true }).click();
+    await expect(
+      page.getByRole("combobox", { name: "Map Selection" }),
+    ).toHaveText("Cultivar name");
+    await expect(
+      page.getByRole("combobox", { name: "Map Private note" }),
+    ).toHaveText("Private note");
+    await page.getByRole("button", { name: "Check names" }).click();
+    await page.getByRole("button", { name: "Add ready", exact: true }).click();
+    expect(await savedListings(page)).toMatchObject([
+      { name: "Happy Returns", privateNote: note },
+    ]);
+
+    await page.goto("/catalog-importer");
+    await uploadCsv(page, source);
+    await expect(page.getByText("Cultivar name is required")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Build catalog preview" }),
+    ).toBeDisabled();
+    await page.getByRole("combobox", { name: "Header row" }).click();
+    await page.getByRole("option", { name: /Selection/ }).click();
+    await expect(
+      page.getByRole("combobox", { name: "Cultivar name" }),
+    ).toContainText("Selection");
+    const preview = await buildPreview(page);
+    await expect(preview).not.toContainText(note);
+  });
+
+  test("both tools require a name column on a phone when the sheet has only prices and notes", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const missingNames = `Price,Private note\n8,${note}`;
+    await page.getByRole("tab", { name: "Upload file" }).click();
+    await uploadCsv(page, missingNames);
+    await expect(
+      page.getByRole("combobox", { name: "Map Private note" }),
+    ).toHaveText("Private note");
+    await expect(page.getByText(/Choose “Cultivar name”/)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Check names" }),
+    ).toBeDisabled();
+
+    await page.goto("/catalog-importer");
+    await uploadCsv(page, missingNames);
+    await expect(page.getByText("Cultivar name is required")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Build catalog preview" }),
+    ).toBeDisabled();
+  });
+
+  test("Catalog Importer requires review of a decimal comma price", async ({
+    page,
+  }) => {
+    await page.goto("/catalog-importer");
+    await uploadCsv(page, 'name,price\nHappy Returns,"12,50"');
+    const preview = await buildPreview(page);
+    await expect(preview).not.toContainText("$1,250.00");
+    await page.getByRole("button", { name: "Continue to issues" }).click();
+    const price = page.getByLabel("Correct price for row 2");
+    await expect(price).toHaveValue("12,50");
+    const save = page.getByRole("button", { name: "Save price for row 2" });
+    await expect(save).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "Save all", exact: true }),
+    ).toBeDisabled();
+
+    const downloads = [
+      "Download prepared import file",
+      "Download enhanced original",
+    ];
+    await page.getByRole("button", { name: "Finish", exact: true }).click();
+    for (const button of downloads) {
+      expect(await downloadRow(page, button, true)).toMatchObject({
+        Name: "Happy Returns",
+        Price: "12,50",
+      });
+    }
+
+    await page.getByRole("button", { name: "Issues 0/1" }).click();
+    await expect(price).toHaveValue("12,50");
+    await price.fill("12.50");
+    await save.click();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(preview.getByText("$12.50", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Finish", exact: true }).click();
+    for (const button of downloads) {
+      const row = await downloadRow(page, button);
+      expect(row.Name).toBe("Happy Returns");
+      expect(Number(row.Price)).toBe(12.5);
+    }
+  });
 });
 
 test("spreadsheet preserves donor rows, quantities and multiline notes through reload and download", async ({

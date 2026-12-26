@@ -26,6 +26,7 @@ import { TempListSpreadsheetInput } from "./temp-list-spreadsheet-input";
 export function TempListInput({
   disabled,
   checking = false,
+  sheetNeedsReview = false,
   remaining,
   reviewing,
   hasCatalog,
@@ -40,6 +41,7 @@ export function TempListInput({
 }: {
   disabled: boolean;
   checking?: boolean;
+  sheetNeedsReview?: boolean;
   remaining: number;
   reviewing: boolean;
   hasCatalog: boolean;
@@ -211,7 +213,7 @@ export function TempListInput({
             reviewing={reviewing}
             sheetDraft={draft.sheet}
             onSheetChange={(sheet) => onDraftChange({ sheet })}
-            onAdd={onAdd}
+            onAdd={sheetNeedsReview ? undefined : onAdd}
             onSourceChange={onSourceChange}
           />
         </TabsContent>

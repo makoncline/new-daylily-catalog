@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DashboardCatalogImporterClient } from "@/app/dashboard/imports/_components/dashboard-catalog-importer-client";
 
@@ -30,6 +30,113 @@ vi.mock(
 );
 
 describe("DashboardCatalogImporterClient", () => {
+  it.each([true, false])(
+    "checks a duplicate name and private note mapping before loading the dashboard workflow (Pro %s)",
+    async (isPro) => {
+      mocks.readDraft.mockResolvedValue({
+        mapping: { title: 0, privateNote: 0 },
+      });
+      mocks.usePro.mockReturnValue({
+        isFetching: false,
+        isLoading: false,
+        isPro,
+      });
+
+      render(<DashboardCatalogImporterClient />);
+
+      const link = await screen.findByRole("link", { name: "Review columns" });
+      expect(link).toHaveAttribute(
+        "href",
+        expect.stringContaining("/catalog-importer"),
+      );
+      expect(link.closest(".ph-no-capture.sentry-block")).not.toBeNull();
+      expect(screen.queryByText("Pro import gate")).toBeNull();
+      expect(screen.queryByText("Catalog import workflow")).toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Use private notes as names" }),
+      );
+      expect(
+        screen.getByText(isPro ? "Catalog import workflow" : "Pro import gate"),
+      ).toBeVisible();
+    },
+  );
+
+  it.each([
+    [true, false],
+    [false, false],
+    [true, true],
+    [false, true],
+  ])(
+    "checks the original private heading before dashboard actions (Pro %s, banner %s)",
+    async (isPro, banner) => {
+      mocks.readDraft.mockResolvedValue({
+        headerRowIndex: null,
+        mapping: { title: 1, privateNote: null },
+        parsedSpreadsheet: {
+          sheets: [
+            { name: "Other", rows: [["ID", "Daylily"]] },
+            {
+              name: "Sale",
+              rows: [
+                ...(banner ? [["Spring Inventory", "Daylily"]] : []),
+                [banner ? "Selection" : "Daylily", "Private note"],
+                ["Happy Returns", "Hold two for our customer"],
+              ],
+            },
+          ],
+        },
+        selectedSheetIndex: 1,
+        matchedRows: [
+          { title: "Hold two for our customer", description: "Saved edit" },
+        ],
+      });
+      mocks.usePro.mockReturnValue({
+        isFetching: false,
+        isLoading: false,
+        isPro,
+      });
+      render(<DashboardCatalogImporterClient />);
+      expect(
+        await screen.findByRole("link", { name: "Review columns" }),
+      ).toBeVisible();
+      expect(screen.queryByText("Catalog import workflow")).toBeNull();
+      expect(screen.queryByText("Pro import gate")).toBeNull();
+    },
+  );
+
+  it("waits for a free-account Pro recheck before showing column review or the Pro gate", async () => {
+    mocks.readDraft.mockResolvedValue({
+      mapping: { title: 0, privateNote: 0 },
+    });
+    mocks.usePro.mockReturnValue({
+      isFetching: true,
+      isLoading: false,
+      isPro: false,
+    });
+
+    render(<DashboardCatalogImporterClient />);
+
+    expect(await screen.findByText("Checking your import…")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Review columns" })).toBeNull();
+    expect(screen.queryByText("Pro import gate")).toBeNull();
+  });
+
+  it("does not prompt when name and private note come from separate columns", async () => {
+    mocks.readDraft.mockResolvedValue({
+      mapping: { title: 0, privateNote: 1 },
+    });
+    mocks.usePro.mockReturnValue({
+      isFetching: false,
+      isLoading: false,
+      isPro: true,
+    });
+
+    render(<DashboardCatalogImporterClient />);
+
+    expect(await screen.findByText("Catalog import workflow")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Review columns" })).toBeNull();
+  });
+
   it("shows the Pro gate instead of the import workflow for free accounts", async () => {
     mocks.readDraft.mockResolvedValue(null);
     mocks.usePro.mockReturnValue({ isLoading: false, isPro: false });

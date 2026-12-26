@@ -3,10 +3,11 @@ import {
   CATALOG_IMPORT_DRAFT_STORAGE_KEY,
   CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY,
 } from "@/config/catalog-importer";
-import type {
-  CatalogColumnMapping,
-  CatalogImportRow,
-  ParsedSpreadsheet,
+import {
+  parseCatalogPriceAmount,
+  type CatalogColumnMapping,
+  type CatalogImportRow,
+  type ParsedSpreadsheet,
 } from "@/lib/catalog-importer";
 
 export interface CatalogImporterDraft {
@@ -18,6 +19,7 @@ export interface CatalogImporterDraft {
   matchedRows: CatalogImportRow[] | null;
   matchedRowsKey: string | null;
   parsedSpreadsheet: ParsedSpreadsheet | null;
+  priceGroupingChecked?: true;
   projectId?: string;
   reviewedIssueActions?: CatalogImporterReviewedIssueAction[];
   selectedSheetIndex: number;
@@ -51,7 +53,7 @@ export interface CatalogImporterReviewedIssueAction {
 export function serializeCatalogImporterSession(
   session: CatalogImporterSession,
 ): CatalogImporterDraft {
-  return { ...session, version: 3 };
+  return { ...session, priceGroupingChecked: true, version: 3 };
 }
 
 export function createCatalogImporterProjectId() {
@@ -96,7 +98,64 @@ function normalizeManualCatalogSpreadsheet(
   return changed ? { ...spreadsheet, sheets } : spreadsheet;
 }
 
-function normalizeCatalogImporterDraft(draft: CatalogImporterDraft) {
+function reviewLegacyPrice(row: CatalogImportRow): CatalogImportRow {
+  const { price, sourcePrice } = row;
+  if (
+    price == null ||
+    row.priceWarning != null ||
+    typeof sourcePrice !== "string" ||
+    !sourcePrice.includes(",") ||
+    parseCatalogPriceAmount(sourcePrice) !== null ||
+    parseCatalogPriceAmount(sourcePrice.replaceAll(",", "")) !== price
+  ) {
+    return row;
+  }
+
+  return {
+    ...row,
+    price: null,
+    priceWarning: `The draft showed ${price}. Check the amount.`,
+  };
+}
+
+function reviewLegacyPrices(draft: CatalogImporterDraft) {
+  if (draft.priceGroupingChecked || !draft.matchedRows) return draft;
+
+  const actions = draft.reviewedIssueActions ?? [];
+  const reviewedSources = new Map(
+    actions
+      .flatMap((action) => action.previousRows)
+      .filter((row) => row.priceWarning)
+      .map((row) => [row.id, row.sourcePrice]),
+  );
+  let initialIssueCount = draft.initialIssueCount;
+  const matchedRows = draft.matchedRows.map((row) => {
+    if (reviewedSources.get(row.id) === row.sourcePrice) return row;
+    const restored = reviewLegacyPrice(row);
+    if (
+      restored !== row &&
+      initialIssueCount !== undefined &&
+      row.rowKind === "listing" &&
+      row.outputState === "included"
+    ) {
+      initialIssueCount++;
+    }
+    return restored;
+  });
+
+  return {
+    ...draft,
+    initialIssueCount,
+    matchedRows,
+    reviewedIssueActions: actions.map((action) => ({
+      ...action,
+      previousRows: action.previousRows.map(reviewLegacyPrice),
+    })),
+  };
+}
+
+function normalizeCatalogImporterDraft(saved: CatalogImporterDraft) {
+  const draft = reviewLegacyPrices(saved);
   const projectId =
     typeof draft.projectId === "string" && draft.projectId.length > 0
       ? draft.projectId

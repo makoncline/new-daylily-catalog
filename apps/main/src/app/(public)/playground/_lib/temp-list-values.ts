@@ -1,8 +1,9 @@
 import {
   cellToText,
+  detectHeaderRow,
+  parseCatalogPriceValue,
   type SpreadsheetCell,
   type SpreadsheetSheet,
-  detectHeaderRow,
 } from "@/lib/catalog-importer";
 
 export function normalizeCatalogImportName(value: string) {
@@ -48,59 +49,19 @@ export function isCatalogListingSpreadsheet(
 }
 
 export function parsePriceValue(value: SpreadsheetCell | undefined) {
-  const source = cellToText(value);
-  if (!source) {
-    return { price: null, warning: null };
-  }
-
-  const invalidPrice = {
+  const { price, warning } = parseCatalogPriceValue(value);
+  if (warning === null) return { price, warning: null };
+  return {
     price: null,
-    warning: "Use zero or a positive price.",
+    warning: warning.includes(",")
+      ? "Price is unclear. Use commas only as thousands separators."
+      : "Use zero or a positive price.",
   };
-  if (typeof value === "number") {
-    return Number.isFinite(value) && value >= 0
-      ? { price: value, warning: null }
-      : invalidPrice;
-  }
-
-  if (
-    ["-", "—", "n/a", "na", "nfs", "not for sale", "sold"].includes(
-      source.toLowerCase(),
-    )
-  ) {
-    return { price: null, warning: null };
-  }
-
-  const amount = source.replace(/^\$/, "").trim();
-  if (amount.includes(",")) {
-    if (!/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(amount)) {
-      return {
-        price: null,
-        warning: "Price is unclear. Use commas only as thousands separators.",
-      };
-    }
-  } else if (!/^\d+(?:\.\d+)?$/.test(amount)) {
-    return invalidPrice;
-  }
-
-  const price = Number(amount.replaceAll(",", ""));
-  return Number.isFinite(price) ? { price, warning: null } : invalidPrice;
 }
 
-export function detectTempHeader(rows: SpreadsheetCell[][]) {
-  const header = detectHeaderRow(rows);
-  if (header !== null) return header;
-  const title = rows
-    .slice(0, 12)
-    .findIndex((row) =>
-      row.some((cell) =>
-        /^(cultivar name|cultivar|variety|name|title)$/i.test(cellToText(cell)),
-      ),
-    );
-  return title < 0 ? null : title;
-}
+export { detectHeaderRow as detectTempHeader };
 
 export function countTempSheetRows(sheet: SpreadsheetSheet) {
-  const header = detectTempHeader(sheet.rows);
+  const header = detectHeaderRow(sheet.rows);
   return sheet.rows.length - (header === null ? 0 : header + 1);
 }

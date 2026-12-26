@@ -20,6 +20,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { usePrivateColumnReview } from "@/hooks/use-private-column-review";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -167,6 +168,11 @@ export function TempListClient() {
     subscribeToTempReview,
     getTempReviewSnapshot,
     getTempReviewServerSnapshot,
+  );
+  const columnReview = usePrivateColumnReview(
+    draft.sheet?.mapping,
+    draft.sheet?.workbook.sheets[draft.sheet.index],
+    draft.sheet?.header,
   );
   const { review, issues: reviewIssues } = draft;
   function setReview(
@@ -658,7 +664,8 @@ export function TempListClient() {
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
-        {reviewSummary && (
+        {columnReview}
+        {reviewSummary && !columnReview && (
           <div className="flex items-center justify-between gap-3">
             <p className="text-muted-foreground min-w-0 text-sm" role="status">
               {reviewSummary}
@@ -675,9 +682,10 @@ export function TempListClient() {
         )}
         <div
           id="playground-input"
-          hidden={Boolean(reviewSummary) && !inputOpen}
+          hidden={Boolean(reviewSummary) && !inputOpen && !columnReview}
         >
           <TempListInput
+            sheetNeedsReview={Boolean(columnReview)}
             onSourceChange={clearReview}
             disabled={!ready || !reviewReady || busy || writeBlocked}
             remaining={remainingCapacity}
@@ -742,7 +750,7 @@ export function TempListClient() {
             onRemove={(id) =>
               setReview(review.filter(({ listing }) => listing.id !== id))
             }
-            disabled={busy || writeBlocked}
+            disabled={busy || writeBlocked || Boolean(columnReview)}
             remaining={remainingCapacity}
             onEditName={(id, draftName) =>
               setReview((rows) =>

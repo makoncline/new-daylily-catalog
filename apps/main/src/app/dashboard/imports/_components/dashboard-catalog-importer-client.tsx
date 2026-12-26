@@ -2,6 +2,8 @@
 
 import { PrivateCatalog } from "@/components/private-catalog";
 import { useCallback, useRef, useState } from "react";
+import Link from "next/link";
+import { usePrivateColumnReview } from "@/hooks/use-private-column-review";
 import { Spinner } from "@/components/ui/spinner";
 import {
   readCatalogImporterDraft,
@@ -9,6 +11,7 @@ import {
 } from "@/lib/catalog-importer-draft";
 import { usePro } from "@/hooks/use-pro";
 import { DashboardCatalogImporter } from "./dashboard-catalog-importer";
+import { IMPORT_BUILDER_HREF } from "./dashboard-import-config";
 import { DashboardImportProGate } from "./dashboard-import-pro-gate";
 
 export function DashboardCatalogImporterClient() {
@@ -17,6 +20,11 @@ export function DashboardCatalogImporterClient() {
   const [initialDraft, setInitialDraft] = useState<
     CatalogImporterDraft | null | undefined
   >(undefined);
+  const columnReview = usePrivateColumnReview(
+    initialDraft?.mapping,
+    initialDraft?.parsedSpreadsheet?.sheets[initialDraft.selectedSheetIndex],
+    initialDraft?.headerRowIndex,
+  );
   const loadDraft = useCallback((node: HTMLDivElement | null) => {
     if (!node || startedLoading.current) return;
 
@@ -43,6 +51,13 @@ export function DashboardCatalogImporterClient() {
           <Spinner />
           Checking your import…
         </p>
+      ) : columnReview ? (
+        <div className="space-y-3">
+          {columnReview}
+          <Link className="underline" href={IMPORT_BUILDER_HREF}>
+            Review columns
+          </Link>
+        </div>
       ) : !isPro ? (
         <DashboardImportProGate initialDraft={initialDraft} />
       ) : (
