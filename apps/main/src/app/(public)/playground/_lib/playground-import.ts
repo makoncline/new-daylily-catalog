@@ -142,7 +142,7 @@ export function createPlaygroundImportDraft({
   });
 }
 
-export function canResumePlaygroundImport(
+function canResumePlaygroundImport(
   previous: CatalogImporterDraft,
   next: CatalogImporterDraft,
 ) {
@@ -174,7 +174,7 @@ export function canResumePlaygroundImport(
   );
 }
 
-export async function resolvePlaygroundDestination(
+async function resolvePlaygroundDestination(
   intent: PlaygroundHandoffIntent,
   projectId?: string,
 ) {

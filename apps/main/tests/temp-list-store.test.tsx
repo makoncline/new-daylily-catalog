@@ -67,6 +67,24 @@ describe("temp list browser store", () => {
     expect(second.result.current.listings).toEqual([]);
   });
 
+  it("rechecks blocked storage on request and keeps snapshots stable between retries", () => {
+    const stored = createTempListing("Recovered");
+    localStorage.setItem(TEMP_LIST_STORAGE_KEY, JSON.stringify([stored]));
+    const blocked = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(() => {
+        throw new DOMException("Blocked", "SecurityError");
+      });
+    const view = renderHook(useSnapshot);
+    expect(view.result.current.writeBlocked).toBe(true);
+    blocked.mockRestore();
+    expect(store.getTempListSnapshot()).toBe(view.result.current);
+    act(() => store.retryBlockedTempListRead());
+    expect(view.result.current.writeBlocked).toBe(false);
+    expect(view.result.current.listings).toEqual([stored]);
+    expect(store.getTempListSnapshot()).toBe(view.result.current);
+  });
+
   it("keeps unsaved rows without overwriting a save from another tab", () => {
     const view = renderHook(useSnapshot);
     const draft = createTempListing("Garden seedling");
@@ -83,6 +101,9 @@ describe("temp list browser store", () => {
     expect(store.getTempListSnapshot()).toBe(view.result.current);
 
     write.mockRestore();
+    const unsaved = view.result.current;
+    act(() => store.retryBlockedTempListRead());
+    expect(view.result.current).toBe(unsaved);
     const otherRow = createTempListing("Other tab seedling");
     act(() => {
       const other = JSON.stringify([otherRow]);

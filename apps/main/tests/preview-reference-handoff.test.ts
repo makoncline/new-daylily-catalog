@@ -1,10 +1,12 @@
 import "fake-indexeddb/auto";
 import { del, get, set } from "idb-keyval";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
-import { preparePreviewCopy } from "@/app/catalog-importer/preview/handoff";
+import { openSharedCatalog } from "@/app/catalog-importer/preview/handoff";
 import type { PreviewCatalog } from "@/app/catalog-importer/preview/types";
 import {
   createTempListing,
+  matchTempListings,
+  toTempPreviewRow,
   TEMP_LIST_STORAGE_KEY,
 } from "@/app/(public)/playground/_lib/temp-list";
 import {
@@ -16,7 +18,10 @@ import {
   getCatalogImportRowDisposition,
   prepareCatalogImportListing,
 } from "@/lib/catalog-importer";
-import { readCatalogImporterDraft } from "@/lib/catalog-importer-draft";
+import {
+  preparePlaygroundHandoff,
+  selectPlaygroundListingsForImport,
+} from "@/app/(public)/playground/_lib/playground-import";
 
 function row(name: string, index: number, reviewed = true) {
   return {
@@ -90,7 +95,7 @@ afterEach(() => {
 });
 
 it("saves only verified IDs in Playground and sends no names or photo URLs", async () => {
-  await preparePreviewCopy(catalog, "edit");
+  await openSharedCatalog(catalog);
   expect(lookup).toHaveBeenCalledOnce();
   const [path, init] = lookup.mock.calls[0]!;
   expect(path).toBe("/api/v1/cultivars/match");
@@ -103,13 +108,28 @@ it("saves only verified IDs in Playground and sends no names or photo URLs", asy
     getTempListSnapshot().listings.map((r) => r.cultivarReferenceId),
   ).toEqual(["cr-ahs-1", null, null, null, null]);
   expect(localStorage.getItem(TEMP_LIST_STORAGE_KEY)).not.toContain("https:");
-  await preparePreviewCopy(catalog, "edit");
+  await openSharedCatalog(catalog);
   expect(lookup).toHaveBeenCalledOnce();
 });
 
-it("keeps source terms on upgrade and resumes the same edited import without another lookup", async () => {
-  const first = await preparePreviewCopy(catalog, "upgrade");
-  const draft = (await readCatalogImporterDraft())!;
+async function continueFromPlayground() {
+  const { listings } = getTempListSnapshot();
+  const details = await matchTempListings(listings, { preserveLinks: true });
+  const selection = selectPlaygroundListingsForImport(
+    listings.map((listing, i) =>
+      toTempPreviewRow(listing, details[i]!.exactMatch),
+    ),
+  );
+  return preparePlaygroundHandoff(selection, "continue");
+}
+
+it("keeps source terms and registry images through the native Continue action", async () => {
+  await openSharedCatalog(catalog);
+  lookup.mockResolvedValueOnce(
+    Response.json({ results: [candidate(1, "Amber Trial")] }),
+  );
+  const { status, draft } = await continueFromPlayground();
+  expect(status).toBe("ready");
   expect(draft.matchedRows?.map(prepareCatalogImportListing)).toMatchObject([
     {
       title: "AMBER TRIAL",
@@ -126,43 +146,6 @@ it("keeps source terms on upgrade and resumes the same edited import without ano
     "https://registry.invalid/image",
   );
   expect(JSON.stringify(draft)).not.toContain("preview.invalid");
-  const edited = { ...draft, importListTitle: "My saved changes" };
-  await set(key, edited);
-  lookup.mockRejectedValue(new Error("offline"));
-  expect(await preparePreviewCopy(catalog, "upgrade")).toEqual(first);
-  expect(await get(key)).toEqual(edited);
-  expect(lookup).toHaveBeenCalledOnce();
-});
-
-it("keeps an offline free copy unlinked even when the registry returns", async () => {
-  lookup.mockRejectedValueOnce(new Error("offline"));
-  await preparePreviewCopy(catalog, "edit");
-  await preparePreviewCopy(catalog, "upgrade");
-  expect(lookup).toHaveBeenCalledOnce();
-  expect(
-    (await readCatalogImporterDraft())?.matchedRows?.every((r) => !r.match),
-  ).toBe(true);
-});
-
-it("preserves existing links when a recheck fails and permits retry", async () => {
-  await preparePreviewCopy(catalog, "edit");
-  const saved = localStorage.getItem(TEMP_LIST_STORAGE_KEY);
-  lookup.mockResolvedValueOnce(
-    Response.json({ results: [candidate(1, "Changed")] }),
-  );
-  await expect(preparePreviewCopy(catalog, "upgrade")).rejects.toMatchObject({
-    reason: "conflict",
-  });
-  expect(localStorage.getItem(TEMP_LIST_STORAGE_KEY)).toBe(saved);
-  expect(await get(key)).toBeUndefined();
-  lookup.mockResolvedValueOnce(
-    Response.json({ results: [candidate(1, "Amber Trial")] }),
-  );
-  await preparePreviewCopy(catalog, "upgrade");
-  expect(
-    (await readCatalogImporterDraft())?.matchedRows?.[0]?.match
-      ?.cultivarReferenceId,
-  ).toBe("cr-ahs-1");
 });
 
 it("keeps duplicate names together for review and rejects repeated IDs", async () => {
@@ -172,87 +155,103 @@ it("keeps duplicate names together for review and rejects repeated IDs", async (
     row("Second", 3),
     row("Third", 3),
   ];
-  await preparePreviewCopy({ ...catalog, rows }, "upgrade");
+  await openSharedCatalog({ ...catalog, rows });
+  const { draft } = await continueFromPlayground();
   expect(lookup).not.toHaveBeenCalled();
-  const saved = (await readCatalogImporterDraft())!.matchedRows!;
-  expect(saved.every((r) => !r.match)).toBe(true);
-  expect(getCatalogImportRowDisposition(saved[1]!)).toBe("issue");
+  expect(draft.matchedRows!.every((r) => !r.match)).toBe(true);
+  expect(getCatalogImportRowDisposition(draft.matchedRows![1]!)).toBe("issue");
 });
 
-it("retains completed batches and every seller row when the next batch times out", async () => {
+it("retries the entire catalog after a timeout without saving partially linked rows", async () => {
   const rows = Array.from({ length: 274 }, (_, i) =>
     row("Trial " + i, i, i < 269),
   );
   const controller = new AbortController();
-  const timeout = vi
-    .spyOn(AbortSignal, "timeout")
-    .mockReturnValue(controller.signal);
+  const first = () =>
+    Response.json({
+      results: rows.slice(0, 250).map(({ name }, i) => candidate(i, name)),
+    });
   lookup
-    .mockResolvedValueOnce(
-      Response.json({
-        results: rows.slice(0, 250).map(({ name }, i) => candidate(i, name)),
-      }),
-    )
+    .mockResolvedValueOnce(first())
     .mockImplementationOnce(async (_url, init) => {
-      controller.abort(new DOMException("Deadline reached", "TimeoutError"));
+      controller.abort();
       init?.signal?.throwIfAborted();
       return mixed();
     });
-  await preparePreviewCopy({ ...catalog, rows }, "upgrade");
-  expect(lookup).toHaveBeenCalledTimes(2);
-  expect(timeout).toHaveBeenCalledExactlyOnceWith(4000);
-  expect(
-    lookup.mock.calls.every(([, init]) => init?.signal === controller.signal),
-  ).toBe(true);
+  await expect(
+    openSharedCatalog({ ...catalog, rows }, undefined, controller.signal),
+  ).rejects.toMatchObject({ reason: "network" });
+  expect(localStorage.getItem(TEMP_LIST_STORAGE_KEY)).toBeNull();
   expect(
     lookup.mock.calls.map(([, init]) => requestBody(init).names.length),
   ).toEqual([250, 19]);
-  const saved = (await readCatalogImporterDraft())!.matchedRows!;
+  lookup.mockResolvedValueOnce(first()).mockResolvedValueOnce(
+    Response.json({
+      results: rows
+        .slice(250, 269)
+        .map(({ name }, i) => candidate(i + 250, name)),
+    }),
+  );
+  await openSharedCatalog({ ...catalog, rows });
+  const saved = getTempListSnapshot().listings;
   expect(saved).toHaveLength(274);
-  expect(saved.filter((r) => r.match)).toHaveLength(250);
-  expect(saved[273]?.title).toBe("Trial 273");
+  expect(saved.filter((r) => r.cultivarReferenceId)).toHaveLength(269);
+  expect(saved[273]?.name).toBe("Trial 273");
 });
 
-it.each(["edit", "upgrade"] as const)(
-  "keeps another tab's list during %s",
-  async (intent) => {
-    const other = [createTempListing("Other list")];
-    lookup.mockImplementationOnce(async () => {
-      writeTempList(other);
-      return mixed();
-    });
-    await expect(preparePreviewCopy(catalog, intent)).rejects.toMatchObject({
-      reason: "conflict",
-    });
-    expect(getTempListSnapshot().listings).toEqual(other);
-    expect(await get(key)).toBeUndefined();
-  },
-);
+it("retains the current list if a requested replacement cannot verify all IDs", async () => {
+  const original = [createTempListing("Original")];
+  writeTempList(original);
+  const pending = (await openSharedCatalog(catalog))!;
+  expect(lookup).not.toHaveBeenCalled();
+  lookup.mockRejectedValueOnce(new Error("offline"));
+  await expect(pending.replace()).rejects.toMatchObject({ reason: "network" });
+  lookup.mockResolvedValueOnce(Response.json({ results: [] }));
+  await expect(pending.replace()).rejects.toMatchObject({ reason: "network" });
+  expect(getTempListSnapshot().listings).toEqual(original);
+  await pending.replace();
+  expect(getTempListSnapshot().listings[0]?.cultivarReferenceId).toBe(
+    "cr-ahs-1",
+  );
+});
 
-it("keeps a new import that appears while the registry responds", async () => {
+it("keeps another tab's changes while waiting on matching", async () => {
+  const other = [createTempListing("Other list")];
+  lookup.mockImplementationOnce(async () => {
+    writeTempList(other);
+    return mixed();
+  });
+  await expect(openSharedCatalog(catalog)).rejects.toMatchObject({
+    reason: "changed",
+  });
+  expect(getTempListSnapshot().listings).toEqual(other);
+  expect(await get(key)).toBeUndefined();
+});
+
+it("checks for new unfinished input without relying on storage events", async () => {
   const incoming = { version: 3, projectId: "other" };
   lookup.mockImplementationOnce(async () => {
     await set(key, incoming);
-    throw new Error("Offline");
+    localStorage.setItem("daylily-catalog:temp-review", "new batch");
+    return mixed();
   });
-  await expect(preparePreviewCopy(catalog, "upgrade")).rejects.toMatchObject({
-    reason: "conflict",
+  await expect(openSharedCatalog(catalog)).rejects.toMatchObject({
+    reason: "pending",
   });
   expect(await get(key)).toEqual(incoming);
   expect(localStorage.getItem(TEMP_LIST_STORAGE_KEY)).toBeNull();
 });
 
-it("preserves a seller's new link and stops before checking the original ID", async () => {
-  await preparePreviewCopy(catalog, "edit");
-  const changed = getTempListSnapshot().listings.map((entry, i) =>
-    i === 0 ? { ...entry, cultivarReferenceId: "cr-ahs-99" } : entry,
-  );
-  writeTempList(changed);
-  await preparePreviewCopy(catalog, "edit");
-  await expect(preparePreviewCopy(catalog, "upgrade")).rejects.toMatchObject({
-    reason: "conflict",
-  });
-  expect(getTempListSnapshot().listings).toEqual(changed);
+it("preserves a new link or a deliberate unlink without another lookup", async () => {
+  await openSharedCatalog(catalog);
+  for (const id of ["cr-ahs-99", null]) {
+    const changed = getTempListSnapshot().listings.map((entry, i) =>
+      i === 0 ? { ...entry, cultivarReferenceId: id } : entry,
+    );
+    writeTempList(changed);
+    expect(await openSharedCatalog(catalog)).toBeNull();
+    expect(getTempListSnapshot().listings).toEqual(changed);
+  }
   expect(lookup).toHaveBeenCalledOnce();
   expect(await get(key)).toBeUndefined();
 });

@@ -1,9 +1,22 @@
 "use client";
 
-import { TEMP_TEXT_CARD_COLORS, type TempPreviewRow } from "./temp-list";
+import {
+  createTempListSpreadsheet,
+  TEMP_TEXT_CARD_COLORS,
+  type TempPreviewRow,
+} from "./temp-list";
+import { downloadCatalogImportFile } from "@/lib/catalog-importer-file";
 import { getCultivarShareImagePath } from "@/lib/social-card";
 import { toCultivarRouteSegment } from "@/lib/utils/cultivar-utils";
 import { formatPrice } from "@/lib/utils";
+
+export function downloadTempListSpreadsheet(rows: TempPreviewRow[]) {
+  const spreadsheet = createTempListSpreadsheet(rows);
+  return downloadCatalogImportFile({
+    fileName: spreadsheet.fileName,
+    spreadsheet,
+  });
+}
 
 export async function generateTempCatalogPdf({
   rows,

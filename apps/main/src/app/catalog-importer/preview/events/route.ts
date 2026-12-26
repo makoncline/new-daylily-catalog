@@ -5,6 +5,7 @@ export async function POST(request: Request) {
   const headers = request.headers;
   const size = Number(headers.get("content-length"));
   if (
+    new URL(request.url).search ||
     headers.get("sec-fetch-site") !== "same-origin" ||
     headers.get("content-type") !== "application/json" ||
     !Number.isInteger(size) ||
@@ -17,9 +18,8 @@ export async function POST(request: Request) {
     headers.get("dnt") === "1" ||
     headers.get("sec-gpc") === "1" ||
     headers.has("next-router-prefetch") ||
-    /prefetch|prerender/i.test(
-      headers.get("sec-purpose") ?? headers.get("purpose") ?? "",
-    ) ||
+    /prefetch|prerender/i.test(headers.get("sec-purpose") ?? "") ||
+    /prefetch|prerender/i.test(headers.get("purpose") ?? "") ||
     /bot|crawler|spider|headless|preview/i.test(headers.get("user-agent") ?? "")
   )
     return new Response(null, { status: 204 });
