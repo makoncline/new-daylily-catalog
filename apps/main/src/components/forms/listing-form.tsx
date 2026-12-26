@@ -49,6 +49,7 @@ function ListingEditor({ resource, ...props }: ListingEditorProps) {
     handleUpdateLists,
     markNeedsParentCommit,
     handleCultivarMutation,
+    setPriceFocused,
     hasRemoteChange,
     discardDraftAndLoadLatest,
     isDeleteDialogOpen,
@@ -86,7 +87,11 @@ function ListingEditor({ resource, ...props }: ListingEditorProps) {
             listingId={props.listingId}
             onMutationSuccess={markNeedsParentCommit}
           />
-          <ListingDetailsFields form={form} disabled={isBusy} />
+          <ListingDetailsFields
+            form={form}
+            disabled={isBusy}
+            onPriceFocusChange={setPriceFocused}
+          />
           <ListingListsSection
             disabled={isBusy}
             selectedListIds={selectedListIds}

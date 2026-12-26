@@ -2,11 +2,9 @@
 
 import { useCallback, useEffect, useState, type RefObject } from "react";
 import { toast } from "sonner";
-import {
-  listingFormSchema,
-  transformNullToUndefined,
-  type ListingFormData,
-} from "@/types/schemas/listing";
+import { z } from "zod";
+import { parseCatalogPriceAmount } from "@/lib/catalog-importer";
+import { listingFormSchema } from "@/types/schemas/listing";
 import { useManagedFormSave } from "@/hooks/use-managed-form-save";
 import { useFormCommit } from "@/hooks/use-form-commit";
 import { useZodForm } from "@/hooks/use-zod-form";
@@ -41,16 +39,65 @@ export interface ListingFormHandle {
   hasPendingChanges: () => boolean;
 }
 
-function toFormValues(listing: ListingCollectionItem): ListingFormData {
-  const normalizedStatus =
-    listing.status === STATUS.HIDDEN ? STATUS.HIDDEN : null;
-
-  return transformNullToUndefined(
-    listingFormSchema.parse({
-      ...listing,
-      status: normalizedStatus,
+// Keep the typed text until save so intermediate edits such as "12." survive.
+const listingEditorSchema = listingFormSchema.extend({
+  price: listingFormSchema.shape.price
+    .or(z.string())
+    .transform((value, ctx) => {
+      if (typeof value !== "string") return value;
+      if (value === "") return null;
+      const amount = parseCatalogPriceAmount(value);
+      const [, fraction = ""] = value.trim().split(".");
+      if (
+        amount === null ||
+        !Number.isSafeInteger(Math.round(amount * 100)) ||
+        !amount.toFixed(2).endsWith(`.${fraction.padEnd(2, "0")}`)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Enter a price like 12 or 12.50, or leave it blank.",
+        });
+        return z.NEVER;
+      }
+      return amount;
     }),
-  )!;
+});
+
+export type ListingEditorData = z.input<typeof listingEditorSchema>;
+
+function toFormValues(
+  listing: ListingCollectionItem,
+  draftPrice?: ListingEditorData["price"],
+): ListingEditorData {
+  // Reset controlled fields with explicit nulls. Undefined can revive an old default.
+  const values: ListingEditorData = listingFormSchema.parse({
+    ...listing,
+    status: listing.status === STATUS.HIDDEN ? STATUS.HIDDEN : null,
+  });
+  // Compare equal amounts in the draft’s format. Keep partial input distinct.
+  if (typeof draftPrice === "string") {
+    const parsed = listingEditorSchema.shape.price.safeParse(draftPrice);
+    if (parsed.success && parsed.data === values.price)
+      values.price = draftPrice;
+  }
+  return values;
+}
+
+function listingUpdate(
+  draft: ListingEditorData,
+  previous: ListingCollectionItem,
+) {
+  const data = listingEditorSchema.parse(draft);
+  const saved = toFormValues(previous);
+  for (const key of [
+    "price",
+    "description",
+    "privateNote",
+    "status",
+  ] as const) {
+    if (data[key] === null && saved[key] === null) data[key] = undefined;
+  }
+  return data;
 }
 
 export function useListingFormController({
@@ -79,7 +126,7 @@ export function useListingFormController({
   } = useDashboardDb();
   const [isSaving, setIsSaving] = useState(false);
   const form = useZodForm({
-    schema: listingFormSchema,
+    schema: listingEditorSchema,
     defaultValues: toFormValues(listing),
   });
   const {
@@ -93,7 +140,11 @@ export function useListingFormController({
     reset,
     rebase,
     saveFields,
-  } = useFormCommit(form, listing, toFormValues);
+  } = useFormCommit(form, listing, (row) =>
+    toFormValues(row, form.getValues("price")),
+  );
+  // Equivalent price text can change the Save button without changing dirtyFields.
+  form.watch("price");
   const { dirtyFields } = form.formState;
   const {
     isDialogOpen: isDeleteDialogOpen,
@@ -124,13 +175,61 @@ export function useListingFormController({
   }, [openDeleteOnMount, openDeleteDialog]);
   const isBusy = isSaving || isDeletePending;
 
+  const [priceFocused, setPriceFocused] = useState(false);
+  const [cultivarUpdate, setCultivarUpdate] =
+    useState<ListingCollectionItem | null>(null);
   const handleCultivarMutation = useCallback(
     (updated: ListingCollectionItem) => {
-      rebase(updated);
+      setCultivarUpdate(updated);
       markNeedsParentCommit();
     },
-    [rebase, markNeedsParentCommit],
+    [markNeedsParentCommit],
   );
+
+  const applyRefresh = useCallback(
+    (editingPrice: boolean) => {
+      if (isSaving || hasRemoteChange) return;
+      const latest =
+        cultivarUpdate?.id === listing.id &&
+        new Date(cultivarUpdate.updatedAt) > new Date(listing.updatedAt)
+          ? cultivarUpdate
+          : listing;
+      const saved = committed.current;
+      if (new Date(latest.updatedAt) <= new Date(saved.updatedAt)) return;
+      // A keystroke can temporarily match either price. Keep the original version until blur or Save.
+      if (editingPrice && latest.price !== saved.price) {
+        const draft = listingEditorSchema.shape.price.safeParse(
+          form.getValues("price"),
+        );
+        if (
+          !draft.success ||
+          (draft.data !== saved.price && draft.data !== latest.price)
+        )
+          setHasRemoteChange(true);
+        return;
+      }
+      const hadEdits = hasFieldChanges();
+      rebase(latest);
+      // A matching refresh advances the version without changing any inputs.
+      if (hadEdits && !hasFieldChanges())
+        form.reset(form.getValues(), { keepIsValid: true });
+    },
+    [
+      committed,
+      cultivarUpdate,
+      form,
+      hasFieldChanges,
+      hasRemoteChange,
+      isSaving,
+      listing,
+      rebase,
+      setHasRemoteChange,
+    ],
+  );
+
+  useEffect(() => {
+    applyRefresh(priceFocused);
+  }, [applyRefresh, priceFocused]);
 
   const { saveChanges } = useManagedFormSave<
     ListingFormSaveReason,
@@ -140,12 +239,15 @@ export function useListingFormController({
     hasPendingChanges,
     save: useCallback(
       async (reason: ListingFormSaveReason): Promise<boolean> => {
+        // Enter can submit without blurring the input.
+        if (reason === "manual" && priceFocused) applyRefresh(false);
         const values = form.getValues();
         const hasFields = hasFieldChanges();
+        if (hasRemoteChange && !hasFields) return false;
         if (hasFields) {
           const valid =
             reason === "navigate"
-              ? listingFormSchema.safeParse(values).success
+              ? listingEditorSchema.safeParse(values).success
               : await form.trigger(undefined, { shouldFocus: true });
           if (!valid) return false;
         }
@@ -159,7 +261,11 @@ export function useListingFormController({
           const complete = await saveFields(
             listing,
             (data, expectedUpdatedAt) =>
-              updateListing({ id: listing.id, expectedUpdatedAt, data }),
+              updateListing({
+                id: listing.id,
+                expectedUpdatedAt,
+                data: listingUpdate(data, committed.current),
+              }),
           );
           if (!complete) return false;
           if (hasFields || reason === "manual") toast.success("Changes saved");
@@ -188,10 +294,14 @@ export function useListingFormController({
         }
       },
       [
+        applyRefresh,
+        priceFocused,
         updateListing,
+        committed,
         form,
         listing,
         hasFieldChanges,
+        hasRemoteChange,
         onSave,
         setHasRemoteChange,
         saveFields,
@@ -214,12 +324,6 @@ export function useListingFormController({
     needsParentCommit,
     onPendingChangesChange,
   ]);
-
-  useEffect(() => {
-    if (isSaving) return;
-    if (new Date(listing.updatedAt) > new Date(committed.current.updatedAt))
-      rebase(listing);
-  }, [committed, isSaving, listing, rebase]);
 
   const discardDraftAndLoadLatest = useCallback(async () => {
     setIsSaving(true);
@@ -281,6 +385,7 @@ export function useListingFormController({
     isDeleteDialogOpen,
     markNeedsParentCommit,
     handleCultivarMutation,
+    setPriceFocused,
     hasRemoteChange,
     discardDraftAndLoadLatest,
     onSubmit,

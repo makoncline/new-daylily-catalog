@@ -63,6 +63,44 @@ test("seller creates, edits, and reloads a listing through the app", async ({
   );
 });
 
+test("seller types cents on a new listing and edits only its description", async ({
+  page,
+  dashboardListings,
+  createListingDialog,
+  editListingDialog,
+}) => {
+  const title = "Decimal Bloom";
+  await dashboardListings.goto();
+  await dashboardListings.isReady();
+  await dashboardListings.createListingButton.click();
+  await createListingDialog.changeTitle(title);
+  await createListingDialog.createListing();
+  await editListingDialog.isReady();
+  await editListingDialog.priceInput.pressSequentially("12.50");
+  await expect(editListingDialog.priceInput).toHaveValue("12.50");
+  await editListingDialog.clickSaveChanges();
+  await expect(editListingDialog.dialog).toBeHidden();
+
+  await page.goto(`/dashboard/listings?query=${encodeURIComponent(title)}`);
+  await dashboardListings.isReady();
+  await expect(dashboardListings.listingRow(title)).toBeVisible();
+  await dashboardListings.openFirstVisibleRowEdit();
+  await editListingDialog.isReady();
+  await editListingDialog.fillDescription("Double fan");
+  await editListingDialog.clickSaveChanges();
+  await expect(editListingDialog.dialog).toBeHidden();
+  await withTempE2EDb(
+    async (db) => {
+      expect(
+        await db.listing.findFirstOrThrow({
+          where: { userId: "integration-user", title },
+        }),
+      ).toMatchObject({ price: 12.5, description: "Double fan" });
+    },
+    { clearFirst: false },
+  );
+});
+
 test("seller cannot persist a listing without a name", async ({
   page,
   dashboardListings,

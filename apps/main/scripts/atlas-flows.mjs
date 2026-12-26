@@ -1519,6 +1519,8 @@ export const ATLAS_FLOWS = [
         "Deleting an owned listing removes its Image and ImageAsset database records in the same transaction. Keep other listings' image records and retain stored image files.",
         "Enforce the same non-Pro create cap for dashboard, member API, and MCP callers. Reuse the confirmed tier within each remote request.",
         "Validate before save and keep the form open when save fails.",
+        "Paste one price into the current selection. Keep remote clears and equivalent amounts on refresh. Keep the original version while editing a price that changed elsewhere, even when a keystroke matches either price. Keep a conflicting draft and its original version through edits and refreshes until discard.",
+        "Preserve imported prices. Accept whole dollars and cents, keep zero distinct from a blank price, and block invalid amounts before saving.",
         "Save listing fields through the editor; write media and membership changes at once and mark the parent for commit.",
         "Keep drafts after rejected saves and canceled browser history changes.",
         "Confirm saved values after a new page load.",
