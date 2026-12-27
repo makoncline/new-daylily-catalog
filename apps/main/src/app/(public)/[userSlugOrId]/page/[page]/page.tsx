@@ -10,6 +10,7 @@ export const dynamic = "force-dynamic";
 export const dynamicParams = true;
 
 interface ProfilePaginatedPageProps {
+  searchParams?: Promise<{ live?: string | string[] }>;
   params: Promise<{
     userSlugOrId: string;
     page: string;
@@ -30,6 +31,7 @@ export async function generateMetadata({
 
 export default async function ProfilePaginatedPage({
   params,
+  searchParams,
 }: ProfilePaginatedPageProps) {
   const { userSlugOrId, page } = await params;
   const parsedPage = parsePositiveInteger(page, 1);
@@ -38,6 +40,7 @@ export default async function ProfilePaginatedPage({
     notFound();
   }
   return renderPublicProfilePage({
+    live: (await searchParams)?.live === "1",
     requestedPage: parsedPage,
     userSlugOrId,
   });

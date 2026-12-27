@@ -1,9 +1,13 @@
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { createTRPCRouter, protectedProcedure } from "@/server/api/trpc";
+import {
+  catalogWriteProcedure,
+  createTRPCRouter,
+  protectedProcedure,
+} from "@/server/api/trpc";
 import { profileFormSchema, slugSchema } from "@/types/schemas/profile";
-import { isValidSlug } from "@/lib/utils/slugify";
+import { isValidProfileSlug } from "@/lib/utils/slugify";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   parseAndSanitizeEditorJsContent,
@@ -42,31 +46,6 @@ function nextUpdatedAt(expectedUpdatedAt: Date) {
   return new Date(Math.max(Date.now(), expectedUpdatedAt.getTime() + 1));
 }
 
-const reservedProfileSlugs = new Set([
-  "_next",
-  "auth-error",
-  "catalog",
-  "catalog-importer",
-  "catalogs",
-  "cultivar",
-  "dashboard",
-  "daylily-database-software",
-  "kitchen-sink",
-  "onboarding",
-  "privacy",
-  "playground",
-  "sell-daylilies-online",
-  "sign-in",
-  "sign-up",
-  "start-membership",
-  "start-onboarding",
-  "subscribe",
-  "support",
-  "temp-list",
-  "terms",
-  "users",
-]);
-
 async function checkSlugAvailability(
   db: PrismaClient,
   slug: string | null,
@@ -77,10 +56,7 @@ async function checkSlugAvailability(
   }
 
   const normalizedSlug = slug.toLowerCase();
-  if (
-    !isValidSlug(normalizedSlug) ||
-    reservedProfileSlugs.has(normalizedSlug)
-  ) {
+  if (!isValidProfileSlug(normalizedSlug)) {
     return false;
   }
 
@@ -137,7 +113,7 @@ export const dashboardDbUserProfileRouter = createTRPCRouter({
       return { available };
     }),
 
-  update: protectedProcedure
+  update: catalogWriteProcedure
     .input(
       z.object({
         expectedUpdatedAt: z.iso.datetime().nullable(),
@@ -225,7 +201,7 @@ export const dashboardDbUserProfileRouter = createTRPCRouter({
       });
     }),
 
-  updateBasic: protectedProcedure
+  updateBasic: catalogWriteProcedure
     .input(
       z.object({
         expectedUpdatedAt: z.iso.datetime().nullable(),

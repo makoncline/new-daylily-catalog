@@ -1,13 +1,18 @@
 "use client";
 
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Flower2, Plus } from "lucide-react";
+import { Flower2 } from "lucide-react";
 import { OptimizedImage } from "@/components/optimized-image";
 import { Button } from "@/components/ui/button";
-import { getCultivarImage } from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
+import {
+  getCandidateMeta,
+  getCultivarImage,
+} from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
 import type { CultivarMatchCandidate } from "@/lib/catalog-importer";
 import { requestCultivarMatches } from "@/lib/catalog-importer-match-client";
 import { getQueryClient } from "@/trpc/query-client";
+import { getTempMeasurements } from "../_lib/temp-list";
 
 const names = [
   "Strawberry Candy",
@@ -16,13 +21,18 @@ const names = [
   "Ruby Spider",
 ];
 
+function revealPreview(node: HTMLDivElement | null) {
+  node?.scrollIntoView?.({ block: "nearest" });
+}
+
 export function PlaygroundExamples({
   onSearch,
-  onAdd,
+  onSelect,
 }: {
   onSearch: (name: string) => void;
-  onAdd: (flowers: CultivarMatchCandidate[]) => void;
+  onSelect: (flower: CultivarMatchCandidate) => void;
 }) {
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const { data, isPending } = useQuery(
     {
       queryKey: ["playground-examples", names],
@@ -65,22 +75,12 @@ export function PlaygroundExamples({
       aria-label="Example daylilies"
       aria-busy={isPending}
     >
-      <div className="mb-4 flex items-center justify-between gap-2 sm:mb-5">
-        <div>
-          <h2 className="font-semibold tracking-tight sm:text-2xl">
-            Try a sample catalog
-          </h2>
-          <p className="text-muted-foreground mt-1 text-sm">
-            Select a flower to look it up.
-          </p>
-        </div>
-        {data?.length ? (
-          <Button type="button" onClick={() => onAdd(data)}>
-            <Plus aria-hidden="true" />
-            {data.length === 1 ? "Add flower" : `Add all ${data.length}`}
-          </Button>
-        ) : null}
-      </div>
+      <h2 className="font-semibold tracking-tight sm:text-2xl">
+        Try an example
+      </h2>
+      <p className="text-muted-foreground mt-1 mb-4 text-sm sm:mb-5">
+        Select a flower to see its traits before you add it.
+      </p>
       <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-4 sm:gap-5">
         {isPending
           ? names.map((name) => (
@@ -91,45 +91,75 @@ export function PlaygroundExamples({
             ))
           : data?.map((flower) => {
               const image = getCultivarImage(flower);
+              const expanded = previewId === flower.cultivarReferenceId;
+              const details = [
+                getCandidateMeta(flower),
+                flower.bloomSeason,
+                flower.color,
+              ]
+                .filter(Boolean)
+                .join(" · ");
               return (
-                <button
-                  key={flower.cultivarReferenceId}
-                  type="button"
-                  aria-label={flower.displayName}
-                  className="group focus-visible:outline-primary min-w-0 rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-4"
-                  onClick={() => onSearch(flower.displayName)}
-                >
-                  <div className="bg-muted relative aspect-square overflow-hidden rounded-xl">
-                    {image ? (
-                      <OptimizedImage
-                        image={image}
-                        alt=""
-                        size="full"
-                        priority
-                        variant="display"
-                        className="motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-105"
-                      />
-                    ) : (
-                      <Flower2
-                        aria-hidden="true"
-                        className="text-primary/60 absolute inset-0 m-auto size-10"
-                      />
-                    )}
-                  </div>
-                  <span className="mt-2 block leading-tight font-semibold tracking-tight group-hover:underline sm:mt-3 sm:text-lg">
-                    {flower.displayName}
-                  </span>
-                  <span className="text-muted-foreground mt-1 block text-sm">
-                    {[
-                      flower.bloomSizeIn
-                        ? `${flower.bloomSizeIn}″ bloom`
-                        : null,
-                      flower.year,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                </button>
+                <div key={flower.cultivarReferenceId} className="min-w-0">
+                  <button
+                    type="button"
+                    aria-label={flower.displayName}
+                    aria-expanded={expanded}
+                    className="group focus-visible:outline-primary w-full rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-4"
+                    onClick={() =>
+                      setPreviewId(expanded ? null : flower.cultivarReferenceId)
+                    }
+                  >
+                    <div className="bg-muted relative aspect-square overflow-hidden rounded-xl">
+                      {image ? (
+                        <OptimizedImage
+                          image={image}
+                          alt={`${flower.displayName} cultivar image`}
+                          size="full"
+                          priority
+                          variant="display"
+                          className="motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-105"
+                        />
+                      ) : (
+                        <Flower2
+                          aria-hidden="true"
+                          className="text-primary/60 absolute inset-0 m-auto size-10"
+                        />
+                      )}
+                    </div>
+                    <span className="mt-2 block leading-tight font-semibold tracking-tight group-hover:underline sm:mt-3 sm:text-lg">
+                      {flower.displayName}
+                    </span>
+                  </button>
+                  {expanded ? (
+                    <div
+                      ref={revealPreview}
+                      className="text-muted-foreground mt-1 text-sm"
+                    >
+                      <p>{getTempMeasurements(flower)}</p>
+                      {details && <p>{details}</p>}
+                      <Button
+                        type="button"
+                        aria-label={`Add ${flower.displayName} to catalog`}
+                        className="mt-2 min-h-11 w-full"
+                        onClick={() => onSelect(flower)}
+                      >
+                        Add to catalog
+                      </Button>
+                    </div>
+                  ) : (
+                    <p className="text-muted-foreground mt-1 text-sm">
+                      {[
+                        flower.bloomSizeIn
+                          ? `${flower.bloomSizeIn}″ bloom`
+                          : null,
+                        flower.year,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  )}
+                </div>
               );
             })}
       </div>

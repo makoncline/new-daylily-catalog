@@ -64,6 +64,15 @@ export function clerkMiddleware(
     );
 }
 
+function browserSession(request: Request) {
+  const cookies = request.headers.get("cookie")?.split(/;\s*/);
+  if (cookies?.includes("__session=integration-importer"))
+    return authResultForCookie("importer");
+  if (cookies?.includes("__session=integration-other"))
+    return authResultForCookie("other-member");
+  return { isAuthenticated: false };
+}
+
 export async function clerkClient() {
   return {
     authenticateRequest: async (request: Request) => ({
@@ -76,12 +85,7 @@ export async function clerkClient() {
               clientId: "integration-oauth-client",
               scopes: ["catalog:read", "catalog:write"],
             }
-          : request.headers
-                .get("cookie")
-                ?.split(/;\s*/)
-                .includes("__session=integration-importer")
-            ? { isAuthenticated: true, userId: importerUser.id }
-            : { isAuthenticated: false },
+          : browserSession(request),
     }),
     users: {
       getUser: async (id: string) =>

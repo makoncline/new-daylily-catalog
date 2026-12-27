@@ -16,8 +16,17 @@ const stageSchema = z.enum([
   "ready",
   "error",
 ]);
+const playgroundStageSchema = z.enum([
+  "playground_price_visible",
+  "playground_buyer_preview",
+  "playground_request_viewed",
+  "playground_pro_clicked",
+  "playground_handoff_failed",
+  "playground_link_ready",
+]);
 
 export const previewEventSchema = z.discriminatedUnion("stage", [
+  z.strictObject({ stage: playgroundStageSchema }),
   z.strictObject({ preview_id: previewIdSchema, stage: stageSchema }),
   z.strictObject({
     preview_id: previewIdSchema,
@@ -79,6 +88,28 @@ function send(event: z.infer<typeof previewEventSchema>) {
     keepalive: true,
     body: JSON.stringify(event),
   }).catch(() => undefined);
+}
+
+export function trackPlaygroundStage(
+  stage: z.infer<typeof playgroundStageSchema>,
+) {
+  if (
+    isPreviewDocument ||
+    seen.has(stage) ||
+    !playgroundStageSchema.safeParse(stage).success
+  )
+    return;
+  const route =
+    stage === "playground_link_ready"
+      ? /^\/dashboard\/imports\/?$/
+      : /^\/playground\/?$/;
+  try {
+    if (!route.test(window.location.pathname) || !allowsMeasurement()) return;
+    seen.add(stage);
+    send({ stage });
+  } catch {
+    // Storage and telemetry must never block the grower.
+  }
 }
 
 export function trackPreview(

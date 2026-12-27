@@ -21,6 +21,23 @@ export function formatPrice(price: number): string {
   return USD_FORMATTER.format(price);
 }
 
+export function formatInquirySubtotal(
+  items: readonly { price: number | null; quantity: number }[],
+) {
+  let total = 0;
+  for (const { price, quantity } of items) {
+    if (price === null) return "Price not provided";
+    total += price * quantity;
+  }
+  return formatPrice(total);
+}
+
+export function formatCartDescription(description?: string | null) {
+  const text = description?.trim().replace(/\s+/g, " ");
+  const preview = text?.match(/^.{1,120}/u)?.[0];
+  return preview && preview !== text ? `${preview.trimEnd()}…` : preview;
+}
+
 // Types for the result object with discriminated union
 type Success<T> = {
   data: T;

@@ -1,3 +1,14 @@
+import { METADATA_CONFIG } from "@/config/constants";
+
+export function getPublicGardenName(
+  title: string | null | undefined,
+  fallback: string = METADATA_CONFIG.SITE_NAME,
+) {
+  const name = title?.trim();
+  if (!name) return fallback;
+  return name;
+}
+
 interface EditorBlock {
   id: string;
   type: string;

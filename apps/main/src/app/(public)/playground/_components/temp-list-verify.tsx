@@ -136,7 +136,7 @@ export function TempListVerify({
   disabled: boolean;
   remaining: number;
   onAccept: (id: string, candidate: CultivarMatchCandidate) => void;
-  onKeepUnlinked: (id: string) => void;
+  onKeepUnlinked: (ids: ReadonlySet<string>) => void;
   onEditName: (id: string, name: string) => void;
   onEditIssue: (id: string, draft: TempListingDraft) => void;
   onRecheck: (id: string, name: string) => Promise<void>;
@@ -159,12 +159,16 @@ export function TempListVerify({
   const unmatched = unique.filter(
     (row) => !row.match && !row.keepUnlinked && !row.candidates.length,
   );
+  const unlinked = [...potential, ...unmatched].filter(
+    ({ draftName, listing }) =>
+      draftName === undefined || draftName.trim() === listing.name,
+  );
   const skipped = rows.filter((row) => duplicates.has(row.listing.id));
   const unresolved = potential.length + unmatched.length + issues.length;
   const matchActions = {
     disabled,
     onAccept,
-    onKeepUnlinked,
+    onKeepUnlinked: (id: string) => onKeepUnlinked(new Set([id])),
     onRecheck,
     onEditName,
     onRemove,
@@ -242,6 +246,22 @@ export function TempListVerify({
           </section>
         </Collapsible>
       ) : null}
+      {unlinked.length > 1 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Button
+            variant="outline"
+            disabled={disabled}
+            onClick={() =>
+              onKeepUnlinked(new Set(unlinked.map(({ listing }) => listing.id)))
+            }
+          >
+            Keep {unlinked.length} names unlinked
+          </Button>
+          <p className="text-muted-foreground text-sm">
+            You can link them later.
+          </p>
+        </div>
+      )}
       {potential.length ? (
         <section
           className="flex min-w-0 flex-col gap-2"

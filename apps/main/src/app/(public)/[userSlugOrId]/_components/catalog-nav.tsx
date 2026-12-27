@@ -1,23 +1,38 @@
 "use client";
 
 import Link from "next/link";
+import { useLiveCatalog } from "@/hooks/use-live-catalog";
+import {
+  getPublicCatalogSearchPath,
+  getPublicProfilePagePath,
+} from "@/lib/public-catalog-url-state";
 
 interface CatalogNavProps {
   canonicalUserSlug: string;
   currentPage: number;
+  hasImages: boolean;
+  hasAbout: boolean;
+  hasLists: boolean;
 }
 
 export function CatalogNav({
   canonicalUserSlug,
   currentPage,
+  hasImages,
+  hasAbout,
+  hasLists,
 }: CatalogNavProps) {
-  const searchHref = `/${canonicalUserSlug}/search${
-    currentPage > 1 ? `?page=${currentPage}` : ""
-  }`;
+  const live = useLiveCatalog();
+  const catalogHref = getPublicProfilePagePath(canonicalUserSlug, 1, live);
+  const searchHref = getPublicCatalogSearchPath(
+    canonicalUserSlug,
+    live,
+    currentPage > 1 ? { page: String(currentPage) } : undefined,
+  );
   const sections = [
-    { name: "Images", href: "#images" },
-    { name: "About", href: "#about" },
-    { name: "Lists", href: `/${canonicalUserSlug}#lists` },
+    hasImages && { name: "Images", href: "#images" },
+    hasAbout && { name: "About", href: "#about" },
+    hasLists && { name: "Lists", href: `${catalogHref}#lists` },
     { name: "Listings", href: "#listings" },
     { name: "Search/filter", href: searchHref },
   ] as const;
@@ -25,17 +40,20 @@ export function CatalogNav({
   return (
     <nav aria-label="Catalog sections" className="overflow-x-auto">
       <ul className="flex min-w-max items-center gap-4">
-        {sections.map((section) => (
-          <li key={section.href}>
-            <Link
-              href={section.href}
-              prefetch={false}
-              className="text-muted-foreground hover:text-primary text-sm font-medium transition-colors"
-            >
-              {section.name}
-            </Link>
-          </li>
-        ))}
+        {sections.map(
+          (section) =>
+            section && (
+              <li key={section.href}>
+                <Link
+                  href={section.href}
+                  prefetch={false}
+                  className="text-muted-foreground hover:text-primary text-sm font-medium transition-colors"
+                >
+                  {section.name}
+                </Link>
+              </li>
+            ),
+        )}
       </ul>
     </nav>
   );

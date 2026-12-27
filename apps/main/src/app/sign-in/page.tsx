@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { getImportSignInDestination } from "@/lib/catalog-importer-membership";
+import { getCanonicalBaseUrl } from "@/lib/utils/getBaseUrl";
 import { SignInPageClient } from "./sign-in-page-client";
 
 export const dynamic = "force-dynamic";
@@ -21,13 +23,19 @@ export const metadata: Metadata = {
 export default async function SignInPage({
   searchParams,
 }: {
-  searchParams: Promise<{ returnTo?: string | string[] }>;
+  searchParams: Promise<{
+    returnTo?: string | string[];
+    redirect_url?: string | string[];
+  }>;
 }) {
-  const { returnTo } = await searchParams;
+  const params = await searchParams;
 
   return (
     <SignInPageClient
-      returnTo={typeof returnTo === "string" ? returnTo : undefined}
+      redirectPath={getImportSignInDestination(
+        params.returnTo ?? params.redirect_url,
+        getCanonicalBaseUrl(),
+      )}
     />
   );
 }

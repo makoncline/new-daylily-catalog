@@ -606,7 +606,7 @@ test("temp spreadsheet becomes a named list with its original values @local", as
     ).toBeVisible();
     await expect(
       page.getByLabel("Save together in a named list (optional)"),
-    ).toBeDisabled();
+    ).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: /^Import \d+ listings?$/ }),
     ).toHaveCount(0);

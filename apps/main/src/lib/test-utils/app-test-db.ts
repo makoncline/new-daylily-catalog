@@ -176,7 +176,7 @@ export async function withTempAppDb<T>(
   process.env.AWS_BUCKET_NAME ??= "daylily-catalog-images-test";
 
   try {
-    (globalThis as unknown as { prisma?: unknown }).prisma = undefined;
+    Object.assign(globalThis, { prisma: undefined, replicaPrisma: undefined });
   } catch {
     // ignore
   }
@@ -226,14 +226,18 @@ export async function withTempAppDb<T>(
     }
 
     try {
-      const { db } = await import("@/server/db");
+      const { db, replicaDb } = await import("@/server/db");
+      if (replicaDb !== db) await replicaDb.$disconnect();
       await db.$disconnect();
     } catch {
       // ignore
     }
 
     try {
-      (globalThis as unknown as { prisma?: unknown }).prisma = undefined;
+      Object.assign(globalThis, {
+        prisma: undefined,
+        replicaPrisma: undefined,
+      });
     } catch {
       // ignore
     }

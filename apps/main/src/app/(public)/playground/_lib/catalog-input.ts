@@ -1,14 +1,14 @@
-import type {
-  CatalogColumnMapping,
-  ParsedSpreadsheet,
-} from "@/lib/catalog-importer";
+import type { ParsedSpreadsheet } from "@/lib/catalog-importer";
+import type { TempColumnMapping } from "./temp-list-spreadsheet";
 
 export interface CatalogSpreadsheetInput {
   workbook: ParsedSpreadsheet;
   index: number;
   header: number | null;
   listSeparator?: "comma" | "newline";
-  mapping: CatalogColumnMapping & { lists: number | null };
+  omitPrices?: boolean;
+  includeSoldOut?: boolean;
+  mapping: TempColumnMapping;
 }
 
 export interface CatalogInputDraft {

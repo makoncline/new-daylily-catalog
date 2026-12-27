@@ -6,10 +6,15 @@ import ImporterCheckoutPage from "@/app/catalog-importer/checkout/page";
 const mocks = vi.hoisted(() => ({
   auth: { isLoaded: true, userId: null as string | null },
   capture: vi.fn(),
+  readDraft: vi.fn(),
   mutate: vi.fn(),
   mutationError: null as null | { data?: { code?: string }; message: string },
   signInProps: vi.fn(),
   signOutRedirectUrl: vi.fn(),
+}));
+
+vi.mock("@/lib/catalog-importer-draft", () => ({
+  readCatalogImporterDraft: mocks.readDraft,
 }));
 
 vi.mock("@clerk/nextjs", () => ({
@@ -70,6 +75,7 @@ describe("ImporterCheckoutPage", () => {
   beforeEach(() => {
     mocks.auth = { isLoaded: true, userId: null };
     mocks.mutationError = null;
+    mocks.readDraft.mockResolvedValue({ projectId: "playground-123" });
     vi.clearAllMocks();
   });
 

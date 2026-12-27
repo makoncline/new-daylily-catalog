@@ -3,6 +3,7 @@ import { createTRPCRouter, publicProcedure } from "../trpc";
 import { getPublicCultivarPage } from "@/server/db/public-cultivar-read-model";
 import {
   getListings,
+  getPublicCartListings,
   getPublicListingDetail,
   transformListings,
 } from "@/server/db/public-listing-read-model";
@@ -18,7 +19,7 @@ import {
   searchPublicListings,
 } from "@/server/services/public-listing-search";
 import { publicDb } from "@/server/db";
-import { cartItemSchema } from "@/types";
+import { cartItemSchema, MAX_INQUIRY_ITEMS } from "@/types";
 
 const publicInquiryCartItemSchema = cartItemSchema.extend({
   id: z.string().min(1).max(128),
@@ -34,7 +35,7 @@ const publicInquiryInputSchema = z.object({
   customerEmail: z.string().email().max(254),
   customerName: z.string().max(120).optional(),
   message: z.string().max(5000),
-  items: z.array(publicInquiryCartItemSchema).max(25).optional(),
+  items: z.array(publicInquiryCartItemSchema).max(MAX_INQUIRY_ITEMS).optional(),
   inquiryItem: publicInquiryCartItemSchema.optional(),
 });
 
@@ -43,9 +44,7 @@ export const publicRouter = createTRPCRouter({
 
   searchListings: publicProcedure
     .input(publicListingSearchSchema)
-    .query(({ input }) =>
-      searchPublicListings({ database: publicDb, input }),
-    ),
+    .query(({ input }) => searchPublicListings({ database: publicDb, input })),
 
   getProfile: publicProcedure
     .input(z.object({ userSlugOrId: z.string() }))
@@ -69,6 +68,20 @@ export const publicRouter = createTRPCRouter({
 
       return transformListings(items);
     }),
+
+  getCartListings: publicProcedure
+    .input(
+      z.object({
+        userId: z.string().min(1).max(128),
+        listingIds: z
+          .array(z.string().min(1).max(128))
+          .min(1)
+          .max(MAX_INQUIRY_ITEMS + 1),
+      }),
+    )
+    .query(({ input }) =>
+      getPublicCartListings(input.userId, input.listingIds),
+    ),
 
   getListingById: publicProcedure
     .input(z.object({ id: z.string() }))

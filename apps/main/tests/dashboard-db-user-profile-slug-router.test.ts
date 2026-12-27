@@ -80,6 +80,9 @@ describe("dashboardV2.userProfile slug namespace", () => {
     const db = createMockDb();
     const caller = createCaller(db);
 
+    await expect(caller.checkSlug({ slug: "cultivars" })).resolves.toEqual({
+      available: false,
+    });
     await expect(caller.checkSlug({ slug: "dashboard" })).resolves.toEqual({
       available: false,
     });

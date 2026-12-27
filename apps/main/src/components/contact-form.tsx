@@ -4,19 +4,24 @@ import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useCart } from "@/hooks/use-cart";
+import { formatCartDescription } from "@/lib/utils";
+import { useLiveCatalog } from "@/hooks/use-live-catalog";
 import { useCustomerInfo } from "@/hooks/use-customer-info";
 import {
+  MAX_INQUIRY_ITEMS,
   type CartItem,
   type ContactFormWithCartData,
+  type InquiryItem,
   contactFormWithCartSchema,
 } from "@/types";
 import { api, TRPCReactProvider } from "@/trpc/react";
+import { CartItems } from "@/components/cart-items";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { Loader2, MinusCircle, PlusCircle, Trash2 } from "lucide-react";
-import { formatPrice } from "@/lib/utils";
+import { Loader2 } from "lucide-react";
+import { getPublicListingPath } from "@/lib/public-catalog-url-state";
 import {
   Form,
   FormControl,
@@ -47,6 +52,31 @@ interface ContactFormProps {
   onSubmitSuccess?: () => void;
 }
 
+function toInquiryItem(item: CartItem): InquiryItem {
+  const { id, listingId, userId, title, price, quantity } = item;
+  return { id, listingId, userId, title, price, quantity };
+}
+
+function toCartDisplayItem(item: CartItem, live: boolean) {
+  const { id, title, price, quantity, publicDescription, userId, listingId } =
+    item;
+  const details = { id, title, price, quantity };
+  if (!userId || !listingId || typeof publicDescription !== "string") {
+    return details;
+  }
+
+  return {
+    ...details,
+    publicDescription,
+    listingHref: getPublicListingPath({
+      sellerSlug: encodeURIComponent(userId),
+      listingId: encodeURIComponent(listingId),
+      listingSlug: null,
+      live,
+    }),
+  };
+}
+
 export function ContactForm({
   userId,
   inquiryItem,
@@ -63,20 +93,83 @@ export function ContactForm({
   );
 }
 
+function useInquiryCart(userId: string, selected?: CartItem) {
+  const { items: saved, ...controls } = useCart(userId);
+  const live = useLiveCatalog();
+  const direct =
+    selected && !saved.some((item) => item.listingId === selected.listingId)
+      ? selected
+      : undefined;
+  const requested = direct ? [...saved, direct] : saved;
+  const overLimit = saved.length > MAX_INQUIRY_ITEMS;
+  const checkPrices = requested.length > 0 && !overLimit;
+  const prices = api.public.getCartListings.useQuery(
+    { userId, listingIds: requested.map((item) => item.listingId) },
+    {
+      enabled: checkPrices,
+      refetchOnMount: "always",
+      refetchOnWindowFocus: false,
+      retry: 1,
+    },
+  );
+  const waiting =
+    checkPrices && (prices.isFetching || !prices.data || prices.isError);
+  const current = new Map(prices.data?.map((row) => [row.id, row]));
+  function refresh(item: CartItem) {
+    if (!checkPrices) return item;
+    if (waiting) return;
+    const row = current.get(item.listingId);
+    if (!row) return;
+    return {
+      ...item,
+      title: row.title,
+      price: row.price,
+      publicDescription: formatCartDescription(row.description),
+    };
+  }
+  const unavailable =
+    checkPrices && !waiting
+      ? requested.filter((item) => !current.has(item.listingId))
+      : [];
+  const items = saved.map(refresh).filter((item) => item !== undefined);
+  const inquiryItem = direct && refresh(direct);
+  return {
+    ...controls,
+    items,
+    inquiryItem,
+    live,
+    waiting,
+    overLimit,
+    unavailable,
+    direct,
+    failed: prices.isError && !prices.isFetching,
+    retry: prices.refetch,
+  };
+}
+
 function ContactFormContent({
   userId,
-  inquiryItem,
+  inquiryItem: selected,
   onSubmitSuccess,
 }: ContactFormProps) {
-  const { items, updateQuantity, removeItem, clearCart, total } =
-    useCart(userId);
-  const hasInquiryItem = Boolean(
-    inquiryItem && !items.some((item) => item.id === inquiryItem.id),
-  );
+  const {
+    items,
+    inquiryItem,
+    direct,
+    live,
+    overLimit,
+    waiting,
+    unavailable,
+    failed,
+    retry,
+    updateQuantity,
+    removeItem,
+    clearCart,
+  } = useInquiryCart(userId, selected);
   const { customerInfo, updateCustomerInfo } = useCustomerInfo();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showClearCartDialog, setShowClearCartDialog] = useState(false);
-  const hasItems = hasInquiryItem || items.length > 0;
+  const hasItems = Boolean(inquiryItem) || items.length > 0;
 
   const sendMessage = api.public.sendMessage.useMutation({
     onSuccess: () => {
@@ -117,12 +210,10 @@ function ContactFormContent({
       userId,
       hasItems,
     },
-    mode: "onBlur",
-    reValidateMode: "onChange",
+    mode: "onChange",
   });
 
-  // Get formState to check form validity
-  const { formState } = form;
+  const { isValid, isSubmitted } = form.formState;
 
   // Update form when customerInfo changes (on initial load)
   useEffect(() => {
@@ -144,6 +235,7 @@ function ContactFormContent({
   }, [hasItems, form]);
 
   const onSubmit = (data: ContactFormWithCartData) => {
+    if (waiting || overLimit) return;
     setIsSubmitting(true);
 
     // Save customer info to local storage
@@ -158,8 +250,8 @@ function ContactFormContent({
       customerEmail: data.email,
       customerName: data.name ?? "",
       message: data.message ?? "",
-      items,
-      inquiryItem: hasInquiryItem ? inquiryItem : undefined,
+      items: items.map(toInquiryItem),
+      inquiryItem: inquiryItem ? toInquiryItem(inquiryItem) : undefined,
     });
   };
 
@@ -186,13 +278,18 @@ function ContactFormContent({
             <FormField
               control={form.control}
               name="email"
-              render={({ field }) => (
+              render={({ field, fieldState }) => (
                 <FormItem>
                   <FormLabel>Email</FormLabel>
                   <FormControl>
-                    <Input placeholder="your@email.com" {...field} />
+                    <Input
+                      type="email"
+                      autoComplete="email"
+                      placeholder="your@email.com"
+                      {...field}
+                    />
                   </FormControl>
-                  <FormMessage />
+                  {(fieldState.isTouched || isSubmitted) && <FormMessage />}
                 </FormItem>
               )}
             />
@@ -204,7 +301,11 @@ function ContactFormContent({
                 <FormItem>
                   <FormLabel>Name (optional)</FormLabel>
                   <FormControl>
-                    <Input placeholder="Your name" {...field} />
+                    <Input
+                      autoComplete="name"
+                      placeholder="Your name"
+                      {...field}
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -216,7 +317,9 @@ function ContactFormContent({
               name="message"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Message (optional)</FormLabel>
+                  <FormLabel>
+                    {hasItems || waiting ? "Message (optional)" : "Message"}
+                  </FormLabel>
                   <FormControl>
                     <Textarea
                       placeholder="Enter your message here"
@@ -229,47 +332,53 @@ function ContactFormContent({
               )}
             />
 
-            {hasInquiryItem && inquiryItem && (
-              <div className="border-border rounded-md border p-4">
-                <h3 className="mb-2 font-medium">About this listing</h3>
-                <p>{inquiryItem.title}</p>
-                <p className="text-muted-foreground text-sm">
-                  {inquiryItem.price === null
-                    ? "Price not provided"
-                    : formatPrice(inquiryItem.price)}
+            {waiting &&
+              (failed ? (
+                <p role="alert" className="text-sm">
+                  Could not check prices.{" "}
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={() => void retry()}
+                  >
+                    Try again
+                  </button>
                 </p>
-              </div>
+              ) : (
+                <p role="status" className="text-sm">
+                  Checking current prices…
+                </p>
+              ))}
+            {overLimit && (
+              <p role="alert" className="text-sm">
+                Keep up to {MAX_INQUIRY_ITEMS} flowers in each request.
+              </p>
             )}
-
-            {items.length > 0 && (
-              <div className="border-border rounded-md border p-4">
-                <h3 className="mb-2 font-medium">Cart Items</h3>
-                <div className="space-y-3">
-                  {items.map((item) => (
-                    <CartItemRow
-                      key={item.id}
-                      item={item}
-                      onQuantityChange={updateQuantity}
-                      onRemove={removeItem}
-                    />
-                  ))}
-                  <div className="border-border flex items-center justify-between border-t pt-2">
-                    <span className="font-medium">Subtotal:</span>
-                    <span className="font-medium">{formatPrice(total)}</span>
-                  </div>
-                  <p className="text-muted-foreground mt-2 text-xs">
-                    This is an estimated subtotal. Final pricing, shipping, and
-                    handling costs may vary and will be determined by the
-                    seller.
-                  </p>
-                </div>
+            {unavailable.map((item) => (
+              <div key={item.id} className="text-sm" role="status">
+                {item.title} is no longer listed. It won’t be sent.{" "}
+                {item !== direct && (
+                  <button
+                    className="underline"
+                    type="button"
+                    onClick={() => removeItem(item.id)}
+                  >
+                    Remove from cart
+                  </button>
+                )}
               </div>
-            )}
+            ))}
+            <CartItems
+              inquiryItem={inquiryItem && toCartDisplayItem(inquiryItem, live)}
+              items={items.map((item) => toCartDisplayItem(item, live))}
+              onQuantityChange={updateQuantity}
+              onRemove={removeItem}
+            />
 
             <Button
               type="submit"
               className="w-full"
-              disabled={isSubmitting || !formState.isValid}
+              disabled={waiting || overLimit || isSubmitting || !isValid}
             >
               {isSubmitting ? (
                 <>
@@ -306,69 +415,5 @@ function ContactFormContent({
         </AlertDialogContent>
       </AlertDialog>
     </>
-  );
-}
-
-interface CartItemRowProps {
-  item: CartItem;
-  onQuantityChange: (id: string, quantity: number) => void;
-  onRemove: (id: string) => void;
-}
-
-function CartItemRow({ item, onQuantityChange, onRemove }: CartItemRowProps) {
-  return (
-    <div className="flex items-center justify-between">
-      <div className="flex-1">
-        <p className="font-medium">{item.title}</p>
-        {item.price && (
-          <p className="text-muted-foreground text-sm">
-            {formatPrice(item.price)}
-          </p>
-        )}
-      </div>
-
-      <div
-        className="flex items-center gap-2"
-        onPointerDown={(event) => {
-          // Keep blur validation from replacing this row before the click fires.
-          event.preventDefault();
-        }}
-      >
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className="size-7"
-          onClick={() => onQuantityChange(item.id, item.quantity - 1)}
-          aria-label={`Decrease quantity for ${item.title}`}
-        >
-          <MinusCircle className="size-4" />
-        </Button>
-
-        <span className="w-6 text-center">{item.quantity}</span>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className="size-7"
-          onClick={() => onQuantityChange(item.id, item.quantity + 1)}
-          aria-label={`Increase quantity for ${item.title}`}
-        >
-          <PlusCircle className="size-4" />
-        </Button>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className="ml-2 size-7"
-          onClick={() => onRemove(item.id)}
-          aria-label={`Remove ${item.title} from cart`}
-        >
-          <Trash2 className="size-4" />
-        </Button>
-      </div>
-    </div>
   );
 }

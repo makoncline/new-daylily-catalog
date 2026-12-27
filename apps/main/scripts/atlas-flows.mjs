@@ -123,6 +123,8 @@ export const ATLAS_FLOWS = [
       invariants: [
         "Read public data through the replica and apply published-listing filters.",
         "Keep profile data and listing cards in the first HTML response.",
+        "Show the public garden name on buyer pages. For a blank name, use Daylily Catalog. Never substitute an account ID, URL slug or private name.",
+        "Follow the live buyer link through listing pages, lists, and pagination without reusing older public HTML. Keep public canonical URLs unchanged. Preserve the collection preview for live For Sale and list links.",
         "Link profile counts to their sections. Both Lists links must return to the first catalog page, where list summaries are available.",
         "Keep public page navigation responsive during social image generation. Check the built container with a warm Next image optimizer.",
         "Fetch social-card source photos through their CDN without persisting copies in Next's fetch cache. Preserve generated-card cache headers.",
@@ -132,11 +134,20 @@ export const ATLAS_FLOWS = [
       unit: [],
       integration: [
         testRef("integration", "tests/public-profile-route.test.ts"),
+        testRef("integration", "tests/catalog-nav.test.tsx"),
+        testRef("integration", "tests/catalog-seo-listings.test.tsx"),
+        testRef("integration", "tests/profile-content.test.tsx"),
+        testRef("integration", "tests/catalog-search-header.test.tsx"),
+        testRef("integration", "tests/public-breadcrumbs.test.tsx"),
+        testRef("integration", "tests/get-public-cultivars.test.ts"),
+        testRef("integration", "tests/profile-json-ld.test.ts"),
+        testRef("integration", "tests/social-sharing-metadata.test.ts"),
         testRef("integration", "tests/get-public-listings.test.ts"),
         testRef(
           "integration",
           "tests/public-catalog-search-persistence.test.ts",
         ),
+        testRef("integration", "tests/public-catalog-search-client.test.tsx"),
         testRef("integration", "tests/public-catalog-url-state.test.ts"),
       ],
       e2e: [
@@ -250,6 +261,10 @@ export const ATLAS_FLOWS = [
           path: "src/app/api/v1/cultivars/search/route.ts",
         },
         {
+          label: "Buyer availability and free grower preview",
+          path: "src/app/(public)/cultivar/[cultivarNormalizedName]/_components/cultivar-summary-panel.tsx",
+        },
+        {
           label: "Cultivar offer sorting and its visible label",
           path: "src/app/(public)/cultivar/[cultivarNormalizedName]/_components/cultivar-offers-section.tsx",
         },
@@ -258,6 +273,7 @@ export const ATLAS_FLOWS = [
         "Parse shareable controls through cultivar-search-url on the server and from the current URL on mount. Keep first repeated values, literal Booleans, and existing canonicalization.",
         "A consumed snapshot restores only the same history entry's results, pagination, and scroll anchor. It must not replace URL controls or add result depth to shared URLs.",
         "Use one correlation ID for each search request and its logs. Return that ID on errors, but keep it off cached success responses.",
+        "Keep the buyer link first when a catalog lists the flower. Show the grower preview above the image. Never link to an empty offers section.",
         "Render the current offer sort label in its trigger. Route changes must work after browser translation replaces the label text.",
       ],
     },
@@ -387,11 +403,24 @@ export const ATLAS_FLOWS = [
     audience: "public",
     title: "Daylily Catalog Playground",
     description:
-      "Build a catalog without an account. Download a spreadsheet, print cards, or continue to a Pro import.",
+      "Try a price list and a buyer request without an account. Download a spreadsheet, print cards or publish with Pro.",
     implementation: {
       entryPoints: [
         {
-          label: "Unlisted workspace for direct and temp-list visits",
+          label: "Home catalog creation and grower pricing",
+          path: "src/app/(public)/_components/home-page-client.tsx",
+        },
+        {
+          label:
+            "Catalog creation from the directory, cultivar pages and grower guides",
+          path: "src/components/seller-intent-link.tsx",
+        },
+        {
+          label: "Catalog directory",
+          path: "src/app/(public)/catalogs/_components/catalogs-page-client.tsx",
+        },
+        {
+          label: "Free catalog workspace",
           path: "src/app/(public)/playground/page.tsx",
         },
         {
@@ -411,7 +440,7 @@ export const ATLAS_FLOWS = [
           path: "src/app/(public)/playground/_components/temp-list-client.tsx",
         },
         {
-          label: "Optional sample catalog with real cultivar links",
+          label: "Cultivar examples with a preview before adding",
           path: "src/app/(public)/playground/_components/playground-examples.tsx",
         },
         {
@@ -427,12 +456,28 @@ export const ATLAS_FLOWS = [
           path: "src/app/(public)/playground/_components/playground-import.tsx",
         },
         {
+          label: "Try a request as a buyer before publication",
+          path: "src/app/(public)/playground/_components/playground-buyer-preview.tsx",
+        },
+        {
+          label: "Pro pricing and when the grower chooses listings",
+          path: "src/app/(public)/playground/_components/playground-pro-price.tsx",
+        },
+        {
           label: "Prepare Playground listings for the catalog importer",
           path: "src/app/(public)/playground/_lib/playground-import.ts",
         },
         {
           label: "Printable cards preview and generation",
           path: "src/app/(public)/playground/_components/temp-catalog-print.tsx",
+        },
+        {
+          label: "Playground names and cultivar matching",
+          path: "src/app/(public)/playground/_lib/temp-list.ts",
+        },
+        {
+          label: "Cultivar match requests",
+          path: "src/lib/catalog-importer-match-client.ts",
         },
         {
           label: "Unfinished import storage",
@@ -487,6 +532,10 @@ export const ATLAS_FLOWS = [
           path: "src/app/(public)/playground/_components/temp-list-input.tsx",
         },
         {
+          label: "Recognize pasted spreadsheet cells",
+          path: "src/app/(public)/playground/_lib/temp-list-sheet-source.ts",
+        },
+        {
           label: "Spreadsheet input",
           path: "src/app/(public)/playground/_components/temp-list-spreadsheet-input.tsx",
         },
@@ -500,19 +549,31 @@ export const ATLAS_FLOWS = [
         },
       ],
       invariants: [
+        "Every public Create your catalog link opens /playground directly. Keep buyer links, the example catalog and For growers. Track the destination without starting signup or payment.",
         "Only /temp-list redirects to /playground. Keep the workspace out of navigation and the sitemap. Mark it noindex. Editing the Playground never changes an account.",
         "Read shared links with a same-origin POST. Keep access codes out of telemetry and storage. Open directly in Playground, preserve edits on return and ask before replacing a different catalog.",
         "Read the original browser list. Save edits and unfinished reviews locally. Keep failed additions available for retry. Block writes to unreadable storage until explicit reset. Never overwrite a different tab’s newer save.",
-        "Limit new additions to 5,000 rows. Match in batches of at most 250. Preserve restored rows above the limit. Undo restores removed IDs once.",
-        "Map the Daylily column to the cultivar name. Keep private notes off the cards and in the private note column of the download.",
+        "Ask before replacing a review. Show added flowers right away, keep unfinished rows separate and allow the next sheet without another upload. Block checkout if the review cannot be saved.",
+        "Review pasted cells as a sheet. Undo restores the text. Check names with optional dollar amounts in one step or keep the full names. Keep missing prices blank and $0 distinct. Send only chosen names to the matcher. Keep commas in names. Tell growers when pasted fan sizes will become buyer descriptions. Ask about unsupported text after a price.",
+        "Reject invalid CSV quotes before replacing a saved review or matching names.",
+        "Limit new additions to 5,000 rows. Match in batches of at most 250. Retry only a failed review batch, at most once on a transient failure. Preserve restored rows above the limit. Undo restores removed IDs once.",
+        "Use a single Price or Sale price. Ask which price buyers should see for Retail, Wholesale, $, other price headings or multiple prices. Offer No prices.",
+        "Keep Fan size in the download. Let the grower add it to descriptions only for a single column of single or double fans.",
+        "Keep the first name in rows without headings. Ask before using an unlabeled amount as a price. Map the Daylily column to the cultivar name. Keep private notes off the cards and in the private note column of the download.",
         "Only exact matches link automatically. Keep sale names, donor details and extra columns. Skip repeated names on paste and exact duplicate spreadsheet rows. Keep invalid and unresolved entries for review.",
+        "For a single untouched example, apply the first matching offer only if all matches have prices. Keep its ID. Leave other offers and edited flowers separate for review.",
         "Check the saved mapping and the source headers for private notes before matching or adding a saved batch. Keep the batch until the grower changes the source.",
         "Ask how to read commas in dashboard list names before checking the sheet. Keep the choice on reload. Preserve commas in Playground downloads.",
-        "Keep the active editor mounted when matches arrive. On phones, show cards first unless the grower chose a view. Keep Save Changes in reach.",
+        "Let growers explicitly add a short seedling name or keep their own name after a partial search. Do not offer that choice for stale links or exact matches.",
+        "Open a linked flower in Search without replacing a saved input tab or unfinished sheet. Show the first flower added from Search with its price control. Keep focus on Search for later additions.",
+        "Block publishing and sign-in from the catalog until the grower corrects or cancels an invalid price edit.",
+        "Keep the active editor mounted when matches arrive. Show cards first for linked flowers and on phones. Respect the saved view. Show the price, seller description and cultivar measurements together. Keep Save Changes in reach.",
         "Download the full catalog, including private notes, with the original importer’s first six columns. Print only the filtered rows. Downloads and printing never start checkout.",
+        "Confirm the account before updating a saved or paid draft. Keep the same project, list, unchecked choices, and stable row IDs during column review. Edit existing listings in the dashboard.",
+        "Keep both fan sizes when only the price changes. Review that offer again before including it.",
         "Keep the Playground copy. Resume the same draft on retry. Ask before replacing a changed import. Preserve row IDs, cultivar links, sale names, prices, notes and a shared list title. Never send Playground cells to upload sampling.",
         "Keep the free editor and downloads available while cultivar details load. Wait for those details before import.",
-        "Show Publish with Pro and the configured prices to guests and signed-in growers without Pro. Offer Sign in only to guests. Show active members Review listings without a sales pitch or prices.",
+        "Show Publish with Pro and the configured prices to guests and signed-in growers without Pro. Explain that they choose what to publish after checkout. Offer Sign in only to guests. Show active members Review listings without a sales pitch or prices.",
         "Publish with Pro verifies guests and takes free members directly to plan selection. Cancel returns to the editable Playground. Keep the same draft on retry.",
         "Recheck membership before import. Sign in and Review listings must never start checkout, even after a change of account. Never start checkout on arrival. Create listings only after confirmation.",
       ],
@@ -520,10 +581,21 @@ export const ATLAS_FLOWS = [
     tests: {
       unit: [],
       integration: [
+        testRef("integration", "tests/seller-landing-actions.test.tsx"),
+        fullAppIntegrationRef("tests/integration/grower-entry.integration.ts"),
+        testRef(
+          "integration",
+          "tests/catalog-importer-viewer-state-route.test.ts",
+        ),
+        testRef("integration", "tests/safe-redirect.test.ts"),
         testRef("integration", "tests/catalog-importer-file.test.ts"),
         testRef("integration", "tests/catalog-importer.test.ts"),
         testRef("integration", "tests/temp-list.test.ts"),
+        testRef("integration", "tests/temp-list-fan-size.test.ts"),
         testRef("integration", "tests/temp-list-input.test.tsx"),
+        testRef("integration", "tests/temp-list-paste.test.tsx"),
+        testRef("integration", "tests/playground-seedling.test.tsx"),
+        testRef("integration", "tests/catalog-upload-csv.test.tsx"),
         testRef("integration", "tests/temp-list-store.test.tsx"),
         testRef("integration", "tests/playground-import.test.tsx"),
         testRef("integration", "tests/catalog-preview-events.test.ts"),
@@ -549,7 +621,7 @@ export const ATLAS_FLOWS = [
           playgroundState(
             "playground-input",
             "Playground input",
-            "Try a flower, add all examples, paste names, or upload a spreadsheet. The workspace stays separate from the live catalog.",
+            "Preview a flower without saving it. Add only the flowers you choose, paste names, or upload a spreadsheet. Keep the workspace separate from the live catalog.",
             "/playground",
           ),
         ],
@@ -601,6 +673,10 @@ export const ATLAS_FLOWS = [
     implementation: {
       entryPoints: [
         {
+          label: "Open the current review or build a preview",
+          path: "src/app/(public)/catalog-importer/_components/catalog-importer-workbench.tsx",
+        },
+        {
           label: "Preparation and request lifetimes",
           path: "src/app/(public)/catalog-importer/_hooks/use-catalog-importer-workbench.ts",
         },
@@ -620,11 +696,13 @@ export const ATLAS_FLOWS = [
       invariants: [
         "Check the saved draft before saving, clearing, or opening Imports. Keep unsaved edits visible if another tab changed the draft.",
         "Keep manual row IDs when rows move. Distinguish worksheets and name columns when rebuilding a saved preview.",
+        "Reject invalid CSV quotes before replacing a draft, matching names or sampling an upload.",
         "Keep Daylily names separate from private notes. Require review for ambiguous prices and use the corrected price in the preview and both downloads.",
         "Cancel obsolete file, preparation, row-candidate, search, and saved-ID requests independently. Ignore their late results.",
         "Keep row inclusion, identity, issue repairs, undo, and browser drafts separate from preparation progress.",
         "Require review if the name column was mapped or labeled as private notes, even if the saved draft missed the header. Check old comma price conversions. Keep saved edits intact.",
         "Keep the saved import ID across reloads. A failed read or migration must not clear the saved catalog.",
+        "Reopen a prepared review without rematching or losing undo. Clear the review when the file, rows, sheet, header, or mapping changes.",
         "Preserve edits made during saved-ID rematching and clear prepared data when the source changes.",
       ],
     },
@@ -639,6 +717,7 @@ export const ATLAS_FLOWS = [
         testRef("integration", "tests/catalog-importer-client.test.tsx"),
         testRef("integration", "tests/catalog-importer-draft.test.ts"),
         testRef("integration", "tests/catalog-importer-workbench.test.tsx"),
+        testRef("integration", "tests/catalog-upload-csv.test.tsx"),
         testRef("integration", "tests/catalog-importer-session.test.tsx"),
         fullAppIntegrationRef(
           "tests/integration/temp-list-input.integration.ts",
@@ -812,12 +891,20 @@ export const ATLAS_FLOWS = [
     implementation: {
       entryPoints: [
         {
+          label: "Check the draft after checkout",
+          path: "src/app/dashboard/imports/_components/dashboard-catalog-importer-client.tsx",
+        },
+        {
           label: "Prepared import view",
           path: "src/app/dashboard/imports/_components/dashboard-catalog-importer.tsx",
         },
         {
+          label: "Separate offers and possible duplicates",
+          path: "src/lib/catalog-import-duplicates.ts",
+        },
+        {
           label: "Public catalog link after import",
-          path: "src/app/dashboard/imports/_components/dashboard-import-public-catalog-link.tsx",
+          path: "src/app/dashboard/_components/dashboard-public-catalog-link.tsx",
         },
         {
           label: "Import writes and refresh",
@@ -828,6 +915,14 @@ export const ATLAS_FLOWS = [
           path: "src/lib/analytics/posthog.ts",
         },
         {
+          label: "Confirm the public name and imported listings before sharing",
+          path: "src/server/catalog-importer/public-catalog.ts",
+        },
+        {
+          label: "Refresh the local public copy after catalog writes",
+          path: "src/server/db/catalog-replica.ts",
+        },
+        {
           label: "Import server validation",
           path: "src/server/api/routers/dashboard-db/listing.ts",
         },
@@ -835,21 +930,31 @@ export const ATLAS_FLOWS = [
       invariants: [
         "Check both the saved mapping and source headers for a private note used as a name before showing import or download actions.",
         "Keep the prepared draft and source rows across reloads and rejected writes.",
-        "Check existing listings again when returning to Imports. Wait for the check before offering another import.",
+        "Check existing listings again when returning to Imports. If the check fails, keep the prepared rows and offer Retry check. Allow import only after the check succeeds.",
         "Save the owner before writing a batch. On resume, verify the account and recover the list by project. Offer exact matches only if they are outside that list.",
+        "Review pairs with distinct public descriptions and prices together. Include the second offer only after Keep both. Preserve exclusions and require final confirmation.",
         "Match imported source rows before comparing editable details. Keep accepted duplicate rows distinct across batches.",
+        "Start with the first 100 eligible rows. Keep grower exclusions across confirmations and reloads. Leave changed matches and unchecked rows out of Select more.",
+        "Keep manual selections, including an empty selection, when editing a list name. Remove exact matches when the name is cleared.",
+        "Confirm the full selection once. Save it in order with at most 100 rows per request. Stop on a failed request. Check the saved catalog after a lost response before offering another write. Retry check restores sharing only when a fresh response confirms the same owner and selected rows.",
+        "Do not count a possible match as saved. Show the difference without changing the grower's current listing.",
         "Create eligible, selected rows in batches of at most 100. Block a second submission before render and until refresh finishes.",
         "Record new listings after each successful batch that creates them. Send only the import ID and counts. Record completion separately when no ready rows remain.",
         "Keep native temp-list names, prices, notes, and explicit cultivar links through import.",
-        "Save up to 100 listings and their optional named list atomically. Reuse exact owned matches and keep retries idempotent.",
+        "Save up to 100 listings and their optional named list atomically. Reuse the reviewed listing ID or reject the batch if the match changed. Keep retries idempotent.",
+        "Check the profile before confirming new listings. If the check fails, offer retry or import without naming. Ask for a garden name only if it is blank. Never rename a garden or infer its name from a file or list.",
+        "When a reviewed match changes, refresh catalog status and focus the warning. Keep reusable rows unchecked across reloads and bulk selection until individually selected.",
         "Advance the saved list version for each import batch so incremental sync includes its membership.",
         "After a saved write, retry a failed dashboard refresh without writing the rows again.",
-        "After a completed Pro import creates listings, let the grower open or copy their public catalog at #listings. Verify the saved profile and import owner on reload.",
+        "Batch public replica refreshes after successful saves. For a stale buyer link, wait briefly and compare again. Never share a stale result.",
+        "After a completed Pro import creates listings, let the grower open or copy their public catalog at #listings. Offer the link only when the saved profile and visible rows match the public copy. Check again without writing. Keep the link stable after the next write. Bypass the public HTML cache for this link so buyers get current inventory.",
       ],
     },
     tests: {
       unit: [],
       integration: [
+        testRef("integration", "tests/db-client-singleton.test.ts"),
+        testRef("integration", "tests/catalog-replica.integration.test.ts"),
         testRef("integration", "tests/dashboard-import-table.test.tsx"),
         testRef("integration", "tests/member-read-bounds.integration.test.ts"),
         testRef("integration", "tests/dashboard-catalog-importer.test.tsx"),
@@ -980,6 +1085,18 @@ export const ATLAS_FLOWS = [
     implementation: {
       entryPoints: [
         {
+          label: "Grower offer and Pro prices",
+          path: "src/app/start-membership/page.tsx",
+        },
+        {
+          label: "Grower actions and destination events",
+          path: "src/app/start-membership/_components/seller-landing-actions.tsx",
+        },
+        {
+          label: "Public preview and membership pricing",
+          path: "src/config/subscription-config.ts",
+        },
+        {
           label: "Importer finish membership offer",
           path: "src/app/(public)/catalog-importer/_components/catalog-importer-publish-actions.tsx",
         },
@@ -1004,6 +1121,14 @@ export const ATLAS_FLOWS = [
           path: "src/server/stripe/create-subscription-checkout.ts",
         },
         {
+          label: "Check Pro status before returning to the saved import",
+          path: "src/app/subscribe/success/page.tsx",
+        },
+        {
+          label: "Sign in to resume membership verification",
+          path: "src/app/sign-in/page.tsx",
+        },
+        {
           label: "Refresh the dashboard membership after checkout",
           path: "src/app/dashboard/_components/dashboard-subscription-refresh-handler.tsx",
         },
@@ -1021,12 +1146,14 @@ export const ATLAS_FLOWS = [
         },
       ],
       invariants: [
+        "Show free Playground access and current Pro prices. Explain that the grower selects listings in the dashboard after checkout. Keep the direct importer, sign-in and saved return paths.",
         "Offer feedback at the importer finish step, after the prepared catalog. Open it only on an explicit click. Keep downloads and checkout independent of the answer.",
         "Use the active PostHog API survey and existing SDK identity. Keep support available when feedback is unavailable.",
         "Keep previews and downloads public. Start account verification only after the paid checkout action. Continue directly to account-bound Stripe checkout or skip payment for active members.",
         "Use the saved import ID for a prepared catalog upgrade. Preserve ordinary dashboard checkout and billing recovery. Recheck membership before charging again if another tab completed checkout.",
         "Return to /catalog-importer unless checkout explicitly came from /playground. Use the saved spreadsheet source for dashboard upgrades. Never infer the editor from the import ID. Record each cancellation once and remove the checkout parameters.",
         "Refresh the member's dashboard cache on return. Send members who need a billing update to the saved import with Update billing available.",
+        "After checkout, open only the matching import. Keep that destination if the member must sign in again after subscription sync. If the draft changed or is missing, offer the original tool. Let growers recheck pending memberships without another payment.",
         "If the sign-in email differs from the checkout email, let the member switch accounts and return to the same checkout without paying again.",
       ],
     },
@@ -1034,15 +1161,21 @@ export const ATLAS_FLOWS = [
       unit: [
         testRef("unit", "tests/catalog-importer-draft.test.ts"),
         testRef("unit", "tests/catalog-importer-file.test.ts"),
+        testRef("unit", "tests/safe-redirect.test.ts"),
       ],
       integration: [
+        testRef("integration", "tests/seller-landing-actions.test.tsx"),
+        testRef("integration", "tests/subscription-config.test.ts"),
+        fullAppIntegrationRef("tests/integration/grower-entry.integration.ts"),
         testRef("integration", "tests/pro-membership-feedback.test.tsx"),
         fullAppIntegrationRef(
           "tests/integration/pro-membership-feedback.integration.ts",
         ),
         testRef("integration", "tests/catalog-importer-workbench.test.tsx"),
         testRef("integration", "tests/dashboard-import-pro-gate.test.tsx"),
+        testRef("integration", "tests/subscribe-success.test.tsx"),
         testRef("integration", "tests/catalog-importer-checkout-page.test.tsx"),
+        testRef("integration", "tests/catalog-import-checkout-attempt.test.ts"),
         testRef(
           "integration",
           "tests/catalog-importer-checkout-router.test.ts",
@@ -1064,7 +1197,7 @@ export const ATLAS_FLOWS = [
           onboardingState(
             "onboarding-membership-offer",
             "Membership offer",
-            "The public grower offer before setup begins.",
+            "Open Playground for free or check the Pro prices.",
             "/start-membership",
           ),
         ],
@@ -1075,7 +1208,7 @@ export const ATLAS_FLOWS = [
           onboardingState(
             "onboarding-importer-start",
             "Catalog source choices",
-            "Upload, manual entry, and sample paths start the same private preview.",
+            "Direct importer visits still support uploads, manual entry, and the sample.",
             "/catalog-importer",
           ),
         ],
@@ -1292,6 +1425,7 @@ export const ATLAS_FLOWS = [
         "A save response acknowledges only its submitted fields and child version. Keep later drafts pending and block navigation until they are saved.",
         "Use five reserved local image records on the realistic profile in a runner-owned disposable snapshot. Refuse attach and explicit database modes.",
         "Keep field and content drafts during refresh and failed navigation saves.",
+        "Refresh the garden name and the address used by View public catalog and Copy link after a profile change in another tab.",
         "Restoring a blank profile field leaves it clean. Clearing a saved garden name remains a change and saves a blank name.",
         "Include child content and media changes in the parent commit.",
         "Keep the selected photo and crop if upload preparation fails. Show the preparation error and retain the server's explicit rejection message.",
@@ -2291,7 +2425,7 @@ export const ATLAS_FLOWS = [
     audience: "public",
     title: "Choose a listing and contact its seller",
     description:
-      "Build a request from a realistically priced listing and review every pre-submit contact state without sending a real message.",
+      "Build a request from a priced listing. On a phone, close the form and reopen it with the same cart. Check each contact state without sending a real message.",
     tests: {
       unit: [testRef("unit", "tests/use-cart.test.tsx")],
       integration: [
@@ -2339,7 +2473,7 @@ export const ATLAS_FLOWS = [
           buyerState(
             "buyer-contact-cart",
             "Contact form with cart",
-            "The request dialog with one realistically priced listing and subtotal.",
+            "Check current offers on every visit. Include the selected listing once in the request subtotal and both emails. Keep removed flowers out. Flag offers the grower no longer lists.",
             "/starcrossedseeds/unpredictable",
             false,
           ),

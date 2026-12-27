@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
+  assignCatalogImportDuplicateGroups,
   cellToText,
   columnIndexToLabel,
   getCatalogImportMappedColumnLabel,
@@ -53,32 +54,38 @@ function getImportSource(draft: CatalogImporterDraft | null) {
 export function useCatalogImporterSession(
   initialDraft: CatalogImporterDraft | null = null,
 ) {
-  const restoredImportState = getCatalogImportState(
-    initialDraft?.matchedRows ?? [],
-  );
   const initialReviewedIssueActions = initialDraft?.reviewedIssueActions ?? [];
-  const [session, setSession] = useState<CatalogImporterSession>(() => ({
-    activeReviewRowId: initialDraft?.activeReviewRowId ?? null,
-    headerRowIndex: initialDraft?.headerRowIndex ?? null,
-    initialIssueCount:
-      initialDraft?.initialIssueCount ??
-      restoredImportState.counts.issueCount +
-        restoredImportState.counts.warningCount,
-    initialReviewCount:
-      initialDraft?.initialReviewCount ??
-      restoredImportState.counts.reviewQueueCount,
-    mapping: initialDraft?.mapping ?? EMPTY_CATALOG_IMPORT_MAPPING,
-    matchedRows: initialDraft?.matchedRows ?? null,
-    matchedRowsKey: initialDraft?.matchedRowsKey ?? null,
-    parsedSpreadsheet: initialDraft?.parsedSpreadsheet ?? null,
-    projectId: initialDraft?.projectId ?? createCatalogImporterProjectId(),
-    reviewedIssueActions: initialReviewedIssueActions,
-    selectedSheetIndex: initialDraft?.selectedSheetIndex ?? 0,
-    importListTitle: initialDraft?.importListTitle ?? "",
-    importListId: initialDraft?.importListId,
-    importOwnerId: initialDraft?.importOwnerId,
-    importSource: getImportSource(initialDraft),
-  }));
+  const [session, setSession] = useState<CatalogImporterSession>(() => {
+    const matchedRows = initialDraft?.matchedRows
+      ? assignCatalogImportDuplicateGroups(initialDraft.matchedRows)
+      : null;
+    const restoredImportState = getCatalogImportState(matchedRows ?? []);
+    return {
+      activeReviewRowId: initialDraft?.activeReviewRowId ?? null,
+      headerRowIndex: initialDraft?.headerRowIndex ?? null,
+      initialIssueCount:
+        initialDraft?.initialIssueCount ??
+        restoredImportState.counts.issueCount +
+          restoredImportState.counts.warningCount,
+      initialReviewCount:
+        initialDraft?.initialReviewCount ??
+        restoredImportState.counts.reviewQueueCount,
+      mapping: initialDraft?.mapping ?? EMPTY_CATALOG_IMPORT_MAPPING,
+      matchedRows,
+      matchedRowsKey: initialDraft?.matchedRowsKey ?? null,
+      parsedSpreadsheet: initialDraft?.parsedSpreadsheet ?? null,
+      projectId: initialDraft?.projectId ?? createCatalogImporterProjectId(),
+      reviewedIssueActions: initialReviewedIssueActions,
+      selectedSheetIndex: initialDraft?.selectedSheetIndex ?? 0,
+      importListTitle: initialDraft?.importListTitle ?? "",
+      importListId: initialDraft?.importListId,
+      importOwnerId: initialDraft?.importOwnerId,
+      importPendingRows: initialDraft?.importPendingRows,
+      importReviewRowIds: initialDraft?.importReviewRowIds,
+      importUncheckedRowIds: initialDraft?.importUncheckedRowIds,
+      importSource: getImportSource(initialDraft),
+    };
+  });
   const sessionRef = useRef(session);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const savedDraft = useRef(initialDraft);
@@ -117,6 +124,53 @@ export function useCatalogImporterSession(
     [],
   );
 
+  const issueActionSequence = useRef(
+    initialReviewedIssueActions.reduce(
+      (highestId, action) => Math.max(highestId, action.id),
+      0,
+    ),
+  );
+  const createReviewedIssueActions = (
+    message: string,
+    previousRows: CatalogImportRow[],
+    affectedRowIds: Iterable<string>,
+  ) => {
+    const { reviewedIssueActions } = sessionRef.current;
+    const affectedIds = new Set(affectedRowIds);
+    const affectedRows = previousRows.filter((row) => affectedIds.has(row.id));
+    if (!affectedRows.length) return reviewedIssueActions;
+
+    return [
+      ...reviewedIssueActions.filter((action) =>
+        action.previousRows.every((row) => !affectedIds.has(row.id)),
+      ),
+      {
+        id: ++issueActionSequence.current,
+        message,
+        previousRows: affectedRows,
+      },
+    ];
+  };
+
+  const prepareKeptDuplicates = (rowIds: string[]) => {
+    const { matchedRows } = sessionRef.current;
+    const retainedIds = new Set(rowIds);
+    if (!retainedIds.size || !matchedRows) return;
+
+    return {
+      matchedRows: matchedRows.map((row) =>
+        retainedIds.has(row.id)
+          ? { ...row, duplicateAccepted: true, duplicateOfSourceRow: null }
+          : row,
+      ),
+      reviewedIssueActions: createReviewedIssueActions(
+        `Kept ${retainedIds.size.toLocaleString()} listings.`,
+        matchedRows,
+        retainedIds,
+      ),
+    };
+  };
+
   const resetSession = useCallback(() => {
     const nextProjectId = createCatalogImporterProjectId();
     return commitSession({
@@ -134,6 +188,9 @@ export function useCatalogImporterSession(
       importListTitle: "",
       importListId: undefined,
       importOwnerId: undefined,
+      importPendingRows: undefined,
+      importReviewRowIds: undefined,
+      importUncheckedRowIds: undefined,
       importSource: undefined,
     });
   }, [commitSession]);
@@ -196,6 +253,8 @@ export function useCatalogImporterSession(
     session,
     sessionRef,
     commitSession,
+    createReviewedIssueActions,
+    prepareKeptDuplicates,
     resetSession,
     flushDraft,
     storageWarning,

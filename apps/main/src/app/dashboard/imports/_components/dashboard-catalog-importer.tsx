@@ -18,10 +18,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
+import { formatPrice } from "@/lib/utils";
+import { getCatalogImportExistingListingDifferences } from "@/lib/catalog-import-existing-listings";
 import type { CatalogImporterDraft } from "@/lib/catalog-importer-draft";
 import { DashboardImportExcludedRows } from "./dashboard-import-excluded-rows";
 import { DashboardImportAlreadyExistingRows } from "./dashboard-import-existing-listings";
-import { DashboardImportPublicCatalogLink } from "./dashboard-import-public-catalog-link";
+import { DashboardPublicCatalogLink } from "@/app/dashboard/_components/dashboard-public-catalog-link";
 import { DashboardImportStartOver } from "./dashboard-import-start-over";
 import { DashboardImportTable } from "./dashboard-import-table";
 import {
@@ -29,6 +31,12 @@ import {
   IMPORT_BUILDER_HREF,
 } from "./dashboard-import-config";
 import { useDashboardCatalogImport } from "./use-dashboard-catalog-import";
+
+function focusUpdate(node: HTMLElement | null) {
+  if (!node) return;
+  node.focus({ preventScroll: true });
+  node.scrollIntoView?.({ block: "center" });
+}
 
 const CHECK_FAILURE_COPY = {
   owner: {
@@ -58,8 +66,15 @@ export function DashboardCatalogImporter({
   initialDraft: CatalogImporterDraft | null;
 }) {
   const {
+    additionalCount,
+    selectRemaining,
+    resetSelection,
+    progress,
+    possibleCount,
     batchResult,
     canShareCatalog,
+    directPlayground,
+    canViewPartialCatalog,
     builderExcludedRows,
     checkingCatalog,
     checkFailure,
@@ -73,9 +88,12 @@ export function DashboardCatalogImporter({
     savedListCount,
     importedRowCount,
     importError,
+    reviewWarning,
     isImporting,
     isRefreshing,
     issueRows,
+    keepBoth,
+    offerPairs,
     liveAnnouncement,
     listTitle,
     listId,
@@ -87,6 +105,14 @@ export function DashboardCatalogImporter({
     retryRefresh,
     reviewRows,
     runImport,
+    selectionHasNewListings,
+    selectionHasExistingListings,
+    publicName,
+    checkingGardenName,
+    retryGardenNameCheck,
+    canNameGarden,
+    gardenName,
+    setGardenName,
     selectedReadyRows,
     selectedRowIds,
     setRowSelected,
@@ -106,11 +132,12 @@ export function DashboardCatalogImporter({
           >
             {hasSpreadsheet
               ? "Finish building your import"
-              : "Build an import first"}
+              : "No import in this browser"}
           </h2>
           <p className="text-muted-foreground text-sm leading-6">
-            Map the spreadsheet, review cultivar matches, and fix data in the
-            shared import builder.
+            {hasSpreadsheet
+              ? "Map the spreadsheet, review cultivar matches, and fix data in the shared import builder."
+              : "Have a Playground list? Open it in the original browser and choose “Review listings”."}
           </p>
         </div>
         <div>
@@ -155,12 +182,72 @@ export function DashboardCatalogImporter({
     );
   }
 
-  const catalogCount = importedRows.length + existingMatchRows.length;
+  const changedListings =
+    initialDraft?.parsedSpreadsheet?.source === "playground"
+      ? existingMatchRows.flatMap(({ comparable, match }) => {
+          const saved = match.listings[0];
+          return saved &&
+            match.kind === "exact" &&
+            getCatalogImportExistingListingDifferences(comparable, saved).length
+            ? [saved]
+            : [];
+        })
+      : [];
+  const hasExactMatches = existingMatchRows.length > possibleCount;
+  const hasSavedRows = importedRows.length > 0 || hasExactMatches;
   const addedThisVisit = batchResult?.totalCreatedCount ?? 0;
-  const startOverControl = (
-    <DashboardImportStartOver disabled={isImporting} onStartOver={startOver} />
-  );
-  const namedListField = (
+  const leftUnchecked = canShareCatalog && readyRows.length > 0;
+  function summaryHeading() {
+    if (leftUnchecked)
+      return `${importListingCount.toLocaleString()} ${importListingCount === 1 ? "listing" : "listings"} saved`;
+    if (!readyRows.length) {
+      if (possibleCount) return "Check possible matches";
+      if (changedListings.length) return "Review saved listings";
+      return hasSavedRows
+        ? "All ready listings are in your catalog"
+        : "No listings can be imported yet";
+    }
+    if (batchResult)
+      return readyRows.length === 1
+        ? "1 listing remains"
+        : `${readyRows.length.toLocaleString()} listings remain`;
+    return readyRows.length === 1
+      ? "1 listing is ready to import"
+      : `${readyRows.length.toLocaleString()} listings are ready to import`;
+  }
+  const buyerView = canViewPartialCatalog ? (
+    <DashboardPublicCatalogLink projectId={projectId} inProgress />
+  ) : null;
+  const importButton =
+    readyRows.length > 0 ? (
+      <AlertDialogTrigger asChild>
+        <Button
+          type="button"
+          className="h-11 w-full sm:w-auto"
+          disabled={selectedReadyRows.length === 0 || isImporting}
+        >
+          {isImporting ? (
+            <>
+              <Spinner />
+              Importing…
+            </>
+          ) : selectedReadyRows.length === 0 ? (
+            "Import selected"
+          ) : (
+            `Import ${selectedReadyRows.length.toLocaleString()} ${
+              selectedReadyRows.length === 1 ? "listing" : "listings"
+            }`
+          )}
+        </Button>
+      </AlertDialogTrigger>
+    ) : null;
+  const showListFirst =
+    hasExactMatches || !!initialDraft?.importListTitle?.trim();
+  const canNameList =
+    !listId &&
+    !canShareCatalog &&
+    (readyRows.length > 0 || (hasExactMatches && importListingCount === 0));
+  const namedListField = canNameList ? (
     <div className="flex max-w-md flex-col gap-2">
       <Label htmlFor="import-list-title">
         Save together in a named list (optional)
@@ -169,23 +256,18 @@ export function DashboardCatalogImporter({
         id="import-list-title"
         value={listTitle}
         maxLength={200}
-        disabled={isImporting || !!listId}
+        disabled={isImporting}
         onChange={(event) => setListTitle(event.target.value)}
         placeholder="Club plant sale"
-        aria-describedby="import-list-help"
+        aria-describedby={hasExactMatches ? "import-list-help" : undefined}
       />
-      <p id="import-list-help" className="text-muted-foreground text-sm">
-        Leave blank to add listings to your catalog only. Exact matches already
-        in your catalog can join the list without being duplicated.
-      </p>
-      {listId ? (
-        <Link className="underline" href={`/dashboard/lists/${listId}`}>
-          View saved list
-        </Link>
+      {hasExactMatches ? (
+        <p id="import-list-help" className="text-muted-foreground text-sm">
+          Name a list to include exact matches without creating duplicates.
+        </p>
       ) : null}
-      {storageWarning ? <p role="alert">{storageWarning}</p> : null}
     </div>
-  );
+  ) : null;
 
   return (
     <AlertDialog>
@@ -203,32 +285,53 @@ export function DashboardCatalogImporter({
             <div className="flex flex-col gap-2">
               <h2
                 id="import-summary-heading"
-                className="text-xl font-semibold tracking-tight"
+                tabIndex={-1}
+                ref={canShareCatalog && batchResult ? focusUpdate : undefined}
+                className="text-xl font-semibold tracking-tight focus:outline-none"
               >
-                {readyRows.length === 0
-                  ? catalogCount > 0
-                    ? "All ready listings are in your catalog"
-                    : "No listings can be imported yet"
-                  : batchResult
-                    ? readyRows.length === 1
-                      ? "1 listing remains"
-                      : `${readyRows.length.toLocaleString()} listings remain`
-                    : readyRows.length === 1
-                      ? "1 listing is ready to import"
-                      : `${readyRows.length.toLocaleString()} listings are ready to import`}
+                {summaryHeading()}
               </h2>
-              {readyRows.length > 0 ? (
-                <p className="text-muted-foreground">
-                  Import up to 100 listings at a time.{" "}
-                  <span className="text-foreground font-medium">
-                    {selectedReadyRows.length.toLocaleString()} of{" "}
-                    {Math.min(
-                      IMPORT_BATCH_SIZE,
-                      readyRows.length,
-                    ).toLocaleString()}{" "}
-                    selected.
-                  </span>
+              {leftUnchecked ? (
+                <p className="text-muted-foreground text-sm">
+                  {readyRows.length.toLocaleString()} left unchecked.
                 </p>
+              ) : readyRows.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                  <span
+                    className="font-medium"
+                    role="status"
+                    tabIndex={-1}
+                    ref={progress ? focusUpdate : undefined}
+                  >
+                    {progress
+                      ? `${progress.saved.toLocaleString()} of ${progress.total.toLocaleString()} saved. Keep this page open.`
+                      : `${selectedReadyRows.length.toLocaleString()} of ${readyRows.length.toLocaleString()} selected.`}
+                  </span>
+                  {!isImporting && readyRows.length > IMPORT_BATCH_SIZE ? (
+                    additionalCount > 0 ? (
+                      <Button
+                        type="button"
+                        variant="link"
+                        className="h-auto p-0"
+                        onClick={selectRemaining}
+                      >
+                        {additionalCount + selectedReadyRows.length ===
+                        readyRows.length
+                          ? `Select all ${readyRows.length.toLocaleString()}`
+                          : `Select ${additionalCount.toLocaleString()} more`}
+                      </Button>
+                    ) : selectedReadyRows.length > IMPORT_BATCH_SIZE ? (
+                      <Button
+                        type="button"
+                        variant="link"
+                        className="h-auto p-0"
+                        onClick={resetSelection}
+                      >
+                        Back to first {IMPORT_BATCH_SIZE}
+                      </Button>
+                    ) : null
+                  ) : null}
+                </div>
               ) : canShareCatalog ? (
                 <p className="text-muted-foreground text-sm">
                   {importListingCount.toLocaleString()}{" "}
@@ -243,40 +346,86 @@ export function DashboardCatalogImporter({
                 </p>
               ) : null}
             </div>
-            {canShareCatalog ? null : startOverControl}
+            {leftUnchecked ? null : importButton}
           </div>
 
-          {canShareCatalog ? <DashboardImportPublicCatalogLink /> : null}
+          {changedListings.length > 0 && (
+            <p className="text-muted-foreground text-sm wrap-anywhere">
+              {changedListings.length === 1 ? (
+                <>
+                  Your catalog still shows {changedListings[0]!.title}.{" "}
+                  <Link
+                    className="text-primary font-medium underline underline-offset-4"
+                    href={`/dashboard/listings?editing=${encodeURIComponent(changedListings[0]!.id)}`}
+                  >
+                    Edit saved listing
+                  </Link>
+                </>
+              ) : (
+                <>
+                  {changedListings.length.toLocaleString()} saved listings
+                  differ from Playground. Open their names below to edit them.
+                </>
+              )}
+            </p>
+          )}
+          {canShareCatalog ? (
+            <DashboardPublicCatalogLink
+              projectId={projectId}
+              directPlayground={directPlayground}
+            />
+          ) : null}
 
-          {canShareCatalog ? null : namedListField}
+          {storageWarning ? <p role="alert">{storageWarning}</p> : null}
 
           {batchResult && !canShareCatalog ? (
             <Alert>
+              <div className="flex flex-wrap items-center gap-x-5">
+                <div>
+                  <AlertTitle>
+                    {batchResult.createdCount === 0
+                      ? "No new listings needed"
+                      : `${batchResult.createdCount.toLocaleString()} ${batchResult.createdCount === 1 ? "listing" : "listings"} imported`}
+                  </AlertTitle>
+                  <AlertDescription>
+                    {batchResult.alreadyExistedCount > 0
+                      ? `${batchResult.alreadyExistedCount.toLocaleString()} already ${
+                          batchResult.alreadyExistedCount === 1
+                            ? "exists"
+                            : "exist"
+                        }. `
+                      : null}
+                    {batchResult.remainingCount.toLocaleString()}{" "}
+                    {batchResult.remainingCount === 1
+                      ? "listing remains"
+                      : "listings remain"}
+                    .
+                  </AlertDescription>
+                </div>
+                {buyerView}
+              </div>
+            </Alert>
+          ) : (
+            buyerView
+          )}
+
+          {importError || reviewWarning ? (
+            <Alert
+              variant="destructive"
+              tabIndex={-1}
+              id="import-warning"
+              ref={focusUpdate}
+            >
+              <AlertCircle />
               <AlertTitle>
-                {batchResult.createdCount === 0
-                  ? "No new listings needed"
-                  : `${batchResult.createdCount.toLocaleString()} ${batchResult.createdCount === 1 ? "listing" : "listings"} imported`}
+                {importError
+                  ? "Import did not finish"
+                  : "Review your selection"}
               </AlertTitle>
               <AlertDescription>
-                {batchResult.alreadyExistedCount > 0
-                  ? `${batchResult.alreadyExistedCount.toLocaleString()} already ${
-                      batchResult.alreadyExistedCount === 1 ? "exists" : "exist"
-                    }. `
-                  : null}
-                {batchResult.remainingCount.toLocaleString()}{" "}
-                {batchResult.remainingCount === 1
-                  ? "listing remains"
-                  : "listings remain"}
-                .
+                {importError ? <p>{importError}</p> : null}
+                {reviewWarning ? <p>{reviewWarning}</p> : null}
               </AlertDescription>
-            </Alert>
-          ) : null}
-
-          {importError ? (
-            <Alert variant="destructive">
-              <AlertCircle />
-              <AlertTitle>Import did not finish</AlertTitle>
-              <AlertDescription>{importError}</AlertDescription>
             </Alert>
           ) : null}
 
@@ -301,6 +450,49 @@ export function DashboardCatalogImporter({
             </Alert>
           ) : null}
 
+          {offerPairs.map((pair) => (
+            <div
+              key={pair.secondId}
+              role="group"
+              aria-label={`Offers for ${pair.title}`}
+              className="flex min-w-0 flex-col gap-3 rounded-lg border p-4 text-sm"
+            >
+              <h3 className="font-semibold wrap-anywhere">
+                Two offers for {pair.title}
+              </h3>
+              <ul className="flex flex-col gap-2">
+                {pair.offers.map(({ description, price }) => (
+                  <li
+                    key={description}
+                    className="flex items-start justify-between gap-3"
+                  >
+                    <span className="wrap-anywhere whitespace-pre-line">
+                      {description}
+                    </span>
+                    <span className="font-medium tabular-nums">
+                      {formatPrice(price)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-muted-foreground">
+                  Only the first is ready.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isImporting || !!storageWarning}
+                  onClick={() => void keepBoth(pair)}
+                >
+                  Keep both
+                </Button>
+              </div>
+            </div>
+          ))}
+
+          {showListFirst ? namedListField : null}
+
           {readyRows.length > 0 ? (
             <DashboardImportTable
               key={importedRowCount}
@@ -308,12 +500,24 @@ export function DashboardCatalogImporter({
               disabled={isImporting}
               onRowSelectionChange={setRowSelected}
               onRowsSelectionChange={setRowsSelected}
-              selectionLimit={IMPORT_BATCH_SIZE}
               selectedRowIds={selectedRowIds}
             />
           ) : null}
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          {leftUnchecked ? importButton : null}
+          {showListFirst ? null : namedListField}
+
+          <div className="flex flex-wrap items-center gap-3">
+            {!isImporting && !readyRows.length && hasSavedRows ? (
+              <Button asChild variant={canShareCatalog ? "outline" : "default"}>
+                <Link href="/dashboard/listings">View listings</Link>
+              </Button>
+            ) : null}
+            {listId && !isImporting ? (
+              <Button asChild variant="outline">
+                <Link href={`/dashboard/lists/${listId}`}>View saved list</Link>
+              </Button>
+            ) : null}
             {isImporting ? (
               <Button variant="outline" disabled>
                 Return to import builder
@@ -323,33 +527,11 @@ export function DashboardCatalogImporter({
                 <Link href={IMPORT_BUILDER_HREF}>Return to import builder</Link>
               </Button>
             )}
-            {readyRows.length > 0 ? (
-              <AlertDialogTrigger asChild>
-                <Button
-                  type="button"
-                  disabled={selectedReadyRows.length === 0 || isImporting}
-                >
-                  {isImporting ? (
-                    <>
-                      <Spinner />
-                      Importing…
-                    </>
-                  ) : (
-                    `Import ${selectedReadyRows.length.toLocaleString()} ${
-                      selectedReadyRows.length === 1 ? "listing" : "listings"
-                    }`
-                  )}
-                </Button>
-              </AlertDialogTrigger>
-            ) : catalogCount > 0 ? (
-              <Button asChild variant={canShareCatalog ? "outline" : "default"}>
-                <Link href="/dashboard/listings">View listings</Link>
-              </Button>
-            ) : null}
-            {canShareCatalog ? startOverControl : null}
+            <DashboardImportStartOver
+              disabled={isImporting}
+              onStartOver={startOver}
+            />
           </div>
-
-          {canShareCatalog ? namedListField : null}
 
           <DashboardImportAlreadyExistingRows
             importedRows={importedRows}
@@ -375,16 +557,39 @@ export function DashboardCatalogImporter({
           </div>
         </section>
 
-        <AlertDialogContent>
+        <AlertDialogContent
+          className="max-h-[90dvh] overflow-y-auto"
+          onCloseAutoFocus={(event) => {
+            if (
+              document.activeElement?.id === "import-warning" ||
+              document.activeElement?.id === "import-summary-heading"
+            )
+              event.preventDefault();
+          }}
+        >
           <AlertDialogHeader>
-            <AlertDialogTitle>
+            <AlertDialogTitle className="wrap-anywhere">
               Import {selectedReadyRows.length.toLocaleString()}{" "}
-              {selectedReadyRows.length === 1 ? "listing" : "listings"}?
+              {selectedReadyRows.length === 1 ? "listing" : "listings"}
+              {publicName ? ` to ${publicName}` : ""}?
             </AlertDialogTitle>
             <AlertDialogDescription>
+              {selectionHasNewListings
+                ? "New listings go public immediately. Private notes stay private."
+                : null}
+              {selectionHasNewListings &&
+              selectedReadyRows.some((row) => row.price === null)
+                ? " Only priced flowers have an Add to cart button."
+                : null}
+              {selectedReadyRows.length > IMPORT_BATCH_SIZE
+                ? " Keep this page open until we finish."
+                : null}
               {listTitle.trim()
-                ? `These listings will be added to your catalog and the list “${listTitle.trim()}”. Exact existing listings will be reused.`
-                : "These listings will be added to your catalog."}
+                ? ` We’ll add your selection to “${listTitle.trim()}”.`
+                : null}
+              {selectionHasExistingListings
+                ? " Exact matches are reused. Hidden listings stay hidden."
+                : null}
               {readyRows.length - selectedReadyRows.length > 0
                 ? ` ${(
                     readyRows.length - selectedReadyRows.length
@@ -396,14 +601,55 @@ export function DashboardCatalogImporter({
                 : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {checkingGardenName ? (
+            <p role="status" className="text-muted-foreground text-sm">
+              Checking your garden name…
+            </p>
+          ) : retryGardenNameCheck ? (
+            <div className="flex items-center gap-3">
+              <p role="alert" className="text-sm">
+                We couldn’t check your garden name. Importing won’t change it.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={retryGardenNameCheck}
+              >
+                Retry
+              </Button>
+            </div>
+          ) : canNameGarden ? (
+            <div className="grid gap-2">
+              <Label htmlFor="import-garden-name">Garden name (optional)</Label>
+              <Input
+                id="import-garden-name"
+                value={gardenName}
+                maxLength={200}
+                onChange={(event) => setGardenName(event.target.value)}
+                aria-describedby="import-garden-help"
+              />
+              <p
+                id="import-garden-help"
+                className="text-muted-foreground text-sm"
+              >
+                Buyers see this name on your catalog.
+              </p>
+            </div>
+          ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               data-ph-capture-attribute-action="import-catalog"
-              disabled={isImporting || selectedReadyRows.length === 0}
+              disabled={
+                isImporting ||
+                checkingGardenName ||
+                selectedReadyRows.length === 0
+              }
               onClick={() => void runImport()}
             >
-              Import listings
+              {retryGardenNameCheck
+                ? "Import listings only"
+                : "Import listings"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

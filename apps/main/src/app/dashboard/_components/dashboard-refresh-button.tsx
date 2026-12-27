@@ -30,6 +30,7 @@ export function DashboardRefreshButton() {
     try {
       await Promise.all([
         refreshDashboardCatalog(),
+        utils.dashboardV2.listing.publicCatalogLink.invalidate(),
         utils.dashboardV2.userProfile.get.invalidate(),
         utils.stripe.getSubscription.invalidate(),
       ]);

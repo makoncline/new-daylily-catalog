@@ -98,9 +98,7 @@ function Price({ price }: { price: number | null }) {
 
   return (
     <div className="absolute top-2 right-2">
-      <Badge variant="secondary" className="backdrop-blur-sm">
-        {formatPrice(price)}
-      </Badge>
+      <Badge variant="secondary">{formatPrice(price)}</Badge>
     </div>
   );
 }

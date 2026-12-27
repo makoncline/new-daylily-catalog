@@ -3,12 +3,15 @@
 import styles from "../playground.module.css";
 import { useId, useState } from "react";
 import { FileUp } from "lucide-react";
-import { detectTempHeader, countTempSheetRows } from "../_lib/temp-list-values";
+import { countTempSheetRows } from "../_lib/temp-list-values";
 import { useDropzone } from "react-dropzone";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Field,
+  FieldContent,
+  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -36,9 +39,13 @@ import {
 } from "../_lib/temp-list";
 import {
   dashboardListExample,
+  findFanSizeColumn,
+  findSoldOutRows,
   getTempSheetColumns,
+  getTempPriceColumns,
   isTempListExport,
   readTempListSheet,
+  selectTempSheet,
   suggestTempColumnMapping,
 } from "../_lib/temp-list-spreadsheet";
 
@@ -66,8 +73,9 @@ export function TempListSpreadsheetInput({
   remaining,
   reviewing,
   sheetDraft,
+  reading,
+  setReading,
   onAdd,
-  onSourceChange,
   onSheetChange,
 }: {
   disabled: boolean;
@@ -75,9 +83,10 @@ export function TempListSpreadsheetInput({
   remaining: number;
   reviewing: boolean;
   sheetDraft: CatalogSpreadsheetInput | null;
+  reading: boolean;
+  setReading: (reading: boolean) => void;
   onSheetChange: (sheet: CatalogSpreadsheetInput | null) => void;
   onAdd?: (batch: TempInputBatch) => Promise<boolean>;
-  onSourceChange: () => void;
 }) {
   const inputId = useId();
   const errorId = `${inputId}-error`;
@@ -85,12 +94,13 @@ export function TempListSpreadsheetInput({
   const sheetIndex = sheetDraft?.index ?? 0;
   const header = sheetDraft?.header ?? null;
   const mapping = sheetDraft?.mapping;
-  const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sheet = workbook?.sheets[sheetIndex];
   const dataRows = sheet?.rows.slice((header ?? -1) + 1) ?? [];
   const sourceColumns = sheet ? getTempSheetColumns(sheet, header) : [];
   const exported = isTempListExport(sourceColumns);
+  const fanSize =
+    sheet && mapping ? findFanSizeColumn(sheet, header, mapping) : null;
   const listExample =
     sheet && mapping && dashboardListExample(sheet, header, mapping.lists);
   const needsListChoice = Boolean(listExample && !sheetDraft?.listSeparator);
@@ -108,16 +118,36 @@ export function TempListSpreadsheetInput({
       ),
       field:
         FIELDS.find(({ key }) => mapping?.[key] === column.index)?.key ??
-        "extra",
+        (column.index === fanSize && mapping?.fanSize === fanSize
+          ? "fanSize"
+          : "extra"),
     }));
-  const rowCount = dataRows.filter((row) =>
-    row.some((cell) => cellToText(cell)),
-  ).length;
+  const prices = sheet ? getTempPriceColumns(sheet, header).choices : [];
+  const priceChoices = columns.filter(
+    ({ index, field }) =>
+      (field === "extra" || field === "price") && prices.includes(index),
+  );
+  const needsPriceChoice =
+    priceChoices.length > 0 &&
+    mapping?.price == null &&
+    !sheetDraft?.omitPrices;
+  const soldOut =
+    sheet && mapping ? findSoldOutRows(sheet, header, mapping) : undefined;
+  const skipRows = sheetDraft?.includeSoldOut ? undefined : soldOut;
+  const skippedLabel =
+    skipRows?.size === 1
+      ? `Row ${Array.from(skipRows)[0]! + 1}`
+      : "Skipped rows";
+  const rowCount =
+    dataRows.filter((row) => row.some((cell) => cellToText(cell))).length -
+    (skipRows?.size ?? 0);
   const busy = disabled || reading;
   const mappingHelp = !onAdd
     ? "Check the cultivar name column before matching."
     : rowCount === 0
-      ? "No rows to check. Check the sheet and header row."
+      ? skipRows?.size
+        ? "All rows are marked sold out."
+        : "No rows to check. Check the sheet and header row."
       : mapping?.title == null
         ? "Choose “Cultivar name” for the column with flower names."
         : null;
@@ -127,15 +157,7 @@ export function TempListSpreadsheetInput({
       : null;
 
   function selectSheet(next: ParsedSpreadsheet, index: number) {
-    onSourceChange();
-    const sheet = next.sheets[index]!;
-    const detected = detectTempHeader(sheet.rows);
-    onSheetChange({
-      workbook: next,
-      index,
-      header: detected,
-      mapping: suggestTempColumnMapping(sheet, detected),
-    });
+    onSheetChange(selectTempSheet(next, index));
     setError(null);
   }
 
@@ -144,7 +166,6 @@ export function TempListSpreadsheetInput({
     setError(null);
     try {
       const next = await parseCatalogImportFile(file, {
-        strictCsv: true,
         countRows: countTempSheetRows,
       });
       selectSheet(next, 0);
@@ -179,15 +200,24 @@ export function TempListSpreadsheetInput({
   });
 
   async function addSheet() {
-    if (!onAdd || !sheet || !mapping || busy || needsListChoice) return;
+    if (
+      !onAdd ||
+      !sheet ||
+      !mapping ||
+      busy ||
+      !rowCount ||
+      needsListChoice ||
+      needsPriceChoice
+    )
+      return;
     setError(null);
     try {
-      const batch = readTempListSheet(
-        sheet,
-        header,
-        mapping,
-        Boolean(listExample && sheetDraft?.listSeparator === "comma"),
-      );
+      const batch = readTempListSheet(sheet, header, mapping, {
+        splitCommas: Boolean(
+          listExample && sheetDraft?.listSeparator === "comma",
+        ),
+        skipRows,
+      });
       const count = batch.listings.length + (batch.issues?.length ?? 0);
       if (!count) throw new Error("There are no named entries in this sheet.");
       if (count > remaining) throw new Error(catalogCapacityMessage(remaining));
@@ -207,7 +237,15 @@ export function TempListSpreadsheetInput({
       {workbook && sheet ? (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="min-w-0 font-medium break-all">{workbook.fileName}</p>
+            <p className="min-w-0 font-medium break-all">
+              {workbook.fileName}
+              {workbook.sheets.length === 1 &&
+                /\.xlsx$/i.test(workbook.fileName) && (
+                  <span className="text-muted-foreground ml-2">
+                    {sheet.name}
+                  </span>
+                )}
+            </p>
             <div className="flex flex-wrap gap-2">
               <Button variant="ghost" size="sm" disabled={busy} onClick={open}>
                 Choose another file
@@ -222,7 +260,7 @@ export function TempListSpreadsheetInput({
                     setError(null);
                   }}
                 >
-                  Remove file
+                  {workbook.source === "manual" ? "Undo paste" : "Remove file"}
                 </Button>
               ) : null}
             </div>
@@ -267,7 +305,6 @@ export function TempListSpreadsheetInput({
                   value={header === null ? "none" : String(header)}
                   disabled={busy}
                   onValueChange={(value) => {
-                    onSourceChange();
                     const next = value === "none" ? null : Number(value);
                     onSheetChange({
                       workbook,
@@ -338,14 +375,22 @@ export function TempListSpreadsheetInput({
                       disabled={busy}
                       value={field}
                       onValueChange={(value) => {
-                        onSourceChange();
                         if (!sheetDraft) return;
                         const next = { ...sheetDraft.mapping };
                         for (const { key } of FIELDS)
                           if (next[key] === index) next[key] = null;
                         const field = FIELDS.find(({ key }) => key === value);
                         if (field) next[field.key] = index;
-                        onSheetChange({ ...sheetDraft, mapping: next });
+                        if (index === fanSize)
+                          next.fanSize = value === "fanSize" ? index : null;
+                        onSheetChange({
+                          ...sheetDraft,
+                          mapping: next,
+                          omitPrices:
+                            next.price !== mapping?.price
+                              ? false
+                              : sheetDraft.omitPrices,
+                        });
                         setError(null);
                       }}
                     >
@@ -355,6 +400,11 @@ export function TempListSpreadsheetInput({
                       <SelectContent>
                         <SelectGroup>
                           <SelectItem value="extra">Download only</SelectItem>
+                          {index === fanSize && (
+                            <SelectItem value="fanSize">
+                              Add to description
+                            </SelectItem>
+                          )}
                           {FIELDS.map(({ key, label }) => (
                             <SelectItem key={key} value={key}>
                               {label}
@@ -368,6 +418,58 @@ export function TempListSpreadsheetInput({
               ))}
             </TableBody>
           </Table>
+          {priceChoices.length > 0 &&
+          sheetDraft &&
+          (mapping?.price == null ||
+            priceChoices.some(({ index }) => index === mapping.price)) ? (
+            <Field>
+              <FieldTitle id={`${inputId}-price`}>
+                Which price should buyers see?
+              </FieldTitle>
+              <RadioGroup
+                className="gap-0"
+                aria-labelledby={`${inputId}-price`}
+                value={
+                  mapping?.price != null
+                    ? String(mapping.price)
+                    : sheetDraft.omitPrices
+                      ? "none"
+                      : ""
+                }
+                disabled={busy}
+                onValueChange={(value) => {
+                  onSheetChange({
+                    ...sheetDraft,
+                    mapping: {
+                      ...sheetDraft.mapping,
+                      price: value === "none" ? null : Number(value),
+                    },
+                    omitPrices: value === "none",
+                  });
+                  setError(null);
+                }}
+              >
+                {priceChoices.map(({ index, label, sample }) => (
+                  <FieldLabel
+                    key={index}
+                    className="min-h-11 w-full cursor-pointer items-center"
+                  >
+                    <RadioGroupItem value={String(index)} />
+                    <span className="wrap-anywhere">{label}</span>
+                    {sample ? (
+                      <span className="text-muted-foreground truncate">
+                        {sample}
+                      </span>
+                    ) : null}
+                  </FieldLabel>
+                ))}
+                <FieldLabel className="min-h-11 w-full cursor-pointer items-center">
+                  <RadioGroupItem value="none" />
+                  No prices
+                </FieldLabel>
+              </RadioGroup>
+            </Field>
+          ) : null}
           {listExample && sheetDraft ? (
             <Field>
               <FieldTitle id={inputId}>
@@ -384,7 +486,6 @@ export function TempListSpreadsheetInput({
                 disabled={busy}
                 onValueChange={(value) => {
                   if (value !== "comma" && value !== "newline") return;
-                  onSourceChange();
                   onSheetChange({ ...sheetDraft, listSeparator: value });
                 }}
               >
@@ -401,14 +502,48 @@ export function TempListSpreadsheetInput({
           ) : null}
           {columns.some(({ field }) => field === "extra") ? (
             <p className="text-muted-foreground text-sm">
-              “Download only” keeps the column in your spreadsheet without
-              showing it on the cards.
+              {fanSize !== null && mapping?.fanSize !== fanSize
+                ? "To show fan sizes on cards, choose “Add to description” for Fan size."
+                : "“Download only” keeps the column in your spreadsheet without showing it on the cards."}
             </p>
+          ) : null}
+          {sheetDraft && soldOut?.size ? (
+            <FieldLabel htmlFor={`${inputId}-stock`}>
+              <Field orientation="horizontal">
+                <Checkbox
+                  id={`${inputId}-stock`}
+                  checked={!sheetDraft.includeSoldOut}
+                  aria-labelledby={`${inputId}-stock-label`}
+                  aria-describedby={`${inputId}-stock-description`}
+                  disabled={busy}
+                  onCheckedChange={(checked) =>
+                    onSheetChange({
+                      ...sheetDraft,
+                      includeSoldOut: checked === false,
+                    })
+                  }
+                />
+                <FieldContent>
+                  <FieldTitle id={`${inputId}-stock-label`}>
+                    Skip {soldOut.size} sold-out{" "}
+                    {soldOut.size === 1 ? "row" : "rows"}
+                  </FieldTitle>
+                  <FieldDescription id={`${inputId}-stock-description`}>
+                    {sheetDraft.includeSoldOut
+                      ? "Buyers can request these flowers if you publish them."
+                      : `${skippedLabel} won’t be added or downloaded.`}
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+            </FieldLabel>
           ) : null}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <Button
               disabled={
-                busy || needsListChoice || Boolean(mappingHelp ?? capacityError)
+                busy ||
+                needsListChoice ||
+                needsPriceChoice ||
+                Boolean(mappingHelp ?? capacityError)
               }
               onClick={() => void addSheet()}
             >
@@ -420,7 +555,7 @@ export function TempListSpreadsheetInput({
               className="text-muted-foreground text-sm"
             >
               {mappingHelp ??
-                (capacityError || needsListChoice
+                (capacityError || needsPriceChoice || needsListChoice
                   ? null
                   : `${rowCount} ${rowCount === 1 ? "row" : "rows"} ready to check`)}
             </p>
@@ -457,8 +592,7 @@ export function TempListSpreadsheetInput({
       )}
       {!workbook ? (
         <p className="text-muted-foreground max-w-3xl text-sm">
-          Reopen a Playground download or use a copy of your listings from
-          Dashboard → Listings → Download CSV.
+          One column of flower names is enough. You can add prices later.
         </p>
       ) : null}
       {error || capacityError ? (

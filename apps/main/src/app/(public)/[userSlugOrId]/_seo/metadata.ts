@@ -2,6 +2,7 @@ import { IMAGES } from "@/lib/constants/images";
 import { getOptimizedMetaImageUrl } from "@/lib/utils/cloudflareLoader";
 import { reportError } from "@/lib/error-utils";
 import { METADATA_CONFIG } from "@/config/constants";
+import { getPublicGardenName } from "@/lib/profile-content";
 import { getSocialCardImageUrl } from "@/lib/social-card";
 import {
   buildPublicPageMetadata,
@@ -52,8 +53,10 @@ function hasOnlyCollectionParams(
   searchParams: PublicCatalogSearchParamRecord | undefined,
   collectionParam: "lists" | "price",
 ) {
-  return Object.keys(searchParams ?? {}).every((key) =>
-    [collectionParam, "mode", "page", "size"].includes(key),
+  return Object.keys(searchParams ?? {}).every(
+    (key) =>
+      (key === "live" && searchParams?.live === "1") ||
+      [collectionParam, "mode", "page", "size"].includes(key),
   );
 }
 
@@ -97,14 +100,16 @@ async function createProfileMetadata(
   }
 
   try {
-    const title = profile.title ?? "Daylily Catalog";
+    const title = getPublicGardenName(profile.title);
+    const isSiteName = title === METADATA_CONFIG.SITE_NAME;
 
     // Generate description with proper length
     let description = profile.description?.trim().replace(/\s+/g, " ") ?? "";
 
     // If no description, create one with available information
     if (!description) {
-      description = `Browse the public daylily catalog from ${title}, with listings, photos, prices, availability, garden details, and collection information.${
+      const attribution = isSiteName ? "" : ` from ${title}`;
+      description = `Browse the public daylily catalog${attribution}, with listings, photos, prices, availability, garden details, and collection information.${
         profile.location ? ` Located in ${profile.location}.` : ""
       }`;
     }
@@ -129,11 +134,11 @@ async function createProfileMetadata(
       ...buildPublicPageMetadata({
         canonicalPath: `/${canonicalUserSlug}`,
         description: description.trim(),
-        imageAlt: `${title} catalog preview`,
+        imageAlt: `${title} preview`,
         imageUrl,
         pageUrl,
         socialImageUrl,
-        title: `${title} | ${METADATA_CONFIG.SITE_NAME}`,
+        title: isSiteName ? title : `${title} | ${METADATA_CONFIG.SITE_NAME}`,
       }),
       url,
     };
@@ -182,7 +187,7 @@ export function generateCollectionMetadata(
   searchParams: PublicCatalogSearchParamRecord | undefined,
   baseUrl: string,
 ) {
-  const sellerTitle = profile.title ?? "Daylily Catalog";
+  const sellerTitle = getPublicGardenName(profile.title);
   const selectedList = profile.lists.find(
     (list) => list.id === getSingleListId(searchParams?.lists),
   );

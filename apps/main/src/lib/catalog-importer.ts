@@ -252,14 +252,30 @@ export function getCatalogImportRowDisposition(
   return "ready";
 }
 
-export function prepareCatalogImportListing(
+type CatalogImportIdentity = Pick<
+  CatalogImportPreparedListing,
+  "cultivarReferenceId" | "title"
+>;
+
+function getCatalogImportIdentity(
   row: CatalogImportRow,
-): CatalogImportPreparedListing {
+): CatalogImportIdentity {
   return {
     cultivarReferenceId:
       row.cultivarReferenceIdWarning === null
         ? (row.match?.cultivarReferenceId ?? null)
         : null,
+    title: row.preserveTitle
+      ? row.title
+      : (row.match?.displayName ?? row.title),
+  };
+}
+
+export function prepareCatalogImportListing(
+  row: CatalogImportRow,
+): CatalogImportPreparedListing {
+  return {
+    ...getCatalogImportIdentity(row),
     description: row.description.trim() || null,
     price: row.priceWarning === null ? row.price : null,
     privateNote:
@@ -267,9 +283,6 @@ export function prepareCatalogImportListing(
         ? appendCatalogImportOriginalPriceNote(row.privateNote, row.sourcePrice)
         : row.privateNote
       ).trim() || null,
-    title: row.preserveTitle
-      ? row.title
-      : (row.match?.displayName ?? row.title),
   };
 }
 
@@ -286,35 +299,62 @@ export interface CatalogImportDownloadSummary {
   unresolvedWarningCount: number;
 }
 
-export function getCatalogImportDuplicateGroupKey(
-  row: Pick<CatalogImportRow, "match" | "title">,
+export function getCatalogImportGroupStarts(
+  listings: (CatalogImportIdentity | null)[],
 ) {
-  if (row.match?.cultivarReferenceId) {
-    return `cultivar:${row.match.cultivarReferenceId}`;
+  const starts = listings.map((_, index) => index);
+  const byCultivar = new Map<string, number>();
+  const unlinkedByName = new Map<string, number>();
+  const names = listings.map((listing, index) => {
+    const name = normalizeCultivarName(listing?.title);
+    if (name && !listing?.cultivarReferenceId) unlinkedByName.set(name, index);
+    return name;
+  });
+
+  function first(index: number) {
+    while (starts[index] !== index) {
+      const parent = starts[index]!;
+      starts[index] = starts[parent]!;
+      index = parent;
+    }
+    return index;
   }
 
-  const normalizedTitle = normalizeCultivarName(row.title);
-  return normalizedTitle ? `name:${normalizedTitle}` : null;
+  function join(index: number, other: number | undefined) {
+    if (other === undefined) return;
+    const a = first(index);
+    const b = first(other);
+    starts[Math.max(a, b)] = Math.min(a, b);
+  }
+
+  // An unlinked title can match multiple cultivars, each with its own sale names.
+  listings.forEach((listing, index) => {
+    const id = listing?.cultivarReferenceId;
+    if (id) {
+      join(index, byCultivar.get(id));
+      byCultivar.set(id, index);
+    }
+    const name = names[index];
+    if (name) join(index, unlinkedByName.get(name));
+  });
+  return starts.map(first);
 }
 
 export function assignCatalogImportDuplicateGroups(rows: CatalogImportRow[]) {
-  const firstRowByGroup = new Map<string, CatalogImportRow>();
-
-  return rows.map((row) => {
-    if (row.rowKind === "ignored" || row.outputState === "removed") {
-      return { ...row, duplicateOfSourceRow: null };
-    }
-
-    const groupKey = getCatalogImportDuplicateGroupKey(row);
-    const firstRow = groupKey ? (firstRowByGroup.get(groupKey) ?? null) : null;
+  const starts = getCatalogImportGroupStarts(
+    rows.map((row) =>
+      row.rowKind === "ignored" || row.outputState === "removed"
+        ? null
+        : getCatalogImportIdentity(row),
+    ),
+  );
+  return starts.map((first, index) => {
+    const row = rows[index]!;
+    const firstRow = rows[first]!;
     const duplicateOfSourceRow =
-      firstRow && !(firstRow.duplicateAccepted && row.duplicateAccepted)
+      first !== index && !(firstRow.duplicateAccepted && row.duplicateAccepted)
         ? firstRow.sourceRow
         : null;
-
-    if (groupKey && firstRow === null) {
-      firstRowByGroup.set(groupKey, row);
-    }
 
     return row.duplicateOfSourceRow === duplicateOfSourceRow
       ? row
@@ -637,7 +677,7 @@ export function columnIndexToLabel(index: number) {
   return label;
 }
 
-function getHeaderField(label: string) {
+export function getHeaderField(label: string) {
   const normalized = label.trim().toLowerCase();
 
   for (const [field, patterns] of Object.entries(HEADER_PATTERNS)) {

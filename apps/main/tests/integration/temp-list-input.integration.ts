@@ -6,6 +6,7 @@ import type { Page } from "@playwright/test";
 import { PrismaLibSql } from "@prisma/adapter-libsql";
 import { PrismaClient } from "@prisma/client";
 import { expect, test } from "./fixtures";
+import { tempListSchema } from "@/app/(public)/playground/_lib/temp-list";
 import { DASHBOARD_LISTINGS_EXPORT_HEADERS } from "@/app/dashboard/listings/_lib/dashboard-listings-export";
 import { createSpreadsheetCsv } from "@/lib/catalog-importer";
 import { parseCatalogImportFile } from "@/lib/catalog-importer-file";
@@ -17,8 +18,18 @@ import {
 
 const secondCultivarId = "integration-playground-rose";
 const cultivars = [
-  { id: secondCultivarId, name: "Playground Rose" },
-  { id: "integration-happy-returns", name: "Happy Returns" },
+  {
+    id: secondCultivarId,
+    name: "Playground Rose",
+    bloom_size_in: 5.25,
+    scape_height_in: 28,
+  },
+  {
+    id: "integration-happy-returns",
+    name: "Happy Returns",
+    bloom_size_in: 3,
+    scape_height_in: 18,
+  },
   { id: "integration-bela-lugosi", name: "Bela Lugosi" },
 ];
 const db = new PrismaClient({
@@ -28,16 +39,28 @@ let restoreSearch:
   | Awaited<ReturnType<typeof installPlaygroundSearchFixture>>
   | undefined;
 test.beforeAll(async () => {
-  for (const { id, name } of cultivars) {
+  for (const { id, name, ...traits } of cultivars) {
     await db.cultivarReference.create({
       data: {
         id,
         normalizedName: name.toLowerCase(),
+        imageAssets:
+          id === secondCultivarId || id === "integration-happy-returns"
+            ? {
+                create: {
+                  kind: "cultivar",
+                  status: "ready",
+                  displayUrl: "/assets/home-redesign/cultivar-reference.webp",
+                  thumbUrl: "/assets/home-redesign/cultivar-reference.webp",
+                },
+              }
+            : undefined,
         v2AhsCultivar: {
           create: {
             id: `${id}-v2`,
             link_normalized_name: name.toLowerCase(),
             post_title: name,
+            ...traits,
           },
         },
       },
@@ -92,6 +115,139 @@ async function savedListings(page: Page) {
   );
 }
 
+test("the first search on a small phone shows the flower and price before the next step", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.route("https://media.daylilycatalog.com/**", (route) =>
+    route.fulfill({
+      body: Buffer.from("R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=", "base64"),
+      contentType: "image/gif",
+    }),
+  );
+  await page.goto("/");
+  await page
+    .getByRole("link", { name: "Create your catalog", exact: true })
+    .first()
+    .click();
+  const search = page.getByLabel("Search cultivars");
+  await search.fill("Playground Rose");
+  await page
+    .getByRole("button", { name: "Add Playground Rose", exact: true })
+    .click();
+  const catalog = page.getByRole("region", {
+    name: "Your catalog",
+    exact: true,
+  });
+  const price = catalog.getByRole("button", {
+    name: "Price for Playground Rose",
+  });
+  const publish = catalog.getByRole("button", { name: "Publish with Pro" });
+  await expect(price).toBeVisible();
+  await expect(publish).toBeEnabled();
+  await expect(catalog).toBeFocused();
+  const image = catalog.getByRole("img", { name: "Playground Rose" });
+  await expect(image).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+  if (process.env.TEMP_LIST_INPUT_EVIDENCE_DIR) {
+    await fs.mkdir(process.env.TEMP_LIST_INPUT_EVIDENCE_DIR, {
+      recursive: true,
+    });
+    await page.screenshot({
+      path: path.join(
+        process.env.TEMP_LIST_INPUT_EVIDENCE_DIR,
+        "first-search.png",
+      ),
+      animations: "disabled",
+    });
+  }
+  for (const element of [
+    catalog.getByText("5.25″ bloom · 28″ tall"),
+    price,
+    publish,
+  ]) {
+    await expect(element).toBeInViewport({ ratio: 1 });
+  }
+  await price.click();
+  const editor = catalog.getByRole("spinbutton", {
+    name: "Price for Playground Rose",
+  });
+  await editor.fill("12.50");
+  await editor.press("Enter");
+  await expect(price).toHaveText("$12.50");
+  await price.click();
+  await editor.fill("");
+  await editor.pressSequentially("-");
+  await editor.press("Tab");
+  await expect(editor).toHaveAccessibleDescription("Enter a number.");
+  await expect(publish).toBeDisabled();
+  await expect(
+    catalog.getByRole("button", { name: "Sign in", exact: true }),
+  ).toBeDisabled();
+  await catalog.getByRole("button", { name: "Revert", exact: true }).click();
+  await expect(price).toHaveText("$12.50");
+  await expect(publish).toBeEnabled();
+  await search.fill("Happy Returns");
+  await page
+    .getByRole("button", { name: "Add Happy Returns", exact: true })
+    .click();
+  await expect(search).toBeFocused();
+  await page.reload();
+  await expect(price).toHaveText("$12.50");
+});
+
+test("a grower sees a way to preview an unlisted cultivar before scrolling", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/cultivar/happy-returns");
+  const summary = page.getByRole("region", { name: "Cultivar summary" });
+  await expect(summary).toContainText("Happy Returns");
+  const link = page.getByRole("link", { name: "Preview my listing" });
+  await expect(link).toBeInViewport({ ratio: 1, timeout: 3000 });
+  await expect(summary).toContainText("No listings yet");
+  await expect(page.getByRole("link", { name: /Available from/ })).toHaveCount(
+    0,
+  );
+  await expect(page.getByText("Available in Catalogs")).toHaveCount(0);
+  await link.click();
+  await expect(
+    page.getByRole("button", { name: "Add Happy Returns", exact: true }),
+  ).toBeVisible();
+  expect(await savedListings(page)).toEqual([]);
+});
+
+test("a grower can price their own short seedling from Search", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  const search = page.getByLabel("Search cultivars");
+  await search.fill("A1");
+  const unlinked = page.getByRole("button", {
+    name: "Add without a cultivar link",
+    exact: true,
+  });
+  await expect(unlinked).toBeInViewport({ ratio: 1 });
+  await unlinked.click();
+  const label = { name: "Price for A1", exact: true };
+  await page.getByRole("button", label).click();
+  const price = page.getByRole("spinbutton", label);
+  await price.fill("20");
+  await price.press("Enter");
+  await page.reload();
+  await expect(page.getByRole("button", label)).toHaveText("$20.00");
+  await search.fill("Happy Returns");
+  await expect(
+    page.getByRole("button", { name: "Add Happy Returns", exact: true }),
+  ).toBeVisible();
+  await expect(unlinked).toHaveCount(0);
+  expect(await savedListings(page)).toMatchObject([
+    { name: "A1", price: 20, cultivarReferenceId: null },
+  ]);
+});
+
 test("a visitor can try a search and keep a seedling without an account", async ({
   page,
 }) => {
@@ -100,7 +256,10 @@ test("a visitor can try a search and keep a seedling without an account", async 
   await page
     .getByRole("button", { name: "Happy Returns", exact: true })
     .click();
-  await expect(search).toHaveValue("Happy Returns");
+  await expect(search).toHaveValue("");
+  await expect(
+    page.getByRole("button", { name: "Add Happy Returns to catalog" }),
+  ).toBeVisible();
   expect(await savedListings(page)).toEqual([]);
   await search.fill("North Bed Seedling 42");
   const add = page.getByRole("button", { name: "Add without a cultivar link" });
@@ -121,16 +280,283 @@ test("a visitor can try a search and keep a seedling without an account", async 
   ]);
 });
 
-test("a visitor can try real flowers, edit a card and avoid adding a second copy", async ({
+test("previewing an example keeps the grower's uploaded price and adds no other flowers", async ({
   page,
 }) => {
-  const addExamples = page.getByRole("button", {
-    name: "Add all 2",
+  await page.setViewportSize({ width: 375, height: 667 });
+  const examples = page.getByRole("region", { name: "Example daylilies" });
+  await examples.getByRole("button", { name: "Bela Lugosi" }).click();
+  await expect(examples.getByRole("button", { name: /Add all/ })).toHaveCount(
+    0,
+  );
+  await examples.getByRole("button", { name: "Happy Returns" }).click();
+  const image = examples.getByRole("img", {
+    name: "Happy Returns cultivar image",
+  });
+  await expect
+    .poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(examples.getByText("3″ bloom · 18″ tall")).toBeInViewport();
+  await expect(
+    examples.getByRole("button", { name: "Add Happy Returns to catalog" }),
+  ).toBeInViewport({ ratio: 1 });
+  expect(await savedListings(page)).toEqual([]);
+
+  await checkPlaygroundCsv(
+    page,
+    "Name,Price,Description\nHappy Returns,19.50,Double fan",
+  );
+  await page.getByRole("button", { name: "Add ready", exact: true }).click();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Your catalog (1)" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Price for Happy Returns" }),
+  ).toHaveText("$19.50");
+  expect(await savedListings(page)).toMatchObject([
+    {
+      name: "Happy Returns",
+      cultivarReferenceId: "integration-happy-returns",
+      description: "Double fan",
+      price: 19.5,
+    },
+  ]);
+});
+
+test("a guest can try a buyer request after uploading a price for an example they added", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  const examples = page.getByRole("region", { name: "Example daylilies" });
+  await examples.getByRole("button", { name: "Happy Returns" }).click();
+  await examples
+    .getByRole("button", { name: "Add Happy Returns to catalog" })
+    .click();
+  const [example] = tempListSchema.parse(await savedListings(page));
+  expect(example).toMatchObject({ name: "Happy Returns", price: null });
+  await page.reload();
+
+  await checkPlaygroundCsv(
+    page,
+    "Name,Price,Description\nHappy Returns,19.50,Double fan",
+  );
+  await page.getByRole("button", { name: "Add ready", exact: true }).click();
+  await page.getByRole("button", { name: "Preview as buyer" }).click();
+  const buyer = page.getByRole("dialog", { name: "Buyer preview" });
+  await buyer
+    .getByRole("button", { name: "Add Happy Returns to cart" })
+    .click();
+  await buyer.getByRole("button", { name: "View request (1)" }).click();
+  await expect(buyer.getByText("Happy Returns", { exact: true })).toBeVisible();
+  await expect(buyer.getByText("Double fan", { exact: true })).toBeVisible();
+  await expect(buyer).toContainText(/Subtotal:\s*\$19\.50/);
+  await expect(page).toHaveURL("/playground");
+  expect(await savedListings(page)).toMatchObject([
+    {
+      id: example!.id,
+      name: "Happy Returns",
+      cultivarReferenceId: "integration-happy-returns",
+      description: "Double fan",
+      price: 19.5,
+    },
+  ]);
+});
+
+test("a grower keeps the first flower when pasting a price list without headers", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("tab", { name: "Paste names" }).click();
+  const csv = "Happy Returns,$12.50\nPlayground Rose,16";
+  await page.evaluate((text) => navigator.clipboard.writeText(text), csv);
+  await page
+    .getByLabel("Cultivar names", { exact: true })
+    .press("ControlOrMeta+v");
+  await page.getByRole("button", { name: "Use these columns" }).click();
+  const check = page.getByRole("button", { name: "Check names" });
+  await expect(check).toBeDisabled();
+  await page.getByRole("radio", { name: /Column 2.*12\.50/ }).click();
+  await capture(page, "pasted-price-choice");
+  await check.click();
+  await page.getByRole("button", { name: "Add ready", exact: true }).click();
+  const catalog = page.getByRole("region", {
+    name: "Your catalog",
     exact: true,
   });
-  await expect(addExamples).toBeVisible();
+  await expect(
+    catalog.getByRole("button", { name: "Price for Happy Returns" }),
+  ).toHaveText("$12.50");
+  await expect(
+    catalog.getByRole("button", { name: "Price for Playground Rose" }),
+  ).toHaveText("$16.00");
+  await expect(
+    catalog.getByRole("img", { name: "Happy Returns" }),
+  ).toBeVisible();
+  expect(await savedListings(page)).toMatchObject([
+    { name: "Happy Returns", price: 12.5 },
+    { name: "Playground Rose", price: 16 },
+  ]);
+});
+
+test("a grower pastes prices from a message and tries a buyer request on a phone", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("tab", { name: "Paste names" }).click();
+  await page.evaluate(() =>
+    navigator.clipboard.writeText(
+      "Happy Returns $12.50\nBela Lugosi\nPlayground Rose $16",
+    ),
+  );
+  await page
+    .getByLabel("Cultivar names", { exact: true })
+    .press("ControlOrMeta+v");
+  await capture(page, "message-prices");
+  await page.getByRole("button", { name: "Check names and prices" }).click();
+  const add = page.getByRole("button", { name: "Add ready", exact: true });
+  await expect(add).toBeEnabled();
+  const directory = process.env.TEMP_LIST_INPUT_EVIDENCE_DIR;
+  if (directory) {
+    await page.screenshot({
+      path: path.join(directory, "message-ready.png"),
+      animations: "disabled",
+      fullPage: true,
+    });
+  }
+  await add.click();
+  await page.getByRole("button", { name: "Preview as buyer" }).click();
+  const buyer = page.getByRole("dialog", { name: "Buyer preview" });
+  await expect(
+    buyer.getByRole("heading", { name: "Bela Lugosi" }),
+  ).toBeVisible();
+  await expect(
+    buyer.getByRole("button", { name: "Add Bela Lugosi to cart" }),
+  ).toHaveCount(0);
+  for (const name of ["Happy Returns", "Playground Rose"]) {
+    await expect(buyer.getByRole("img", { name })).toBeVisible();
+    await buyer
+      .getByRole("button", { name: "Add " + name + " to cart" })
+      .click();
+  }
+  await buyer.getByRole("button", { name: "View request (2)" }).click();
+  await expect(buyer.getByText("$28.50", { exact: true })).toBeVisible();
+  if (directory)
+    await page.screenshot({
+      path: path.join(directory, "message-subtotal.png"),
+      animations: "disabled",
+    });
+});
+
+test("a grower can paste spreadsheet cells, undo, and add a priced flower with its photo", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const cells =
+    "Name\tPrice\tDescription\tPrivate note\nHappy Returns\t12.50\tDouble fan\tBed 7";
+  const lookups: unknown[] = [];
+  page.on("request", (request) => {
+    if (!request.url().endsWith("/api/v1/cultivars/match")) return;
+    const body = request.postDataJSON() as {
+      includeCandidates: boolean;
+      names: string[];
+    };
+    if (body.includeCandidates) lookups.push(body.names);
+  });
+  await page.getByRole("tab", { name: "Paste names" }).click();
+  const input = page.getByLabel("Cultivar names", { exact: true });
+  await page.evaluate((text) => navigator.clipboard.writeText(text), cells);
+  await input.press("ControlOrMeta+v");
+  const columns = page.getByRole("button", { name: "Use these columns" });
+  await columns.click();
+  await page.reload();
+  await page.getByRole("button", { name: "Undo paste" }).click();
+  await expect(input).toHaveValue(cells);
+  await columns.click();
+  await expect(page.getByRole("combobox", { name: "Map Price" })).toHaveText(
+    "Price",
+  );
+  await expect(
+    page.getByRole("combobox", { name: "Map Private note" }),
+  ).toHaveText("Private note");
+  expect(lookups).toEqual([]);
+  const check = page.getByRole("button", { name: "Check names" });
+  await check.click();
+  const add = page.getByRole("button", { name: "Add ready", exact: true });
+  await expect(add).toBeEnabled();
+  expect(lookups).toEqual([["Happy Returns"]]);
   expect(await savedListings(page)).toEqual([]);
-  await addExamples.click();
+  await add.click();
+  const catalog = page.getByRole("region", {
+    name: "Your catalog",
+    exact: true,
+  });
+  await expect(
+    catalog.getByRole("button", { name: "Price for Happy Returns" }),
+  ).toHaveText("$12.50");
+  await expect(
+    catalog.getByRole("img", { name: "Happy Returns" }),
+  ).toBeVisible();
+  await expect(catalog).toContainText("Double fan");
+  await expect(catalog).not.toContainText("Bed 7");
+  expect(await savedListings(page)).toMatchObject([
+    { name: "Happy Returns", price: 12.5, privateNote: "Bed 7" },
+  ]);
+
+  await page.getByRole("tab", { name: "Paste names" }).click();
+  await input.fill("Playground Rose");
+  await expect(columns).toHaveCount(0);
+  await check.click();
+  await add.click();
+  await expect(
+    catalog.getByRole("img", { name: "Playground Rose" }),
+  ).toBeVisible();
+  expect(lookups).toEqual([["Happy Returns"], ["Playground Rose"]]);
+});
+
+test("a grower can paste a previewed name and set its price", async ({
+  page,
+}) => {
+  await page
+    .getByRole("button", { name: "Happy Returns", exact: true })
+    .click();
+  await page.getByRole("tab", { name: "Paste names" }).click();
+  await page.getByLabel("Cultivar names").fill("Happy Returns");
+  await page.getByRole("button", { name: "Check names" }).click();
+  await page.getByRole("button", { name: "Add ready" }).click();
+  const price = { name: "Price for Happy Returns" };
+  await page.getByRole("button", price).click();
+  const editor = page.getByRole("spinbutton", price);
+  await editor.fill("18");
+  await editor.press("Enter");
+  await page.reload();
+  await expect(page.getByRole("button", price)).toHaveText("$18.00");
+  expect(await savedListings(page)).toMatchObject([
+    {
+      name: "Happy Returns",
+      price: 18,
+      cultivarReferenceId: "integration-happy-returns",
+    },
+  ]);
+});
+
+test("a visitor can add one example, edit its card and avoid adding a second copy", async ({
+  page,
+}) => {
+  const examples = page.getByRole("region", {
+    name: "Example daylilies",
+  });
+  await examples.getByRole("button", { name: "Happy Returns" }).click();
+  expect(await savedListings(page)).toEqual([]);
+  await examples
+    .getByRole("button", { name: "Add Happy Returns to catalog" })
+    .click();
   await expect(
     page.getByRole("region", { name: "Your catalog", exact: true }),
   ).toBeFocused();
@@ -145,12 +571,12 @@ test("a visitor can try real flowers, edit a card and avoid adding a second copy
   await price.fill("-1");
   await price.press("Enter");
   await expect(price).toHaveAccessibleDescription("Use 0 or more.");
-  expect(await savedListings(page)).toMatchObject([
-    { price: null },
-    { price: null },
-  ]);
+  expect(await savedListings(page)).toMatchObject([{ price: null }]);
   await price.fill("12.50");
   await price.press("Enter");
+  expect(await savedListings(page)).not.toContainEqual(
+    expect.objectContaining({ fromExample: true }),
+  );
   await page.setViewportSize({ width: 390, height: 844 });
   await page
     .getByRole("button", { name: "Edit Happy Returns", exact: true })
@@ -166,7 +592,7 @@ test("a visitor can try real flowers, edit a card and avoid adding a second copy
   await save.click();
   await expect(page.getByText("Two fans", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(addExamples).toHaveCount(0);
+  await expect(examples).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Price for Happy Returns" }),
   ).toHaveText("$12.50");
@@ -189,12 +615,25 @@ test("a visitor can try real flowers, edit a card and avoid adding a second copy
       description: "Two fans",
       price: 12.5,
     },
-    {
-      name: "Bela Lugosi",
-      cultivarReferenceId: "integration-bela-lugosi",
-      price: null,
-    },
   ]);
+});
+
+test("a card keeps the price and seller description beside cultivar measurements", async ({
+  page,
+}) => {
+  await checkPlaygroundCsv(
+    page,
+    "Name,Price,Description\nPlayground Rose,17.25,Double fan",
+  );
+  await page.getByRole("button", { name: "Add ready", exact: true }).click();
+  await page.getByRole("tab", { name: "Cards", exact: true }).click();
+
+  const cards = page.getByRole("tabpanel", { name: "Cards" });
+  await expect(
+    cards.getByRole("button", { name: "Price for Playground Rose" }),
+  ).toHaveText("$17.25");
+  await expect(cards.getByText("Double fan", { exact: true })).toBeVisible();
+  await expect(cards.getByText("5.25″ bloom · 28″ tall")).toBeVisible();
 });
 
 test("a grower can map a wide spreadsheet on a phone and correct the name column", async ({
@@ -362,6 +801,122 @@ test.describe("CSV imports", () => {
     return preview;
   }
 
+  test("a grower selects the sale price once and buyers see only that price", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.getByRole("tab", { name: "Upload file", exact: true }).click();
+    await uploadCsv(
+      page,
+      "Name,Price,Sale price,Private note\nHappy Returns,17.50,12.50,Bed 7",
+    );
+    const check = page.getByRole("button", { name: "Check names" });
+    const sale = page.getByRole("radio", { name: /Sale price.*12\.50/ });
+    await expect(sale).toBeVisible();
+    await expect(check).toBeDisabled();
+    await capture(page, "sale-choice");
+    await sale.click();
+    await page.reload();
+    await expect(sale).toBeChecked();
+    await check.click();
+    await page.getByRole("button", { name: "Add ready", exact: true }).click();
+    await page.getByRole("button", { name: "Preview as buyer" }).click();
+    const buyer = page.getByRole("dialog", { name: "Buyer preview" });
+    await expect(buyer).toContainText("$12.50");
+    await expect(buyer).not.toContainText(/17\.50|Bed 7/);
+    expect(await savedListings(page)).toMatchObject([
+      {
+        name: "Happy Returns",
+        price: 12.5,
+        privateNote: "Bed 7",
+        extraFields: [{ label: "Price", value: "17.50" }],
+      },
+    ]);
+  });
+
+  test("a grower chooses Retail and keeps Wholesale and Cost off buyer cards", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.getByRole("tab", { name: "Upload file" }).click();
+    await uploadCsv(
+      page,
+      "Name,Wholesale,Retail,Cost,Private note\nHappy Returns,8.75,12.50,4.25,Bed 7",
+    );
+    const check = page.getByRole("button", { name: "Check names" });
+    await expect(
+      page.getByRole("radio", { name: /Wholesale.*8\.75/ }),
+    ).not.toBeChecked();
+    await expect(check).toBeDisabled();
+    await page.getByRole("radio", { name: /Retail.*12\.50/ }).click();
+    await check.click();
+    await page.getByRole("button", { name: "Add ready", exact: true }).click();
+    await page.getByRole("button", { name: "Preview as buyer" }).click();
+    const buyer = page.getByRole("dialog", { name: "Buyer preview" });
+    await expect(buyer).toContainText("$12.50");
+    await expect(buyer).not.toContainText(/8\.75|4\.25|Bed 7/);
+  });
+
+  test("a grower confirms a single retail price column before buyers can use the cart", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.getByRole("tab", { name: "Upload file" }).click();
+    await uploadCsv(page, "Name,Retail price\nHappy Returns,12.50");
+    const check = page.getByRole("button", { name: "Check names" });
+    const retail = page.getByRole("radio", { name: /Retail price.*12\.50/ });
+    await expect(retail).toBeVisible();
+    await expect(check).toBeDisabled();
+    await capture(page, "retail-choice");
+    await retail.click();
+    await check.click();
+    await page.getByRole("button", { name: "Add ready", exact: true }).click();
+    await page.getByRole("button", { name: "Preview as buyer" }).click();
+    const buyer = page.getByRole("dialog", { name: "Buyer preview" });
+    await expect(buyer).toContainText("$12.50");
+    await buyer
+      .getByRole("button", { name: "Add Happy Returns to cart" })
+      .click();
+    await expect(
+      buyer.getByRole("button", { name: "View request (1)" }),
+    ).toBeVisible();
+  });
+
+  test("a grower can upload just a column of flower names and then set the first price", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.getByRole("tab", { name: "Upload file" }).click();
+    await expect(page.getByText(/one column of flower names/i)).toBeInViewport({
+      ratio: 1,
+    });
+    await uploadCsv(page, "Happy Returns\nBela Lugosi");
+    await page.getByRole("button", { name: "Check names" }).click();
+    await page.getByRole("button", { name: "Add ready", exact: true }).click();
+
+    const catalog = page.getByRole("region", {
+      name: "Your catalog",
+      exact: true,
+    });
+    await expect(
+      catalog.getByRole("button", { name: "Price for Bela Lugosi" }),
+    ).toBeVisible();
+    const label = { name: "Price for Happy Returns" };
+    await catalog.getByRole("button", label).click();
+    const price = catalog.getByRole("spinbutton", label);
+    await price.fill("12");
+    await price.press("Enter");
+    await expect(catalog.getByRole("button", label)).toHaveText("$12.00");
+    await catalog.getByRole("button", { name: "Preview as buyer" }).click();
+    const preview = page.getByRole("dialog", { name: "Buyer preview" });
+    await expect(
+      preview.getByRole("button", { name: "Add Happy Returns to cart" }),
+    ).toBeVisible();
+    await expect(
+      preview.getByRole("button", { name: "Add Bela Lugosi to cart" }),
+    ).toHaveCount(0);
+  });
+
   test("Playground keeps private notes out of Daylily names", async ({
     page,
   }) => {
@@ -510,6 +1065,170 @@ test.describe("CSV imports", () => {
       expect(Number(row.Price)).toBe(12.5);
     }
   });
+});
+
+test("a grower can see the catalog and return to finish a large review", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await checkPlaygroundCsv(
+    page,
+    [
+      "Name,Price",
+      "Integration Bloom,8",
+      "Integration Bloom,8",
+      "Playground Rose,14",
+      "First seedling,12",
+      "First seedling,12",
+      "Other seedling,unknown",
+      ...Array.from({ length: 60 }, (_, i) => "Nursery seedling " + i + ",10"),
+    ].join("\n"),
+  );
+  const review = page.getByRole("region", { name: "Verify names" });
+  const catalog = page.getByRole("region", {
+    name: "Your catalog",
+    exact: true,
+  });
+  await expect(review.getByText("2 duplicates · skipped")).toBeVisible();
+  await review.getByRole("button", { name: "Add ready" }).click();
+  await expect(catalog).toBeFocused();
+  await expect(
+    catalog.getByRole("heading", { name: "Your catalog (2)" }),
+  ).toBeInViewport();
+  await expect(
+    catalog.getByRole("button", { name: "Publish with Pro" }),
+  ).toBeInViewport();
+  await catalog.getByRole("button", { name: "Review 62 more" }).click();
+  await expect(review).toBeFocused();
+  const edited = review.getByRole("textbox", {
+    name: "Name for First seedling",
+  });
+  await edited.fill("Happy Returns");
+  await review.getByRole("button", { name: "Keep 60 names unlinked" }).click();
+  await expect(
+    review.getByRole("button", { name: "Ready (60)" }),
+  ).toBeVisible();
+  await expect(edited).toHaveValue("Happy Returns");
+  await expect(catalog).toContainText("60 ready to add");
+  await expect.poll(() => savedListings(page)).toHaveLength(2);
+  await page.reload();
+  await expect(edited).toHaveValue("Happy Returns");
+  await review.getByRole("button", { name: "Check", exact: true }).click();
+  await expect(
+    review.getByRole("button", { name: "Ready (61)" }),
+  ).toBeVisible();
+  await review.getByRole("button", { name: "Add ready" }).click();
+  await expect(catalog).toBeFocused();
+  const listings = await savedListings(page);
+  expect(listings).toHaveLength(63);
+  expect(listings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        name: "Nursery seedling 59",
+        cultivarReferenceId: null,
+        price: 10,
+      }),
+      expect.objectContaining({
+        cultivarReferenceId: "integration-happy-returns",
+        price: 12,
+      }),
+    ]),
+  );
+  await catalog.getByRole("button", { name: "Review 1 more" }).click();
+  await expect(
+    review.getByRole("region", { name: "Invalid data" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("changing sheets protects unfinished work and a second sheet needs no upload", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("tab", { name: "Upload file" }).click();
+  const buffer = await writeExcelFile([
+    {
+      sheet: "Spring",
+      data: [
+        ["Name", "Price"],
+        ["Integration Bloom", 9],
+        ["Red seedling", 10],
+        ["Pink seedling", 11],
+      ],
+    },
+    {
+      sheet: "Autumn",
+      data: [
+        ["Name", "Price"],
+        ["Playground Rose", 15],
+      ],
+    },
+  ]).toBuffer();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "seasons.xlsx",
+    mimeType:
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer,
+  });
+  const check = page.getByRole("button", { name: "Check names" });
+  const add = page.getByRole("button", { name: "Add ready", exact: true });
+  await check.click();
+  await add.click();
+  const review = page.getByRole("region", { name: "Verify names" });
+  await review
+    .getByRole("button", { name: "Keep unlinked", exact: true })
+    .first()
+    .click();
+  const edit = review.getByRole("textbox", { name: "Name for Pink seedling" });
+  await edit.fill("Happy Returns");
+  await page.getByRole("button", { name: "Show input" }).click();
+  const sheet = page.getByRole("combobox", { name: "Sheet", exact: true });
+  await sheet.click();
+  await page.getByRole("option", { name: "Autumn" }).click();
+  const confirm = page.getByRole("dialog", { name: "Clear this review?" });
+  await expect(confirm).toContainText("2 flowers");
+  await confirm.getByRole("button", { name: "Keep review" }).click();
+  await expect(sheet).toHaveText("Spring");
+  await expect(edit).toHaveValue("Happy Returns");
+  await check.click();
+  await expect(confirm).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(edit).toHaveValue("Happy Returns");
+  await page.reload();
+  await expect(edit).toHaveValue("Happy Returns");
+  await review.getByRole("button", { name: "Check", exact: true }).click();
+  await expect(review.getByRole("button", { name: "Ready (2)" })).toBeVisible();
+  await add.click();
+  const another = page.getByRole("button", { name: "Add another sheet" });
+  await expect(another).toBeInViewport();
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem("daylily-catalog:temp-review"),
+    ),
+  ).toBeNull();
+  await another.click();
+  await expect(page.getByText("seasons.xlsx")).toBeVisible();
+  await expect(page.getByText("Autumn", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("status", { name: "Spreadsheet summary" }),
+  ).toHaveText("1 row ready to check");
+  await check.click();
+  await add.click();
+  await expect(another).toHaveCount(0);
+  expect(await savedListings(page)).toMatchObject([
+    { name: "Integration Bloom", price: 9 },
+    { name: "Red seedling", price: 10, cultivarReferenceId: null },
+    {
+      name: "Happy Returns",
+      price: 11,
+      cultivarReferenceId: "integration-happy-returns",
+    },
+    { name: "Playground Rose", price: 15 },
+  ]);
 });
 
 test("spreadsheet preserves donor rows, quantities and multiline notes through reload and download", async ({
@@ -678,13 +1397,6 @@ test("spreadsheet preserves donor rows, quantities and multiline notes through r
 test("invalid input is kept for correction without adding partial rows", async ({
   page,
 }) => {
-  await page.getByRole("tab", { name: "Paste names", exact: true }).click();
-  await page
-    .getByLabel("Cultivar names", { exact: true })
-    .fill("Flower\tPrice\nIntegration Bloom\t12");
-  await expect(
-    page.getByRole("button", { name: "Check names", exact: true }),
-  ).toBeDisabled();
   await page.getByRole("tab", { name: "Upload file", exact: true }).click();
   await page.locator('input[type="file"]').setInputFiles({
     name: "prices.csv",
@@ -702,6 +1414,10 @@ test("invalid input is kept for correction without adding partial rows", async (
   await page.getByRole("combobox", { name: "Map Price", exact: true }).click();
   await page
     .getByRole("option", { name: "Download only", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Clear this review?" })
+    .getByRole("button", { name: "Clear review" })
     .click();
   await page.getByRole("button", { name: "Check names" }).click();
   await page
@@ -838,6 +1554,65 @@ test("spreadsheet match choices keep sale names, notes and extra fields in the l
   expect(await savedListings(page)).toMatchObject([
     { price: 22 },
     { price: 10 },
+  ]);
+});
+
+test("a first matched flower stays editable and downloadable when storage is full", async ({
+  page,
+}) => {
+  await page.getByLabel("Search cultivars").fill("Integration Blo");
+  const add = page.getByRole("button", { name: "Add Integration Bloom" });
+  await expect(add).toBeVisible();
+  const restore = await page.evaluateHandle(() => {
+    const write = Object.getOwnPropertyDescriptor(
+      Storage.prototype,
+      "setItem",
+    )!;
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    };
+    return () => {
+      Object.defineProperty(Storage.prototype, "setItem", write);
+    };
+  });
+  await add.click();
+  const warning = page.getByText(/Download it before you leave this page/);
+  const publish = page.getByRole("button", { name: "Publish with Pro" });
+  await expect(warning).toBeVisible();
+  await expect(publish).toBeDisabled();
+
+  const price = { name: "Price for Integration Bloom" };
+  await page.getByRole("button", price).click();
+  await page.getByRole("spinbutton", price).fill("12.50");
+  await page.getByRole("spinbutton", price).blur();
+  await expect(page.getByRole("button", price)).toHaveText("$12.50");
+  await page.getByRole("tab", { name: "Table", exact: true }).click();
+  const note = { name: "Private notes for Integration Bloom" };
+  await page.getByRole("button", note).click();
+  await page.getByRole("textbox", note).fill("Bed 3");
+  await page.getByRole("textbox", note).blur();
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download spreadsheet" }).click();
+  const [sheet] = await readExcelFile(await (await download).path());
+  expect(sheet?.data[1]?.slice(0, 5)).toEqual([
+    "Integration Bloom",
+    12.5,
+    null,
+    "Bed 3",
+    expect.any(String),
+  ]);
+  expect(await savedListings(page)).toEqual([]);
+  await expect(publish).toBeDisabled();
+
+  await restore.evaluate((resume) => resume());
+  await page.getByRole("button", price).click();
+  await page.getByRole("spinbutton", price).fill("15");
+  await page.getByRole("spinbutton", price).blur();
+  await expect(warning).toHaveCount(0);
+  await expect(publish).toBeEnabled();
+  expect(await savedListings(page)).toMatchObject([
+    { name: "Integration Bloom", price: 15, privateNote: "Bed 3" },
   ]);
 });
 

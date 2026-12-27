@@ -16,6 +16,40 @@ export function isValidSlug(value: string): boolean {
   );
 }
 
+const reservedProfileSlugs = new Set([
+  "_next",
+  "auth-error",
+  "catalog",
+  "catalog-importer",
+  "catalogs",
+  "cultivar",
+  "cultivars",
+  "dashboard",
+  "daylily-database-software",
+  "kitchen-sink",
+  "onboarding",
+  "privacy",
+  "playground",
+  "sell-daylilies-online",
+  "sign-in",
+  "sign-up",
+  "start-membership",
+  "start-onboarding",
+  "subscribe",
+  "support",
+  "temp-list",
+  "terms",
+  "users",
+]);
+
+export function isReservedProfileSlug(slug: string) {
+  return reservedProfileSlugs.has(slug);
+}
+
+export function isValidProfileSlug(slug: string) {
+  return isValidSlug(slug) && !isReservedProfileSlug(slug);
+}
+
 export function slugify(text: string): string {
   return text
     .toString()

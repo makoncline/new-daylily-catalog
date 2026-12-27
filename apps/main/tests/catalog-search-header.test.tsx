@@ -17,6 +17,12 @@ vi.mock("@/components/floating-cart-button", () => ({
 }));
 
 describe("CatalogSearchHeader", () => {
+  it.each([null, "  "])("shows a public name for a blank title %j", (title) => {
+    render(<CatalogSearchHeader profile={{ id: "user-1", title }} />);
+
+    expect(screen.getByRole("heading")).toHaveTextContent(/^Daylily Catalog$/);
+  });
+
   it("renders garden name, search subheading, and top contact CTA", () => {
     render(
       <CatalogSearchHeader

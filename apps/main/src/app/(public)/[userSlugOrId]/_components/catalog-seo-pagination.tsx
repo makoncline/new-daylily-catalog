@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeftIcon, ChevronRightIcon } from "@radix-ui/react-icons";
@@ -13,6 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { getPublicProfilePagePath } from "@/lib/public-catalog-url-state";
+import { useLiveCatalog } from "@/hooks/use-live-catalog";
 import { Muted, P } from "@/components/typography";
 
 interface CatalogSeoPaginationProps {
@@ -25,10 +25,6 @@ interface CatalogSeoPaginationProps {
   nextTestId?: string;
 }
 
-function getPaginationHref(canonicalUserSlug: string, page: number) {
-  return `${getPublicProfilePagePath(canonicalUserSlug, page)}#listings`;
-}
-
 export function CatalogSeoPagination({
   canonicalUserSlug,
   page,
@@ -38,26 +34,23 @@ export function CatalogSeoPagination({
   indicatorTestId,
   nextTestId,
 }: CatalogSeoPaginationProps) {
+  const live = useLiveCatalog();
   const router = useRouter();
-  const pushRoute = router.push.bind(router);
   const prevPage = Math.max(1, page - 1);
   const nextPage = Math.min(totalPages, page + 1);
-  const prevHref = getPaginationHref(canonicalUserSlug, prevPage);
-  const nextHref = getPaginationHref(canonicalUserSlug, nextPage);
+  const getPaginationHref = (target: number) =>
+    `${getPublicProfilePagePath(canonicalUserSlug, target, live)}#listings`;
+  const prevHref = getPaginationHref(prevPage);
+  const nextHref = getPaginationHref(nextPage);
 
-  const handleGoToPage = React.useCallback(
-    (value: string) => {
-      const nextSelectedPage = Number.parseInt(value, 10);
-      if (!Number.isFinite(nextSelectedPage) || nextSelectedPage === page) {
-        return;
-      }
+  function handleGoToPage(value: string) {
+    const nextSelectedPage = Number.parseInt(value, 10);
+    if (!Number.isFinite(nextSelectedPage) || nextSelectedPage === page) {
+      return;
+    }
 
-      void pushRoute(getPaginationHref(canonicalUserSlug, nextSelectedPage), {
-        scroll: true,
-      });
-    },
-    [canonicalUserSlug, page, pushRoute],
-  );
+    void router.push(getPaginationHref(nextSelectedPage), { scroll: true });
+  }
 
   return (
     <div className="flex flex-wrap items-center gap-3">

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-// Cart Item Schema
+export const MAX_INQUIRY_ITEMS = 25;
 export const cartItemSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -10,7 +10,8 @@ export const cartItemSchema = z.object({
   userId: z.string(),
 });
 
-export type CartItem = z.infer<typeof cartItemSchema>;
+export type InquiryItem = z.infer<typeof cartItemSchema>;
+export type CartItem = InquiryItem & { publicDescription?: string };
 
 // Custom schema that includes cart validation
 export const contactFormWithCartSchema = z

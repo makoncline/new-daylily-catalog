@@ -1,7 +1,8 @@
 import {
   applyAutomaticCultivarMatches,
+  assignCatalogImportDuplicateGroups,
   createCatalogImportRows,
-  getCatalogImportDuplicateGroupKey,
+  getCatalogImportGroupStarts,
   getCatalogImportState,
   type CatalogColumnMapping,
   type CultivarMatchCandidate,
@@ -14,12 +15,13 @@ import {
   type CatalogImporterDraft,
 } from "@/lib/catalog-importer-draft";
 import {
-  CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
+  getCatalogImporterMembershipPath,
   catalogImporterViewerResponseSchema,
   getCatalogImporterCheckoutPath,
   PLAYGROUND_RETURN_PATH,
   type CatalogImporterViewerState,
 } from "@/lib/catalog-importer-membership";
+import { readImportCheckout } from "@/lib/catalog-import-checkout-attempt";
 import { withSubscribeSuccessSyncedParam } from "@/lib/utils/safe-redirect";
 import {
   createTempListSpreadsheet,
@@ -46,9 +48,7 @@ export type PlaygroundHandoffIntent = "continue" | "review" | "sign-in";
 export function selectPlaygroundListingsForImport(rows: TempPreviewRow[]) {
   const valid: TempPreviewRow[] = [];
   const ids = new Set<string>();
-  const identities = new Set<string>();
   const lists: string[][] = [];
-  let duplicates = 0;
 
   for (const row of rows) {
     const { listing, match } = row;
@@ -63,18 +63,17 @@ export function selectPlaygroundListingsForImport(rows: TempPreviewRow[]) {
       continue;
 
     ids.add(id);
-    const identity = getCatalogImportDuplicateGroupKey({
-      title: listing.name,
-      match,
-    });
-    if (identity) {
-      if (identities.has(identity)) duplicates++;
-      identities.add(identity);
-    }
     lists.push(normalizeCatalogListNames(listing.lists ?? []));
     valid.push(row);
   }
 
+  const groupStarts = getCatalogImportGroupStarts(
+    valid.map(({ listing }) => ({
+      title: listing.name,
+      cultivarReferenceId: listing.cultivarReferenceId,
+    })),
+  );
+  const previewRows = valid.filter((_, index) => groupStarts[index] === index);
   const title = lists[0]?.[0];
   const sharedListTitle =
     title &&
@@ -88,7 +87,8 @@ export function selectPlaygroundListingsForImport(rows: TempPreviewRow[]) {
   return {
     rows,
     valid,
-    duplicates,
+    duplicates: valid.length - previewRows.length,
+    previewRows,
     skipped: rows.length - valid.length,
     sharedListTitle,
     hasLists: lists.some((names) => names.length > 0),
@@ -176,59 +176,135 @@ function canResumePlaygroundImport(
   );
 }
 
+function refreshBoundImport(
+  previous: CatalogImporterDraft,
+  next: CatalogImporterDraft,
+): CatalogImporterDraft | null {
+  if (
+    previous.parsedSpreadsheet?.source !== "playground" ||
+    !previous.projectId?.startsWith("playground-") ||
+    !(
+      previous.importOwnerId ||
+      previous.importListId ||
+      readImportCheckout(previous.projectId)
+    ) ||
+    !next.matchedRows
+  )
+    return null;
+  const byId = new Map(previous.matchedRows?.map((row) => [row.id, row]));
+  const originalIds = new Set(previous.importSource?.rowIds);
+  if (!next.matchedRows.some(({ id }) => byId.has(id) || originalIds.has(id)))
+    return null;
+
+  const before = previous.parsedSpreadsheet.sheets[0]?.rows;
+  const after = next.parsedSpreadsheet?.sheets[0]?.rows;
+  const reviewIds = new Set(previous.importReviewRowIds);
+  const rows = next.matchedRows.map((row) => {
+    const old = byId.get(row.id);
+    if (!old) {
+      if (originalIds.has(row.id)) reviewIds.add(row.id);
+      return row;
+    }
+    const saved = before?.[old.sourceRow - 1];
+    const current = after?.[row.sourceRow - 1];
+    if (
+      saved &&
+      current &&
+      CATALOG_LISTING_HEADERS.every((_, i) => saved[i] === current[i])
+    )
+      return { ...old, sourceRow: row.sourceRow };
+    if (previous.importOwnerId || old.duplicateAccepted) reviewIds.add(row.id);
+    if (
+      old.duplicateAccepted &&
+      saved &&
+      current &&
+      CATALOG_LISTING_HEADERS.every(
+        (_, i) => i === mapping.price || saved[i] === current[i],
+      )
+    ) {
+      return {
+        ...old,
+        sourceRow: row.sourceRow,
+        price: row.price,
+        sourcePrice: row.sourcePrice,
+        priceWarning: row.priceWarning,
+      };
+    }
+    return row;
+  });
+  // A listing's import key combines the project and stable row IDs. The dashboard checks both against this member's catalog.
+  return {
+    ...next,
+    projectId: previous.projectId,
+    importOwnerId: previous.importOwnerId,
+    importListId: previous.importListId,
+    importPendingRows: previous.importPendingRows,
+    importListTitle: previous.importListTitle ?? next.importListTitle,
+    importUncheckedRowIds: previous.importUncheckedRowIds,
+    importReviewRowIds: reviewIds.size ? [...reviewIds] : undefined,
+    matchedRows: assignCatalogImportDuplicateGroups(rows),
+  };
+}
+
 export const PLAYGROUND_VIEWER_QUERY_KEY = ["playground-viewer-state"] as const;
 export const PLAYGROUND_VIEWER_TIMEOUT_MS = 5_000;
 
 export async function fetchPlaygroundViewerState(
   timeoutMs?: number,
 ): Promise<CatalogImporterViewerState | null> {
+  return (await fetchPlaygroundViewer(timeoutMs))?.viewerState ?? null;
+}
+
+async function fetchPlaygroundViewer(timeoutMs?: number, checkOwner = false) {
   const signal =
     timeoutMs !== undefined && typeof AbortSignal.timeout === "function"
       ? AbortSignal.timeout(timeoutMs)
       : undefined;
-  const response = await fetch("/api/catalog-importer/viewer-state", {
+  const path = "/api/catalog-importer/viewer-state";
+  const response = await fetch(checkOwner ? path + "?account=1" : path, {
     cache: "no-store",
     credentials: "same-origin",
     signal,
   });
   if (!response.ok) return null;
   return (
-    catalogImporterViewerResponseSchema.safeParse(await response.json()).data
-      ?.viewerState ?? null
+    catalogImporterViewerResponseSchema.safeParse(await response.json()).data ??
+    null
   );
 }
 
 async function resolvePlaygroundDestination(
   intent: PlaygroundHandoffIntent,
-  projectId?: string,
+  { projectId, importOwnerId }: CatalogImporterDraft,
+  updating: boolean,
 ) {
-  const signInDestination = `/sign-in?returnTo=${encodeURIComponent(CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH)}`;
-  if (intent === "sign-in") {
-    return signInDestination;
-  }
+  if (!projectId) throw new Error("Could not prepare this import. Try again.");
+  const reviewPath = getCatalogImporterMembershipPath(projectId);
+  const signInDestination = `/sign-in?returnTo=${encodeURIComponent(reviewPath)}`;
+  if (intent === "sign-in" && !updating) return signInDestination;
 
-  let viewerState: CatalogImporterViewerState | null;
-  try {
-    viewerState = await fetchPlaygroundViewerState(
-      PLAYGROUND_VIEWER_TIMEOUT_MS,
-    );
-  } catch {
-    viewerState = null;
+  const viewer = await fetchPlaygroundViewer(
+    PLAYGROUND_VIEWER_TIMEOUT_MS,
+    updating,
+  ).catch(() => null);
+  if (!viewer) throw new Error("Could not check your account. Try again.");
+  const { viewerState, account } = viewer;
+  if (updating) {
+    if (viewerState === "anonymous")
+      return {
+        recover:
+          "/sign-in?returnTo=" + encodeURIComponent(PLAYGROUND_RETURN_PATH),
+      };
+    if (!account) throw new Error("Could not check your account. Try again.");
+    const differentOwner = importOwnerId
+      ? account.id !== importOwnerId
+      : readImportCheckout(projectId)?.clerkUserId !== account.clerkUserId;
+    if (differentOwner) return { recover: reviewPath };
   }
-  if (!viewerState) throw new Error("Could not check your account. Try again.");
-
-  if (intent === "review") {
+  if (intent === "review" || importOwnerId || viewerState === "pro") {
     return viewerState === "anonymous"
       ? signInDestination
-      : withSubscribeSuccessSyncedParam(
-          CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
-        );
-  }
-
-  if (viewerState === "pro") {
-    return withSubscribeSuccessSyncedParam(
-      CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
-    );
+      : withSubscribeSuccessSyncedParam(reviewPath);
   }
 
   const checkout = getCatalogImporterCheckoutPath(
@@ -247,14 +323,33 @@ export async function preparePlaygroundHandoff(
   const existing = approvedDraft ?? (await readCatalogImporterDraft());
   const fresh = createPlaygroundImportDraft(selection);
   const resume = existing && canResumePlaygroundImport(existing, fresh);
+  const update =
+    existing && !resume ? refreshBoundImport(existing, fresh) : null;
   if (existing && !approvedDraft && !resume) {
-    return { status: "confirm-overwrite", draft: existing } as const;
+    return {
+      status: update ? "confirm-update" : "confirm-overwrite",
+      draft: existing,
+    } as const;
   }
-  const draft = resume ? existing : fresh;
+  const draft =
+    resume && existing.matchedRows
+      ? {
+          ...existing,
+          matchedRows: assignCatalogImportDuplicateGroups(existing.matchedRows),
+        }
+      : (update ?? fresh);
   const destination = await resolvePlaygroundDestination(
     intent,
-    draft.projectId,
+    draft,
+    !!update,
   );
+  if (typeof destination !== "string") {
+    return {
+      status: "recover-account",
+      destination: destination.recover,
+      draft: existing ?? draft,
+    } as const;
+  }
   const current = getTempListSnapshot();
   if (
     current.writeBlocked ||

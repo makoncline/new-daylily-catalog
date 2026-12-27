@@ -113,6 +113,10 @@ function isReviewDraft(value: unknown): value is TempReviewDraft {
     return false;
   const { workbook, index, header, mapping, listSeparator } = value.sheet;
   return (
+    (value.sheet.omitPrices === undefined ||
+      typeof value.sheet.omitPrices === "boolean") &&
+    (value.sheet.includeSoldOut === undefined ||
+      typeof value.sheet.includeSoldOut === "boolean") &&
     (listSeparator === undefined ||
       listSeparator === "comma" ||
       listSeparator === "newline") &&
@@ -202,18 +206,28 @@ export function commitTempReview(
   saveCatalog: () => boolean,
 ) {
   const original = getTempReviewSnapshot().draft;
-  persistTempReview(empty);
+  const clearError = persistTempReview(empty);
   let saved = false;
   try {
     saved = saveCatalog();
     return saved;
   } finally {
-    writeTempReview(saved ? (remaining ?? empty) : original);
+    if (saved && !remaining && !clearError) {
+      // A second tab can start a new review after the first clear.
+      unsaved = false;
+      reloadTempReview();
+    } else {
+      writeTempReview(saved ? (remaining ?? empty) : original);
+    }
   }
 }
 
 function handleStorage(event: StorageEvent) {
   if (unsaved || (event.key !== KEY && event.key !== null)) return;
+  reloadTempReview();
+}
+
+function reloadTempReview() {
   initialized = false;
   listeners.forEach((listener) => listener());
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { getPublicGardenName } from "@/lib/profile-content";
 import { useCart } from "@/hooks/use-cart";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,7 +30,7 @@ export function FloatingCartButton({
   onContactClick,
   inquiryItem,
 }: FloatingCartButtonProps) {
-  const { itemCount } = useCart(userId);
+  const { items, itemCount } = useCart(userId);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [includeInquiryItem, setIncludeInquiryItem] = useState(false);
 
@@ -40,7 +41,9 @@ export function FloatingCartButton({
           type="button"
           className="w-full sm:w-auto"
           onClick={() => {
-            setIncludeInquiryItem(true);
+            setIncludeInquiryItem(
+              !items.some((item) => item.listingId === inquiryItem?.listingId),
+            );
             onContactClick?.();
             setIsDialogOpen(true);
           }}
@@ -82,7 +85,7 @@ export function FloatingCartButton({
       </DialogTrigger>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[500px]">
         <DialogTitle>
-          Contact {userName ?? "User"}
+          Contact {getPublicGardenName(userName, "seller")}
           {itemCount > 0 &&
             ` (${itemCount} ${itemCount === 1 ? "item" : "items"} in cart)`}
         </DialogTitle>

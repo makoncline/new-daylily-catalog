@@ -66,6 +66,7 @@ interface UsePublicCatalogSearchControllerArgs {
 }
 
 function usePublicCatalogSearchSnapshotEffects({
+  live,
   data,
   fetchNextPage,
   queryInput,
@@ -75,6 +76,7 @@ function usePublicCatalogSearchSnapshotEffects({
   hasNextPage,
   isFetchingNextPage,
 }: {
+  live: boolean;
   data: PublicCatalogSearchListingsData | undefined;
   fetchNextPage: () => Promise<unknown>;
   queryInput: {
@@ -92,14 +94,13 @@ function usePublicCatalogSearchSnapshotEffects({
   );
 
   useEffect(() => {
-    if (!PUBLIC_CATALOG_SEARCH_PERSISTED_SWR.enabled) {
-      return;
-    }
+    if (live || !PUBLIC_CATALOG_SEARCH_PERSISTED_SWR.enabled) return;
 
     let cancelled = false;
 
     void (async () => {
       const snapshot = await readPublicCatalogSearchSnapshot(userId);
+      if (cancelled) return;
       if (snapshot && isPublicCatalogSearchSnapshotUsable(snapshot)) {
         utils.public.getListings.setInfiniteData(queryInput, () =>
           snapshotToInfiniteData(snapshot),
@@ -130,17 +131,23 @@ function usePublicCatalogSearchSnapshotEffects({
     return () => {
       cancelled = true;
     };
-  }, [queryInput, userId, userSlugOrId, utils]);
+  }, [live, queryInput, userId, userSlugOrId, utils]);
 
   useEffect(() => {
-    if (!isSnapshotCheckDone) {
+    if (!live && !isSnapshotCheckDone) {
       return;
     }
 
     if (hasNextPage && !isFetchingNextPage) {
       void fetchNextPage();
     }
-  }, [fetchNextPage, hasNextPage, isFetchingNextPage, isSnapshotCheckDone]);
+  }, [
+    live,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+    isSnapshotCheckDone,
+  ]);
 
   useEffect(() => {
     if (!PUBLIC_CATALOG_SEARCH_PERSISTED_SWR.enabled) {
@@ -194,6 +201,7 @@ export function usePublicCatalogSearchController({
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const live = searchParams.get("live") === "1";
   const [isRefreshingCatalogData, setIsRefreshingCatalogData] = useState(false);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
 
@@ -209,6 +217,7 @@ export function usePublicCatalogSearchController({
     api.public.getListings.useInfiniteQuery(
       queryInput,
       withPublicClientQueryCache({
+        ...(live ? { refetchOnMount: "always" as const } : {}),
         getNextPageParam: (lastPage) => lastPage[lastPage.length - 1]?.id,
         initialData: {
           pages: [initialListings],
@@ -219,6 +228,7 @@ export function usePublicCatalogSearchController({
     );
 
   usePublicCatalogSearchSnapshotEffects({
+    live,
     data,
     fetchNextPage,
     queryInput,

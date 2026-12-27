@@ -30,6 +30,39 @@ export function tempListingKey(listing: TempListing) {
   ]);
 }
 
+function nameOnly(listing: TempListing) {
+  return (
+    listing.price === null &&
+    !listing.description.trim() &&
+    !listing.privateNote.trim() &&
+    !listing.lists?.length &&
+    !listing.extraFields?.some(({ value }) => value.trim())
+  );
+}
+
+export function addReviewedFlowers(
+  current: TempListing[],
+  incoming: TempListing[],
+) {
+  const used = new Set<string>();
+  const catalog = current.map((flower) => {
+    const id = flower.cultivarReferenceId;
+    if (!flower.fromExample || !id || !nameOnly(flower)) return flower;
+    const sameCultivar = (row: TempListing) => row.cultivarReferenceId === id;
+    const offers = incoming.filter(sameCultivar);
+    const offer = offers[0];
+    if (
+      !offer ||
+      offers.some((row) => row.price === null) ||
+      current.some((row) => row !== flower && sameCultivar(row))
+    )
+      return flower;
+    used.add(offer.id);
+    return { ...offer, id: flower.id };
+  });
+  return [...catalog, ...incoming.filter((row) => !used.has(row.id))];
+}
+
 export function getTempDuplicateIds(
   rows: TempReviewRow[],
   listings: TempListing[],
@@ -45,16 +78,10 @@ export function getTempDuplicateIds(
     rows
       .filter(({ listing, preserveName }) => {
         const key = tempListingKey(listing);
-        const nameOnly =
-          !preserveName &&
-          listing.price === null &&
-          !listing.description.trim() &&
-          !listing.privateNote.trim() &&
-          !listing.lists?.length &&
-          !listing.extraFields?.some(({ value }) => value.trim());
         if (
           seen.has(key) ||
-          (nameOnly &&
+          (!preserveName &&
+            nameOnly(listing) &&
             (knownNames.has(listing.name.trim().toLowerCase()) ||
               (listing.cultivarReferenceId &&
                 knownLinks.has(listing.cultivarReferenceId))))

@@ -125,6 +125,36 @@ describe("google merchant feed route", () => {
     dbMocks.getProUserIds.mockResolvedValue(["user-1"]);
   });
 
+  it("labels unnamed sellers without using an account ID as a brand", async () => {
+    const rows = [null, "   ", "  Cedar Hill  "].map((title, index) => {
+      const listing = createFeedListing(index + 1);
+      return {
+        ...listing,
+        user: {
+          ...listing.user,
+          profile: { ...listing.user.profile, title },
+        },
+      };
+    });
+    dbMocks.listingFindMany.mockResolvedValueOnce(rows);
+    const { GET } = await import("@/app/api/google-merchant-feed/route");
+    const response = await GET(
+      new Request("https://daylilycatalog.com/api/google-merchant-feed"),
+    );
+    const items = (await response.text()).split("<item>").slice(1);
+    expect(items).toHaveLength(3);
+    for (const item of items.slice(0, 2)) {
+      expect(item).toContain("<g:brand>Daylily Catalog</g:brand>");
+      expect(item).toContain(
+        "<g:custom_label_0>Daylily Catalog</g:custom_label_0>",
+      );
+      expect(item).toContain("Available on Daylily Catalog.");
+      expect(item).not.toContain("Daylily Catalog #user-1");
+    }
+    expect(items[2]).toContain("<g:brand>Cedar Hill</g:brand>");
+    expect(items[2]).toContain("Available from Cedar Hill on Daylily Catalog.");
+  });
+
   it("filters non-positive prices while paginating listing queries", async () => {
     const firstPage = Array.from({ length: 200 }, (_, index) =>
       createFeedListing(index + 1),

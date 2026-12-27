@@ -34,12 +34,8 @@ import {
   parseCatalogPriceAmount,
   type CatalogImportRow,
 } from "@/lib/catalog-importer";
+import { getDuplicateGroups } from "@/lib/catalog-import-duplicates";
 import { cn } from "@/lib/utils";
-
-interface DuplicateGroup {
-  id: string;
-  rows: CatalogImportRow[];
-}
 
 function IssueTable({
   className,
@@ -56,33 +52,6 @@ function IssueTable({
     >
       <Table className={className} {...props} />
     </div>
-  );
-}
-
-function getDuplicateGroups(rows: CatalogImportRow[]) {
-  const rowsBySourceRow = new Map(rows.map((row) => [row.sourceRow, row]));
-  const groups = new Map<number, CatalogImportRow[]>();
-
-  for (const row of rows) {
-    if (row.duplicateOfSourceRow === null) {
-      continue;
-    }
-
-    const firstRow = rowsBySourceRow.get(row.duplicateOfSourceRow);
-    if (!firstRow) {
-      continue;
-    }
-
-    const group = groups.get(firstRow.sourceRow) ?? [firstRow];
-    group.push(row);
-    groups.set(firstRow.sourceRow, group);
-  }
-
-  return [...groups.entries()].map(
-    ([sourceRow, duplicateRows]): DuplicateGroup => ({
-      id: `source-row-${sourceRow}:duplicate-group`,
-      rows: duplicateRows,
-    }),
   );
 }
 

@@ -11,6 +11,7 @@ import {
   prepareCatalogImportListing,
   type CatalogImportRow,
 } from "@/lib/catalog-importer";
+import { IMPORT_BATCH_SIZE } from "./dashboard-import-config";
 import { defaultTableConfig } from "@/lib/table-config";
 import { cn, formatPrice } from "@/lib/utils";
 
@@ -19,7 +20,7 @@ interface DashboardImportTableProps {
   disabled: boolean;
   onRowSelectionChange: (rowId: string, selected: boolean) => void;
   onRowsSelectionChange: (rowIds: string[], selected: boolean) => void;
-  selectionLimit: number;
+
   selectedRowIds: ReadonlySet<string>;
 }
 
@@ -28,10 +29,9 @@ export function DashboardImportTable({
   disabled,
   onRowSelectionChange,
   onRowsSelectionChange,
-  selectionLimit,
   selectedRowIds,
 }: DashboardImportTableProps) {
-  const [visibleCount, setVisibleCount] = useState(selectionLimit);
+  const [visibleCount, setVisibleCount] = useState(IMPORT_BATCH_SIZE);
   const [showReturnToTop, setShowReturnToTop] = useState(false);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const visibleRows = useMemo(
@@ -39,13 +39,12 @@ export function DashboardImportTable({
     [rows, visibleCount],
   );
   const remainingRowCount = Math.max(0, rows.length - visibleRows.length);
-  const nextLoadCount = Math.min(selectionLimit, remainingRowCount);
+  const nextLoadCount = Math.min(IMPORT_BATCH_SIZE, remainingRowCount);
   const selectedVisibleRowCount = visibleRows.filter((row) =>
     selectedRowIds.has(row.id),
   ).length;
   const allVisibleRowsIncluded =
-    visibleRows.length > 0 &&
-    selectedVisibleRowCount === Math.min(selectionLimit, visibleRows.length);
+    visibleRows.length > 0 && selectedVisibleRowCount === visibleRows.length;
   const someVisibleRowsIncluded = selectedVisibleRowCount > 0;
   const columns = useMemo(() => {
     const nextColumns: ColumnDef<CatalogImportRow, unknown>[] = [
@@ -61,7 +60,7 @@ export function DashboardImportTable({
                   : false
             }
             disabled={disabled}
-            aria-label={`Select up to ${selectionLimit.toLocaleString()} visible listings`}
+            aria-label="Select visible listings"
             onCheckedChange={(checked) => {
               const visibleRowIds = visibleRows.map((row) => row.id);
               onRowsSelectionChange(visibleRowIds, checked === true);
@@ -72,12 +71,10 @@ export function DashboardImportTable({
           const currentRow = tableRow.original;
           const importName = prepareCatalogImportListing(currentRow).title;
           const selected = selectedRowIds.has(currentRow.id);
-          const selectionLimitReached =
-            !selected && selectedRowIds.size >= selectionLimit;
           return (
             <Checkbox
               checked={selected}
-              disabled={disabled || selectionLimitReached}
+              disabled={disabled}
               aria-label={`Include ${importName}`}
               onCheckedChange={(checked) => {
                 const nextSelected = checked === true;
@@ -171,7 +168,6 @@ export function DashboardImportTable({
     allVisibleRowsIncluded,
     onRowSelectionChange,
     onRowsSelectionChange,
-    selectionLimit,
     selectedRowIds,
     someVisibleRowsIncluded,
     visibleRows,
@@ -216,7 +212,7 @@ export function DashboardImportTable({
                 variant="outline"
                 onClick={() =>
                   setVisibleCount((current) =>
-                    Math.min(rows.length, current + selectionLimit),
+                    Math.min(rows.length, current + IMPORT_BATCH_SIZE),
                   )
                 }
               >

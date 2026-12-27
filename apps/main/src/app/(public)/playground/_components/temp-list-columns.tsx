@@ -57,6 +57,7 @@ export function getTempInlineFieldProps(
   const key = field === "title" ? "name" : field;
   return {
     field,
+    listingId: listing.id,
     label: `${tempListColumnNames[field]} for ${listing.name}`,
     value: String(listing[key] ?? ""),
     onSave(input) {
@@ -78,6 +79,7 @@ export function getTempInlineFieldProps(
 export function getTempListColumns(
   onUpdate: (listing: TempListing) => boolean,
   lists: string[],
+  priceErrorRef: CatalogInlineFieldProps["priceErrorRef"],
 ): ColumnDef<TempPreviewRow>[] {
   const columns: ColumnDef<TempPreviewRow>[] =
     createPublicCatalogSearchColumns<TempPreviewRow>().map((column) => ({
@@ -113,6 +115,7 @@ export function getTempListColumns(
             <div className="flex flex-col">
               <CatalogInlineField
                 {...getTempInlineFieldProps(listing, column.id, onUpdate)}
+                priceErrorRef={priceErrorRef}
               />
               {column.id === "title" &&
               row.original.match &&

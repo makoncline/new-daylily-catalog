@@ -2,6 +2,9 @@
 
 import { usePathname } from "next/navigation";
 import { Breadcrumbs, type BreadcrumbItemType } from "@/components/breadcrumbs";
+import { getPublicGardenName } from "@/lib/profile-content";
+import { useLiveCatalog } from "@/hooks/use-live-catalog";
+import { getPublicProfilePagePath } from "@/lib/public-catalog-url-state";
 
 interface PublicBreadcrumbsProps {
   profile: {
@@ -17,6 +20,7 @@ export function PublicBreadcrumbs({
   listingTitle,
 }: PublicBreadcrumbsProps) {
   const pathname = usePathname();
+  const live = useLiveCatalog();
   const segments = pathname.split("/").filter(Boolean);
   const [userSlugOrId, listingSlugOrId] = segments;
 
@@ -26,10 +30,13 @@ export function PublicBreadcrumbs({
   ];
 
   if (userSlugOrId) {
-    const canonical = `/${profile.slug ?? profile.id ?? userSlugOrId}`;
     items.push({
-      title: profile.title ?? "Untitled Catalog",
-      href: canonical,
+      title: getPublicGardenName(profile.title),
+      href: getPublicProfilePagePath(
+        profile.slug ?? profile.id ?? userSlugOrId,
+        1,
+        live,
+      ),
     });
   }
 

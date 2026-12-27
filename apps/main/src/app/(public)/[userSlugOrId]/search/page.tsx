@@ -1,14 +1,15 @@
 import { type Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
 import { MainContent } from "@/app/(public)/_components/main-content";
-import {
-  buildNoIndexMetadata,
-} from "@/app/(public)/_seo/public-seo";
+import { buildNoIndexMetadata } from "@/app/(public)/_seo/public-seo";
 import { generateCollectionMetadata } from "@/app/(public)/[userSlugOrId]/_seo/metadata";
 import { CatalogSearchHeader } from "@/app/(public)/[userSlugOrId]/_components/catalog-search-header";
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { PublicCatalogSearchClient } from "@/components/public-catalog-search/public-catalog-search-client";
+import { METADATA_CONFIG } from "@/config/constants";
+import { getPublicGardenName } from "@/lib/profile-content";
 import {
+  getPublicProfilePagePath,
   toPublicCatalogSearchParams,
   type PublicCatalogSearchParamRecord,
 } from "@/lib/public-catalog-url-state";
@@ -44,7 +45,7 @@ export async function generateMetadata({
   }
 
   const profile = profileResult.data;
-  const titleBase = profile.title ?? "Daylily Catalog";
+  const titleBase = getPublicGardenName(profile.title);
   const collectionMetadata = generateCollectionMetadata(
     profile,
     rawSearchParams,
@@ -53,7 +54,10 @@ export async function generateMetadata({
   if (collectionMetadata) return collectionMetadata;
 
   return {
-    title: `${titleBase} Catalog Search`,
+    title:
+      titleBase === METADATA_CONFIG.SITE_NAME
+        ? `${titleBase} Search`
+        : `${titleBase} Catalog Search`,
     description: `Search and filter listings from ${titleBase}.`,
     robots: "noindex, nofollow",
     alternates: {
@@ -102,8 +106,12 @@ export default async function CatalogSearchPage({
           items={[
             { title: "Catalogs", href: "/catalogs" },
             {
-              title: profile.title ?? "Untitled Catalog",
-              href: `/${canonicalUserSlug}`,
+              title: getPublicGardenName(profile.title),
+              href: getPublicProfilePagePath(
+                canonicalUserSlug,
+                1,
+                rawSearchParams?.live === "1",
+              ),
             },
             { title: "Catalog Search" },
           ]}

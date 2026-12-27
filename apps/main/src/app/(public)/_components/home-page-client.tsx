@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button";
 import Image from "next/image";
 import Link from "next/link";
 import { H1, H2, P } from "@/components/typography";
-import { capturePosthogEvent } from "@/lib/analytics/posthog";
+import { SellerIntentLink } from "@/components/seller-intent-link";
+import { getPublicGardenName } from "@/lib/profile-content";
 import { cn } from "@/lib/utils";
 import { ArrowRight } from "lucide-react";
 import {
@@ -32,44 +33,28 @@ const marketingButtonBase =
   "h-14 w-full rounded-xl px-8 text-base font-bold shadow-none lg:w-auto lg:min-w-[17rem]";
 const marketingPrimaryButton = `${marketingButtonBase} bg-[#ef533f] text-white hover:bg-[#d94734]`;
 const marketingSecondaryButton = `${marketingButtonBase} border border-[#f4c477]/60 bg-transparent text-[#f4c477] hover:bg-[#f4c477] hover:text-[#07120e]`;
-const START_MEMBERSHIP_PATH = "/start-membership";
 
-function SellerIntentButton({
+function CreateCatalogButton({
   className,
   ctaId,
   entrySurface,
-  showArrow = false,
-  text = "Create your catalog",
 }: {
-  className?: string;
+  className: string;
   ctaId: string;
   entrySurface: string;
-  showArrow?: boolean;
-  text?: string;
 }) {
-  const trackHomeSignupClick = () => {
-    capturePosthogEvent("seller_cta_clicked", {
-      entry_surface: entrySurface,
-      source_page_type: "home",
-      source_path: "/",
-      cta_id: ctaId,
-      cta_label: text,
-      target_path: START_MEMBERSHIP_PATH,
-    });
-
-    capturePosthogEvent("home_signup_cta_clicked", {
-      source: "home-page",
-      entry_surface: entrySurface,
-      target_path: START_MEMBERSHIP_PATH,
-    });
-  };
-
   return (
     <Button size="lg" variant="gradient" className={className} asChild>
-      <Link href={START_MEMBERSHIP_PATH} onClick={trackHomeSignupClick}>
-        {text}
-        {showArrow ? <ArrowRight className="ml-3 size-5" /> : null}
-      </Link>
+      <SellerIntentLink
+        entrySurface={entrySurface}
+        ctaId={ctaId}
+        ctaLabel="Create your catalog"
+        sourcePageType="home"
+        sourcePath="/"
+      >
+        Create your catalog
+        <ArrowRight className="ml-3 size-5" />
+      </SellerIntentLink>
     </Button>
   );
 }
@@ -131,7 +116,7 @@ function NomadsCatalogCard({
   hasBadge?: boolean;
   priority?: boolean;
 }) {
-  const gardenName = catalog.title ?? "Unnamed garden";
+  const gardenName = getPublicGardenName(catalog.title);
   const visiblePath = `/${catalog.slug ?? catalog.id}`;
   const image = catalog.images[0];
   const titleFontSizeRem = Math.max(
@@ -154,7 +139,7 @@ function NomadsCatalogCard({
         {image?.url ? (
           <OptimizedImage
             image={image}
-            alt={`${gardenName} catalog image`}
+            alt={`${gardenName} cover image`}
             size="full"
             priority={priority}
             className="absolute inset-0 aspect-auto size-full transition-transform duration-500 group-hover:scale-[1.04]"
@@ -250,18 +235,17 @@ function HomeHeroSection() {
           <div className="mb-4 -ml-3 lg:mb-2 lg:-ml-4">
             <LaurelRatingBadge />
           </div>
-          <H1 className="max-w-4xl text-6xl leading-[0.93] tracking-normal text-balance text-white lg:text-[4.8rem] lg:leading-[0.94]">
+          <H1 className="max-w-4xl text-4xl leading-[0.93] tracking-normal text-balance text-white min-[360px]:text-5xl sm:text-6xl lg:text-[4.8rem] lg:leading-[0.94]">
             <span className="block">The daylily you want.</span>
             <span className="block text-[#f4c477]">
               From the grower who has it.
             </span>
           </H1>
-          <P className="mt-7 max-w-[28rem] text-2xl leading-10 font-medium text-pretty text-[#dfe9dc] lg:mt-4 lg:text-lg lg:leading-7">
-            Browse grower catalogs with photos, prices, availability, notes, and
-            contact info. Details vary by catalog.
+          <P className="mt-4 max-w-[28rem] text-base leading-6 font-medium text-pretty text-[#dfe9dc] min-[360px]:text-lg min-[360px]:leading-7">
+            See photos and prices. Ask growers about availability.
           </P>
 
-          <div className="mt-8 flex flex-col gap-4 lg:mt-5 lg:flex-row lg:items-center">
+          <div className="mt-5 flex flex-col gap-4 lg:flex-row lg:items-center">
             <Button
               size="lg"
               variant="gradient"
@@ -273,14 +257,22 @@ function HomeHeroSection() {
                 <ArrowRight className="ml-4 size-5" />
               </Link>
             </Button>
-            <SellerIntentButton
-              text="Create your catalog"
-              showArrow
+            <CreateCatalogButton
               className={marketingSecondaryButton}
               ctaId="home_variant_zero_create_catalog"
               entrySurface="home_variant_zero"
             />
           </div>
+          <p className="mt-3 max-w-lg text-sm leading-5 text-pretty text-white/90 min-[360px]:text-base min-[360px]:leading-6">
+            Preview your price list free. With Pro, share one link and get buyer
+            requests by email.{" "}
+            <Link
+              href="/start-membership"
+              className="font-semibold whitespace-nowrap text-white underline underline-offset-4"
+            >
+              See Pro plans
+            </Link>
+          </p>
         </div>
 
         <aside className="mt-8 border-y border-white/22 py-2 backdrop-blur-[2px] lg:mt-0">
@@ -434,8 +426,8 @@ function FeaturedCatalogsSection({
               Create a daylily catalog buyers can browse.
             </h2>
             <p className="mt-5 max-w-2xl text-lg leading-8 text-[#d9e3d5]">
-              Add photos, prices, availability, notes, and contact info in one
-              public place. Buyers can contact you directly.
+              Start with your list for free. With Pro, share one searchable
+              catalog link and receive inquiries from buyers.
             </p>
             <div className="mt-6 flex flex-col items-start gap-3 text-sm font-bold text-[#f4c477] sm:flex-row sm:gap-6">
               <Link
@@ -456,9 +448,7 @@ function FeaturedCatalogsSection({
           </div>
 
           <div className="flex flex-col justify-end gap-4 lg:items-end">
-            <SellerIntentButton
-              text="Create your catalog"
-              showArrow
+            <CreateCatalogButton
               className={marketingPrimaryButton}
               ctaId="home_grower_panel_create_catalog"
               entrySurface="home_grower_panel"

@@ -9,6 +9,7 @@ import {
   type CatalogImportRow,
   type ParsedSpreadsheet,
 } from "@/lib/catalog-importer";
+import type { PendingImportRow } from "@/lib/catalog-import-existing-listings";
 
 interface ImportSource {
   sheetIndex: number;
@@ -32,6 +33,9 @@ export interface CatalogImporterDraft {
   importListTitle?: string;
   importListId?: string;
   importOwnerId?: string;
+  importPendingRows?: PendingImportRow[];
+  importReviewRowIds?: string[];
+  importUncheckedRowIds?: string[];
   importSource?: ImportSource;
   version: 3;
 }
@@ -51,6 +55,9 @@ export interface CatalogImporterSession {
   importListTitle?: string;
   importListId?: string;
   importOwnerId?: string;
+  importPendingRows?: PendingImportRow[];
+  importReviewRowIds?: string[];
+  importUncheckedRowIds?: string[];
   importSource?: ImportSource;
 }
 
@@ -389,6 +396,17 @@ export async function migrateLegacyCatalogImporterDraft(storage: DraftStorage) {
   } catch {
     return null;
   }
+}
+
+export function getVerifiedImportProgress(
+  pending: PendingImportRow[] | undefined,
+  saved: ReadonlySet<string>,
+  listId?: string,
+) {
+  if (!pending?.length || !saved.size) return null;
+  const remaining = pending.filter(({ rowId }) => !saved.has(rowId));
+  if (remaining.length === pending.length) return null;
+  return { importPendingRows: remaining, importListId: listId };
 }
 
 export async function readCatalogImporterDraft(

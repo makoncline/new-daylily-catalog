@@ -45,7 +45,7 @@ export async function installPlaygroundSearchFixture() {
   return restore;
 }
 
-export async function checkPlaygroundCsv(page: Page, csv: string) {
+export async function uploadPlaygroundCsv(page: Page, csv: string) {
   const input = page.getByRole("region", { name: "Add flowers", exact: true });
   await input.getByRole("tab", { name: "Upload file", exact: true }).click();
   await input.locator('input[type="file"]').setInputFiles({
@@ -53,5 +53,10 @@ export async function checkPlaygroundCsv(page: Page, csv: string) {
     mimeType: "text/csv",
     buffer: Buffer.from(csv),
   });
+  return input;
+}
+
+export async function checkPlaygroundCsv(page: Page, csv: string) {
+  const input = await uploadPlaygroundCsv(page, csv);
   await input.getByRole("button", { name: "Check names", exact: true }).click();
 }

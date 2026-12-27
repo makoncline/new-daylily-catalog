@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
 import { capturePosthogEvent } from "@/lib/analytics/posthog";
 
 interface SellerIntentLinkProps {
-  href?: string;
   className?: string;
   children: ReactNode;
   entrySurface: string;
@@ -13,10 +13,10 @@ interface SellerIntentLinkProps {
   ctaLabel: string;
   sourcePageType?: string;
   sourcePath?: string;
+  cultivar?: { name: string; id: string };
 }
 
 export function SellerIntentLink({
-  href = "/start-membership",
   className,
   children,
   entrySurface,
@@ -24,7 +24,12 @@ export function SellerIntentLink({
   ctaLabel,
   sourcePageType,
   sourcePath,
+  cultivar,
 }: SellerIntentLinkProps) {
+  const playground = SUBSCRIPTION_CONFIG.PATHS.GROWER_PREVIEW;
+  const href = cultivar
+    ? `${playground}?${new URLSearchParams({ flower: cultivar.name, reference: cultivar.id })}`
+    : playground;
   const trackSellerIntent = () => {
     const resolvedSourcePath =
       sourcePath ?? globalThis.location?.pathname ?? "/";
@@ -36,7 +41,7 @@ export function SellerIntentLink({
       source_path: resolvedSourcePath,
       cta_id: ctaId,
       cta_label: ctaLabel,
-      target_path: href,
+      target_path: playground,
     });
   };
 

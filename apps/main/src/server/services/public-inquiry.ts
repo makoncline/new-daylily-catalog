@@ -1,7 +1,10 @@
 import { SendEmailCommand, SESClient } from "@aws-sdk/client-ses";
 import { TRPCError } from "@trpc/server";
 import { env, requireEnv } from "@/env";
-import type { CartItem } from "@/types";
+import type { InquiryItem } from "@/types";
+import { formatCartDescription, formatInquirySubtotal } from "@/lib/utils";
+import { getPublicGardenName } from "@/lib/profile-content";
+import { getPublicProfilePagePath } from "@/lib/public-catalog-url-state";
 import { getCanonicalBaseUrl } from "@/lib/utils/getBaseUrl";
 import { db } from "@/server/db";
 import { getClerkUserData } from "@/server/clerk/sync-user";
@@ -13,8 +16,8 @@ export interface SendPublicInquiryInput {
   customerEmail: string;
   customerName?: string;
   message: string;
-  items?: CartItem[];
-  inquiryItem?: CartItem;
+  items?: InquiryItem[];
+  inquiryItem?: InquiryItem;
 }
 
 export interface SendPublicInquiryOptions {
@@ -75,8 +78,12 @@ function normalizeInquiryMessage(message: string) {
   return messageBeforeCart || "";
 }
 
-function formatCartItems(items: CartItem[] | undefined) {
-  if (!items || items.length === 0) {
+type VerifiedItem = Pick<InquiryItem, "title" | "price" | "quantity"> & {
+  description: string | null;
+};
+
+function formatCartItems(items: VerifiedItem[]) {
+  if (items.length === 0) {
     return {
       hasCartItems: false,
       formattedItems: "(No items selected)",
@@ -84,18 +91,15 @@ function formatCartItems(items: CartItem[] | undefined) {
     };
   }
 
-  const subtotal = items.some((item) => item.price === null)
-    ? "Price not provided"
-    : `$${items
-        .reduce((sum, item) => sum + (item.price ?? 0) * item.quantity, 0)
-        .toFixed(2)}`;
+  const subtotal = formatInquirySubtotal(items);
   const formattedItems = items
-    .map(
-      (item) =>
-        `- ${item.title} – Qty: ${item.quantity}${
-          item.price ? ` ($${item.price.toFixed(2)} each)` : ""
-        }`,
-    )
+    .map((item) => {
+      const price =
+        item.price === null ? "" : ` ($${item.price.toFixed(2)} each)`;
+      const description = formatCartDescription(item.description);
+      const line = `- ${item.title} – Qty: ${item.quantity}${price}`;
+      return description ? `${line}\n  ${description}` : line;
+    })
     .join("\n");
 
   return {
@@ -110,7 +114,7 @@ async function resolveCartItems(input: SendPublicInquiryInput) {
     ? [input.inquiryItem, ...(input.items ?? [])]
     : input.items;
   if (!requestedItems?.length) {
-    return { items: requestedItems, hadOmittedItems: false };
+    return { items: [], hadOmittedItems: false };
   }
 
   const listings = await db.listing.findMany({
@@ -119,14 +123,12 @@ async function resolveCartItems(input: SendPublicInquiryInput) {
       userId: input.userId,
       ...isPublished(),
     },
-    select: { id: true, title: true, price: true },
+    select: { id: true, title: true, description: true, price: true },
   });
   const listingById = new Map(listings.map((listing) => [listing.id, listing]));
   const items = requestedItems.flatMap((item) => {
     const listing = listingById.get(item.listingId);
-    return listing
-      ? [{ ...item, title: listing.title, price: listing.price }]
-      : [];
+    return listing ? [{ ...listing, quantity: item.quantity }] : [];
   });
 
   if (items.length === 0) {
@@ -178,9 +180,17 @@ async function loadPublicInquiryContext(
   }
 
   const customerDisplayName = getCustomerDisplayName(input);
+  const garden = user.profile?.title;
   const { items, hadOmittedItems } = await resolveCartItems(input);
   const { formattedItems, hasCartItems, subtotal } = formatCartItems(items);
-  const catalogUrl = `${getCanonicalBaseUrl()}/${user.profile?.slug ?? user.id}`;
+  const catalogUrl =
+    getCanonicalBaseUrl() +
+    getPublicProfilePagePath(
+      encodeURIComponent(user.profile?.slug ?? user.id),
+      1,
+      true,
+    ) +
+    "#listings";
 
   return {
     catalogUrl,
@@ -191,9 +201,9 @@ async function loadPublicInquiryContext(
     hadOmittedItems,
     hasCartItems,
     sellerEmail,
-    sellerNameForSellerEmail: user.profile?.title ?? "Seller",
-    sellerNameForCustomerEmail: user.profile?.title ?? "the seller",
-    sellerSubjectName: user.profile?.title ?? "Daylily Catalog",
+    sellerNameForSellerEmail: getPublicGardenName(garden, "Seller"),
+    sellerNameForCustomerEmail: getPublicGardenName(garden, "the seller"),
+    sellerSubjectName: getPublicGardenName(garden),
     subtotal,
   };
 }

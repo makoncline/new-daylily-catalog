@@ -1,16 +1,25 @@
-"use client";
-
+import { catalogImporterImportIdSchema } from "@/lib/catalog-importer-membership";
 import { PageHeader } from "@/components/page-header";
 import { DashboardCatalogImporterClient } from "./_components/dashboard-catalog-importer-client";
 
-export default function DashboardImportsPage() {
+export default async function DashboardImportsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ import_id?: string | string[] }>;
+}) {
+  const expectedImportId = catalogImporterImportIdSchema.safeParse(
+    (await searchParams).import_id,
+  ).data;
   return (
     <div className="min-w-0">
       <PageHeader
         heading="Import catalog"
         text="Select and create listings from a prepared import."
       />
-      <DashboardCatalogImporterClient />
+      <DashboardCatalogImporterClient
+        key={expectedImportId}
+        expectedImportId={expectedImportId}
+      />
     </div>
   );
 }

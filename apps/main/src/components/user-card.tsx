@@ -14,6 +14,7 @@ import {
 import Link from "next/link";
 import { type RouterOutputs } from "@/trpc/react";
 import { H3, Muted } from "@/components/typography";
+import { getPublicGardenName } from "@/lib/profile-content";
 import { ImagePlaceholder } from "./image-placeholder";
 import { ImagePopover } from "@/components/image-popover";
 import { LocationBadge } from "./profile/profile-badges";
@@ -58,7 +59,7 @@ export function UserCard({
   slug,
   priority = false,
 }: UserCardProps) {
-  const gardenName = title ?? "Unnamed Garden";
+  const gardenName = getPublicGardenName(title);
   const lastUpdatedLabel = getLastUpdatedLabel(new Date(updatedAt));
   const memberSinceLabel = getMemberSinceLabel(new Date(createdAt));
   const visiblePath = `/${slug ?? id}`;

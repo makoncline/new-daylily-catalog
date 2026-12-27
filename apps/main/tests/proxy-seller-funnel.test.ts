@@ -7,20 +7,6 @@ const { authMock, redirectToSignInMock } = vi.hoisted(() => ({
   redirectToSignInMock: vi.fn(),
   authMock: vi.fn(),
 }));
-const createRouteMatcherMock = vi.hoisted(() =>
-  vi.fn((routes: string[]) => {
-    return (request: NextRequest) => {
-      return routes.some((route) => {
-        const prefix = route.replace("(.*)", "");
-        if (request.nextUrl.pathname === prefix) {
-          return true;
-        }
-
-        return request.nextUrl.pathname.startsWith(`${prefix}/`);
-      });
-    };
-  }),
-);
 const signInUrl = "https://accounts.daylilycatalog.com/sign-in";
 
 function expectSignInRedirect(response: unknown) {
@@ -30,7 +16,7 @@ function expectSignInRedirect(response: unknown) {
   expect(redirect?.headers.get("location")).toBe(signInUrl);
 }
 
-vi.mock("@clerk/nextjs/server", () => ({
+vi.mock("@clerk/nextjs/server", async (importOriginal) => ({
   clerkMiddleware:
     (
       handler: (
@@ -40,7 +26,9 @@ vi.mock("@clerk/nextjs/server", () => ({
     ) =>
     (req: NextRequest) =>
       handler(authMock, req),
-  createRouteMatcher: createRouteMatcherMock,
+  createRouteMatcher: (
+    await importOriginal<typeof import("@clerk/nextjs/server")>()
+  ).createRouteMatcher,
 }));
 
 describe("seller funnel proxy protection", () => {
@@ -108,6 +96,50 @@ describe("seller funnel proxy protection", () => {
     }
 
     expect(authMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the shared catalog, later pages and listing details current", async () => {
+    const middlewareEvent = {} as Parameters<NextMiddleware>[1];
+    const url = "https://daylilycatalog.com";
+    for (const path of [
+      "/cedar-hill?live=1",
+      "/cedar-hill/ruby-spider?live=1",
+      "/63/6263?live=1",
+      "/cedar-hill/page/2?live=1",
+    ]) {
+      const shared = await proxy(
+        new NextRequest(new URL(path, url)),
+        middlewareEvent,
+      );
+      expect(shared?.headers.get("cloudflare-cdn-cache-control"), path).toBe(
+        "no-store",
+      );
+      expect(shared?.headers.get("cache-control")).toContain("no-store");
+      expect(shared?.headers.has("cache-tag")).toBe(false);
+    }
+
+    for (const path of [
+      "/cedar-hill",
+      "/cedar-hill?live=0",
+      "/cedar-hill/ruby-spider",
+      "/cedar-hill/ruby-spider?live=0",
+      "/cedar-hill/page/2",
+      "/cultivar/ruby-spider?live=1",
+      "/cultivars?live=1",
+      "/catalogs?live=1",
+      "/playground?live=1",
+      "/guides/growing/soil?live=1",
+      "/?live=1",
+    ]) {
+      const regular = await proxy(
+        new NextRequest(new URL(path, url)),
+        middlewareEvent,
+      );
+      expect(
+        regular?.headers.get("cloudflare-cdn-cache-control"),
+        path,
+      ).toContain("max-age=43200");
+    }
   });
 
   it("adds public HTML cache directives to crawler-shaped route requests", async () => {
@@ -243,13 +275,6 @@ describe("seller funnel proxy protection", () => {
   });
 
   it("keeps /start-membership publicly accessible", async () => {
-    const routeMatcherArg = createRouteMatcherMock.mock.calls[0]?.[0];
-
-    expect(routeMatcherArg).toBeDefined();
-    expect(
-      routeMatcherArg?.some((route) => route.includes("start-membership")),
-    ).toBe(false);
-
     const request = new NextRequest("http://localhost:3000/start-membership");
     const middlewareEvent = {} as Parameters<NextMiddleware>[1];
 
@@ -263,13 +288,6 @@ describe("seller funnel proxy protection", () => {
   });
 
   it("keeps the legacy onboarding redirect public", async () => {
-    const routeMatcherArg = createRouteMatcherMock.mock.calls[0]?.[0];
-
-    expect(routeMatcherArg).toBeDefined();
-    expect(routeMatcherArg?.some((route) => route.includes("onboarding"))).toBe(
-      false,
-    );
-
     const request = new NextRequest("http://localhost:3000/onboarding");
     const middlewareEvent = {} as Parameters<NextMiddleware>[1];
 
@@ -278,6 +296,25 @@ describe("seller funnel proxy protection", () => {
     expect(response).toBeUndefined();
     expect(authMock).not.toHaveBeenCalled();
   });
+
+  it.each(["/dashboard-daylilies?v=abc", "/dashboardgarden/ruby-spider"])(
+    "opens a grower's public link at %s without a sign-in redirect",
+    async (path) => {
+      authMock.mockResolvedValue({
+        isAuthenticated: false,
+        redirectToSignIn: redirectToSignInMock,
+      });
+      const request = new NextRequest(
+        new URL(path, "https://daylilycatalog.com"),
+        {
+          headers: { accept: "text/html" },
+        },
+      );
+      await proxy(request, {} as Parameters<NextMiddleware>[1]);
+      expect(authMock).not.toHaveBeenCalled();
+      expect(redirectToSignInMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("allows authenticated dashboard access", async () => {
     const request = new NextRequest("http://localhost:3000/dashboard/listings");
@@ -290,35 +327,40 @@ describe("seller funnel proxy protection", () => {
     expect(redirectToSignInMock).not.toHaveBeenCalled();
   });
 
-  it("redirects unauthenticated dashboard document navigations through Clerk", async () => {
-    const clerkRedirect = NextResponse.redirect(signInUrl);
+  it.each([
+    "/dashboard",
+    "/dashboard/",
+    "/dashboard/listings",
+    "/dashboard/imports?import_id=sample",
+  ])(
+    "redirects signed-out document visits to %s through Clerk",
+    async (path) => {
+      const clerkRedirect = NextResponse.redirect(signInUrl);
 
-    redirectToSignInMock.mockReturnValueOnce(clerkRedirect);
-    authMock.mockResolvedValueOnce({
-      isAuthenticated: false,
-      redirectToSignIn: redirectToSignInMock,
-    });
+      redirectToSignInMock.mockReturnValueOnce(clerkRedirect);
+      authMock.mockResolvedValueOnce({
+        isAuthenticated: false,
+        redirectToSignIn: redirectToSignInMock,
+      });
 
-    const request = new NextRequest(
-      "http://localhost:3000/dashboard/listings",
-      {
+      const request = new NextRequest(new URL(path, "http://localhost:3000"), {
         headers: {
           accept: "text/html",
           "sec-fetch-dest": "document",
         },
-      },
-    );
-    const middlewareEvent = {} as Parameters<NextMiddleware>[1];
+      });
+      const middlewareEvent = {} as Parameters<NextMiddleware>[1];
 
-    const response = await proxy(request, middlewareEvent);
+      const response = await proxy(request, middlewareEvent);
 
-    expect(authMock).toHaveBeenCalledTimes(1);
-    expect(redirectToSignInMock).toHaveBeenCalledTimes(1);
-    expect(redirectToSignInMock).toHaveBeenCalledWith({
-      returnBackUrl: new URL("/dashboard/listings", "http://localhost:3000"),
-    });
-    expectSignInRedirect(response);
-  });
+      expect(authMock).toHaveBeenCalledTimes(1);
+      expect(redirectToSignInMock).toHaveBeenCalledTimes(1);
+      expect(redirectToSignInMock).toHaveBeenCalledWith({
+        returnBackUrl: new URL(path, "http://localhost:3000"),
+      });
+      expectSignInRedirect(response);
+    },
+  );
 
   it("uses forwarded host headers for protected document redirect URLs", async () => {
     const clerkRedirect = NextResponse.redirect(signInUrl);

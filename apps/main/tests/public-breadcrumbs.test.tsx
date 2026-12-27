@@ -3,11 +3,23 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/63/6263",
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 import { PublicBreadcrumbs } from "@/app/(public)/_components/public-breadcrumbs";
 
 describe("PublicBreadcrumbs", () => {
+  it("uses the slug only for the link when a garden has no name", () => {
+    const { getByRole } = render(
+      <PublicBreadcrumbs profile={{ id: "63", slug: "spring-blooms" }} />,
+    );
+
+    expect(getByRole("link", { name: "Daylily Catalog" })).toHaveAttribute(
+      "href",
+      "/spring-blooms",
+    );
+  });
+
   it("renders server-provided profile and listing breadcrumbs", () => {
     const { getByRole, getByText } = render(
       <PublicBreadcrumbs

@@ -1,3 +1,4 @@
+import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
 import type { Page } from "@playwright/test";
 import { captureAtlasState, expect, test } from "./atlas-test";
 
@@ -54,27 +55,32 @@ async function openImporterResults(page: Page) {
 
 test("Membership offer", async ({ page }) => {
   await page.goto("/start-membership");
+  const hero = page.getByTestId("start-membership-page");
+  const { MONTHLY_USD, ANNUAL_USD } = SUBSCRIPTION_CONFIG.OFFER;
   await expect(
-    page.getByRole("heading", {
-      name: "Your whole daylily catalog. One link buyers can browse.",
+    hero.getByRole("heading", {
+      name: "Your daylily catalog. One link for buyers.",
     }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", {
+    hero.getByText(SUBSCRIPTION_CONFIG.COPY.MARKETING.HERO),
+  ).toBeVisible();
+  await expect(
+    hero.getByText("Publish with Pro", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    hero.getByRole("heading", {
+      name: `${MONTHLY_USD}/month or ${ANNUAL_USD}/year`,
       exact: true,
-      name: "Publish when you are ready",
     }),
   ).toBeVisible();
   await expect(
-    page.getByText(
-      "Build and preview your catalog first. Choose a membership when you are ready to publish.",
-    ),
-  ).toBeVisible();
+    hero.getByRole("link", { name: "Create your catalog" }),
+  ).toHaveAttribute("href", "/playground");
   await expect(
-    page.getByRole("link", { name: "Create your catalog" }).first(),
-  ).toHaveAttribute("href", "/catalog-importer");
+    hero.getByRole("link", { name: "See example catalog" }),
+  ).toHaveAttribute("href", "/rollingoaksdaylilies");
   await expect(page.locator("body")).not.toContainText(/\btrial\b/i);
-  await expect(page.locator("body")).not.toContainText(/\$\s*\d/);
   await captureAtlasState(page, "onboarding-membership-offer");
 });
 

@@ -256,3 +256,15 @@ check current code before applying them.
 
 - [2026-12-25] Checkout auth gating: Rendering Clerk SignIn while useAuth().isLoaded is false puts unhydrated sign-in controls in SSR HTML and flashes sign-in for signed-in members. During dev chunk load, Playwright can click the button before React attaches handlers. Wait for isLoaded before rendering CheckoutSignIn and check SSR HTML for the absence of the sign-in prompt.
 - [2026-12-25] Listing name sync: The dashboard collection publishes the saved cultivar name before the editor receives the name callback. Wait for the callback before comparing the draft title with the new version. Keep checking for concurrent price edits while the request is pending.
+
+[2026-12-27] Import identity across batches: If either listing has no cultivar link, the server compares the prepared sale names. Test matching rows at positions 100 and 101, then retry the second batch. Preserve each imported row ID and any explicit decision to keep both.
+
+[2026-12-27] Reopen an import: A column change can clear the matched rows while the draft still has its original row IDs. Preserve those IDs until the grower discards the draft. Test a rename after a partial import and confirm that a second account cannot replace the draft.
+
+[2026-12-27] Shared prices: Search can restore older listings from IndexedDB. The cart keeps a separate copy. Change a price after the buyer uses both, then reopen the same link and compare the cart and both inquiry copies.
+
+[2026-12-27] Buyer contact on WebKit: Repeated backdrop filters on solid listing badges stopped animation frames in a WebKit phone test with ten priced flowers. Keep those badges opaque. Open the shared garden, change a quantity, close the form and check that search works.
+
+[2026-12-27] Buyer link freshness: A live link can bypass HTML caches while still reading an older embedded copy. Test with a disposable local libSQL server and a 600-second replica interval. Check the public cart after a price edit and a hide without requesting a new link.
+
+[2026-12-27] Import status in a batch: A profile read can precede the import status check in the same tRPC URL. Match the procedure anywhere in the request path when testing the retry. A route that expects it first can let the real response through.

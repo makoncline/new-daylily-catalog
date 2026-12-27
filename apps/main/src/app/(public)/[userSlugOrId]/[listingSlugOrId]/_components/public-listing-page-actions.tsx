@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { capturePosthogEvent } from "@/lib/analytics/posthog";
 import { FloatingCartButton } from "@/components/floating-cart-button";
 import { CopyListingLinkButton } from "@/components/copy-listing-link-button";
+import { formatCartDescription } from "@/lib/utils";
 
 interface PublicListingPageActionsProps {
   listingId: string;
@@ -51,7 +52,7 @@ export function PublicListingPageActions({
       listingUrl={listingUrl}
       sellerId={sellerId}
       pageType="public_listing"
-      className="border border-input bg-background shadow-sm hover:bg-accent"
+      className="border-input bg-background hover:bg-accent border shadow-sm"
     />
   );
 }
@@ -85,11 +86,13 @@ export function usePublicListingContactTracker({
 export function PublicListingContactButton({
   listingId,
   listingTitle,
+  listingDescription,
   listingPrice,
   sellerId,
   sellerName,
 }: Pick<PublicListingPageActionsProps, "listingId" | "sellerId"> & {
   listingTitle: string;
+  listingDescription: string | null;
   listingPrice: number | null;
   sellerName?: string;
 }) {
@@ -108,6 +111,7 @@ export function PublicListingContactButton({
         id: listingId,
         listingId,
         title: listingTitle,
+        publicDescription: formatCartDescription(listingDescription),
         price: listingPrice,
         quantity: 1,
         userId: sellerId,

@@ -35,7 +35,7 @@ export function useCart(userId: string) {
       if (existingItemIndex >= 0) {
         return prevItems.map((existingItem, index) =>
           index === existingItemIndex
-            ? { ...existingItem, quantity: existingItem.quantity + 1 }
+            ? { ...item, quantity: existingItem.quantity + 1 }
             : existingItem,
         );
       }

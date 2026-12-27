@@ -1,3 +1,4 @@
+import { publicImportPath } from "./public-import-path";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -281,7 +282,7 @@ for (const [device, viewport] of [
         name: "Include Reference Bloom 105",
         exact: true,
       }),
-    ).toBeDisabled();
+    ).not.toBeChecked();
     await page.getByRole("button", { name: "Return to top" }).click();
     expect(await scroll.evaluate((element) => element.scrollTop)).toBe(0);
     await page
@@ -399,7 +400,7 @@ for (const [device, viewport] of [
     await writeReady;
     await expect(
       page.getByRole("checkbox", {
-        name: "Select up to 100 visible listings",
+        name: "Select visible listings",
         exact: true,
       }),
     ).toBeDisabled();
@@ -589,6 +590,137 @@ for (const [device, viewport] of [
   });
 }
 
+test("editing a list name submits only the chosen 100 listings and keeps the skipped row unchecked", async ({
+  page,
+}) => {
+  await prepare(page, 101);
+  const title = page.getByLabel("Save together in a named list (optional)");
+  const first = page.getByRole("checkbox", {
+    name: "Include Reference Bloom 1",
+    exact: true,
+  });
+  const last = page.getByRole("checkbox", {
+    name: "Include Reference Bloom 101",
+  });
+  await title.fill("Spring collectio");
+  await page.getByRole("button", { name: "Show 1 more" }).click();
+  await expect(last).not.toBeChecked();
+  await first.click();
+  await last.click();
+  await title.press("End");
+  await title.press("n");
+  await expect(title).toHaveValue("Spring collection");
+  await expect(last).toBeChecked();
+  await expect(first).not.toBeChecked();
+
+  const projectId = await page
+    .locator("#dashboard-catalog-import-workflow")
+    .getAttribute("data-ph-capture-attribute-import_id");
+  const expected = Array.from({ length: 100 }, (_, index) => {
+    const bloom = index + 2;
+    return {
+      importKey: `${projectId}:source-row-${bloom + 1}`,
+      cultivarReferenceId: `imports-ref-${bloom}`,
+      title: `Reference Bloom ${bloom}`,
+      price: bloom + 14,
+    };
+  });
+  await page.getByRole("button", { name: "Import 100 listings" }).click();
+  const write = page.waitForRequest(
+    "**/api/trpc/dashboardV2.listing.importRows**",
+  );
+  await page
+    .getByRole("button", { name: "Import listings", exact: true })
+    .click();
+  expect((await write).postDataJSON()).toMatchObject({
+    0: {
+      json: {
+        list: { key: projectId, title: "Spring collection" },
+        rows: expected,
+      },
+    },
+  });
+  await expect(
+    page.getByRole("heading", { name: "100 listings saved" }),
+  ).toBeVisible();
+  await expect(first).not.toBeChecked();
+  await expect(
+    page.getByRole("button", { name: "Import selected" }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("link", { name: "View public catalog" }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(first).not.toBeChecked();
+  await expect(
+    page.getByRole("button", { name: "Import selected" }),
+  ).toBeDisabled();
+  await first.click();
+  await expect(
+    page.getByRole("button", { name: "Import 1 listing" }),
+  ).toBeEnabled();
+  const saved = await db.list.findFirstOrThrow({
+    where: { userId: "integration-user", title: "Spring collection" },
+    select: {
+      listings: {
+        select: {
+          importKey: true,
+          cultivarReferenceId: true,
+          title: true,
+          price: true,
+        },
+        orderBy: { price: "asc" },
+      },
+    },
+  });
+  expect(saved.listings).toEqual(expected);
+});
+
+test("naming and clearing a list updates exact matches without filling a manual selection", async ({
+  page,
+}) => {
+  await prepare(page, 99, ["Existing Bloom,,,", "Reference Bloom 100,114,,"]);
+  const title = page.getByLabel("Save together in a named list (optional)");
+  const exact = page.getByRole("checkbox", { name: "Include Existing Bloom" });
+  const last = page.getByRole("checkbox", {
+    name: "Include Reference Bloom 100",
+  });
+  const all = page.getByRole("checkbox", {
+    name: "Select visible listings",
+  });
+  await expect(exact).toHaveCount(0);
+  await expect(last).toBeChecked();
+  await title.fill("Sale");
+  await expect(exact).toBeChecked();
+  await page.getByRole("button", { name: "Show 1 more" }).click();
+  await expect(last).not.toBeChecked();
+  await title.clear();
+  await expect(last).toBeChecked();
+  await title.fill("Sale");
+  await expect(exact).toBeChecked();
+
+  await all.click();
+  await expect(last).toBeChecked();
+  await all.click();
+  const none = page.getByRole("button", { name: "Import selected" });
+  await expect(none).toBeDisabled();
+  await title.clear();
+  await expect(none).toBeDisabled();
+  await title.fill("Sale 2");
+  await expect(none).toBeDisabled();
+  await all.click();
+  await title.fill(" ");
+  await expect(exact).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Import 100 listings" }),
+  ).toBeEnabled();
+  await expect(last).toBeEnabled();
+  await title.fill("Sale");
+  await expect(exact).not.toBeChecked();
+  await last.click();
+  await expect(exact).not.toBeChecked();
+});
+
 test("resuming a named list blocks renamed lists and still offers exact matches outside it", async ({
   page,
 }) => {
@@ -602,7 +734,7 @@ test("resuming a named list blocks renamed lists and still offers exact matches 
   await page.getByRole("button", { name: "Import 2 listings" }).click();
   await page.getByRole("button", { name: "Import listings" }).click();
   await expect(
-    page.getByRole("heading", { name: "1 listing remains" }),
+    page.getByRole("heading", { name: "2 listings saved" }),
   ).toBeVisible();
   const existing = await db.listing.create({
     data: {
@@ -650,11 +782,13 @@ test("resuming a named list blocks renamed lists and still offers exact matches 
   }
   await page.getByRole("button", { name: "Retry check", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "1 listing is ready to import" }),
+    page.getByRole("heading", { name: "2 listings saved" }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("checkbox", { name: "Include Reference Bloom 3" }),
-  ).toBeChecked();
+  const third = page.getByRole("checkbox", {
+    name: "Include Reference Bloom 3",
+  });
+  await expect(third).not.toBeChecked();
+  await third.click();
   await page.getByRole("button", { name: "Import 1 listing" }).click();
   await page.getByRole("button", { name: "Import listings" }).click();
   await expect(
@@ -1013,7 +1147,13 @@ test("a lost response preserves the owner, retained duplicates and renamed rows 
     { times: 1 },
   );
   await submit(100);
-  await expect(page.getByText("Import did not finish")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "174 listings are ready to import" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "View as a buyer" }),
+  ).toBeVisible();
+  await expect(page.getByText("Import did not finish")).toHaveCount(0);
   const where = { userId: "integration-user", title: "Spring collection" };
   const list = await db.list.findFirstOrThrow({
     where,
@@ -1075,6 +1215,95 @@ test("a lost response preserves the owner, retained duplicates and renamed rows 
   ).toEqual([15, 35]);
 });
 
+test("one phone confirmation saves only the chosen listings and recovers a lost final response", async ({
+  page,
+}) => {
+  test.setTimeout(100_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await db.cultivarReference.createMany({
+    data: Array.from({ length: 169 }, (_, i) => ({
+      id: `imports-ref-${i + 106}`,
+      normalizedName: `reference bloom ${i + 106}`,
+    })),
+  });
+  await prepare(page, 274);
+  await page
+    .getByLabel("Save together in a named list (optional)")
+    .fill("Spring collection");
+  const excluded = page.getByRole("checkbox", {
+    name: "Include Reference Bloom 50",
+    exact: true,
+  });
+  await excluded.click();
+  await page.getByRole("button", { name: "Select 174 more" }).click();
+  await expect(excluded).not.toBeChecked();
+  await expect(page.getByText("273 of 274 selected.")).toBeVisible();
+  const open = page.getByRole("button", { name: "Import 273 listings" });
+  await open.click();
+  const modal = page.getByRole("alertdialog");
+  await expect(modal).toContainText("1 listing will remain.");
+  await expect(modal).toContainText("Keep this page open");
+  await capture(page, "large-selection-phone");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(await db.listing.count({ where: { importKey: { not: null } } })).toBe(
+    0,
+  );
+  const batches: number[] = [];
+  await page.route(
+    "**/api/trpc/dashboardV2.listing.importRows**",
+    async (route) => {
+      const request = route.request();
+      expect(request.headers()["x-dashboard-member-id"]).toBe(
+        "integration-user",
+      );
+      const rows = (
+        request.postDataJSON() as { 0: { json: { rows: { title: string }[] } } }
+      )[0].json.rows;
+      expect(rows.some((row) => row.title === "Reference Bloom 50")).toBe(
+        false,
+      );
+      batches.push(rows.length);
+      if (batches.length !== 3) return route.continue();
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      await route.abort();
+    },
+  );
+  await open.click();
+  await page
+    .getByRole("button", { name: "Import listings", exact: true })
+    .click();
+  await expect(
+    page.getByRole("link", { name: "View public catalog" }),
+  ).toBeVisible({ timeout: 25000 });
+  expect(batches).toEqual([100, 100, 73]);
+  await expect(
+    page.getByRole("heading", { name: "273 listings saved" }),
+  ).toBeInViewport();
+  await expect(page.getByText("1 left unchecked.")).toBeVisible();
+  await expect(page.getByText("Import did not finish")).toHaveCount(0);
+  await expect(excluded).not.toBeChecked();
+  await expect(
+    page.getByRole("button", { name: "Import selected" }),
+  ).toBeDisabled();
+  const list = await db.list.findFirstOrThrow({
+    where: { title: "Spring collection", userId: "integration-user" },
+    select: { listings: { select: { importKey: true, title: true } } },
+  });
+  expect(list.listings).toHaveLength(273);
+  expect(new Set(list.listings.map((row) => row.importKey)).size).toBe(273);
+  expect(list.listings.some((row) => row.title === "Reference Bloom 50")).toBe(
+    false,
+  );
+  await page.reload();
+  await expect(excluded).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
+  await expect(
+    page.getByText("273 listings are in your catalog", { exact: true }),
+  ).toBeVisible();
+  await capture(page, "large-selection-recovered-phone");
+});
+
 test("resuming a 274-row named list finishes with public sharing at #listings", async ({
   browser,
   page,
@@ -1093,6 +1322,7 @@ test("resuming a 274-row named list finishes with public sharing at #listings", 
     select: { id: true, slug: true },
   });
   const slug = "resumed-grower-garden";
+  const preview = page.getByRole("link", { name: "View as a buyer" });
   const view = page.getByRole("link", { name: "View public catalog" });
   const copy = page.getByRole("button", { name: "Copy link", exact: true });
   const buyer = await browser.newPage({
@@ -1115,18 +1345,39 @@ test("resuming a 274-row named list finishes with public sharing at #listings", 
     await page
       .getByLabel("Save together in a named list (optional)")
       .fill("Spring collection");
+    await expect(preview).toHaveCount(0);
     await expect(view).toHaveCount(0);
     await expect(copy).toHaveCount(0);
 
     await page
       .getByRole("button", { name: "Import 100 listings", exact: true })
       .click();
+    await expect(page.getByRole("alertdialog")).toContainText(
+      "New listings go public immediately.",
+    );
     await page
       .getByRole("button", { name: "Import listings", exact: true })
       .click();
     await expect(
       page.getByRole("heading", { name: "174 listings remain", exact: true }),
     ).toBeVisible();
+    const firstBatchPath = await publicImportPath(preview, slug);
+    const [firstBatch] = await Promise.all([
+      page.waitForEvent("popup"),
+      preview.click(),
+    ]);
+    await expect(firstBatch).toHaveURL(new URL(firstBatchPath, baseURL).href);
+    await expect(
+      firstBatch.getByText("Reference Bloom 1", { exact: true }),
+    ).toBeVisible();
+    await expect(firstBatch.getByText("Reference note 1")).toHaveCount(0);
+    await firstBatch.close();
+    await expect(
+      page.getByRole("checkbox", {
+        name: "Include Reference Bloom 101",
+        exact: true,
+      }),
+    ).toBeChecked();
     await expect(view).toHaveCount(0);
     await expect(copy).toHaveCount(0);
 
@@ -1159,6 +1410,7 @@ test("resuming a 274-row named list finishes with public sharing at #listings", 
       await expect(
         page.getByRole("link", { name: "View saved list", exact: true }),
       ).toHaveCount(0);
+      await expect(preview).toHaveCount(0);
       await expect(view).toHaveCount(0);
       await expect(copy).toHaveCount(0);
     } finally {
@@ -1183,6 +1435,7 @@ test("resuming a 274-row named list finishes with public sharing at #listings", 
         exact: true,
       }),
     ).toHaveCount(0);
+    await expect(preview).toHaveAttribute("href", firstBatchPath);
     await expect(view).toHaveCount(0);
     await expect(copy).toHaveCount(0);
 
@@ -1218,8 +1471,9 @@ test("resuming a 274-row named list finishes with public sharing at #listings", 
     await expect(
       page.getByRole("button", { name: /^Import \d+ listings?$/ }),
     ).toHaveCount(0);
-    const publicPath = `/${slug}#listings`;
-    await expect(view).toHaveAttribute("href", publicPath);
+    await expect(preview).toHaveCount(0);
+    const publicPath = await publicImportPath(view, slug);
+    expect(publicPath).toBe(firstBatchPath);
     await expect(copy).toBeVisible();
 
     const saved = await db.listing.findMany({
@@ -1281,9 +1535,19 @@ test("excluded source context, builder return and non-Pro downloads", async ({
   await expect(
     page.getByText("1 listing has an unresolved issue", { exact: true }),
   ).toBeVisible();
+  const possible = page.getByRole("region", {
+    name: "1 row has a possible match",
+  });
+  const match = possible.getByRole("row").filter({
+    has: page.getByRole("link", { name: "Existing Bloom", exact: true }),
+  });
+  await expect(match.getByText("Not imported", { exact: true })).toBeVisible();
+  await expect(
+    match.getByText("Incoming $20.00", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByText("1 listing is in your catalog", { exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await page.setViewportSize({ width: 1024, height: 1000 });
   await page
     .getByRole("button", { name: "Toggle Sidebar", exact: true })
@@ -1401,7 +1665,7 @@ test("existing catalog retry and builder exclusions keep the source rows", async
   });
   let failCheck = true;
   await page.route(
-    "**/api/trpc/dashboardV2.listing.importStatus**",
+    /\/api\/trpc\/.*dashboardV2\.listing\.importStatus/,
     async (route) => {
       await heldCheck;
       if (!failCheck) {
@@ -1720,27 +1984,29 @@ test("a completed import opens and copies the saved public catalog for a buyer",
     await expect(view).toHaveCount(0);
     await expect(copy).toHaveCount(0);
     await updateSlug("import-public-garden");
-    await page.getByRole("button", { name: "Import 2 listings" }).click();
+    const publish = page.getByRole("button", { name: "Import 2 listings" });
+    await expect(publish).toBeInViewport({ ratio: 1 });
+    await publish.click();
     await expect(view).toHaveCount(0);
     await page
       .getByRole("button", { name: "Import listings", exact: true })
       .click();
-    const path = "/import-public-garden#listings";
-    await expect(view).toHaveAttribute("href", path);
+    const path = await publicImportPath(view, "import-public-garden");
     const startOver = page.getByRole("button", {
       name: "Start over",
       exact: true,
     });
-    const [viewBox, startOverBox, listBox] = await Promise.all([
+    await expect(view).toBeInViewport({ ratio: 1 });
+    await expect(
+      page.getByRole("textbox", { name: /Save together/ }),
+    ).toHaveCount(0);
+    const [viewBox, startOverBox] = await Promise.all([
       view.boundingBox(),
       startOver.boundingBox(),
-      page.getByRole("textbox", { name: /Save together/ }).boundingBox(),
     ]);
     expect(viewBox).not.toBeNull();
     expect(startOverBox).not.toBeNull();
-    expect(listBox).not.toBeNull();
     expect(viewBox!.y + viewBox!.height).toBeLessThan(startOverBox!.y);
-    expect(viewBox!.y + viewBox!.height).toBeLessThan(listBox!.y);
     await expect(
       page.getByRole("link", { name: "View listings" }),
     ).toBeVisible();
@@ -1764,11 +2030,9 @@ test("a completed import opens and copies the saved public catalog for a buyer",
 
     await updateSlug(null);
     await page.reload();
-    await expect(view).toHaveAttribute("href", "/integration-user#listings");
+    const defaultPath = await publicImportPath(view, "integration-user");
     await view.click();
-    await expect(page).toHaveURL(
-      new URL("/integration-user#listings", baseURL).href,
-    );
+    await expect(page).toHaveURL(new URL(defaultPath, baseURL).href);
     await expect(
       page.getByText("Reference Bloom 1", { exact: true }),
     ).toBeInViewport();

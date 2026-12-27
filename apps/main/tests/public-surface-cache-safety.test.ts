@@ -320,8 +320,11 @@ describe("public surface cache safety", () => {
     expect(signUp).toContain(
       "redirect(SUBSCRIPTION_CONFIG.PATHS.NEW_USER_ONBOARDING)",
     );
-    expect(signIn).toContain("returnTo === DASHBOARD_IMPORTS_PATH");
-    expect(signIn).toContain("? DASHBOARD_IMPORTS_PATH");
+    const start = readSource("src/app/sign-in/page.tsx");
+    expect(start).toContain("redirectPath={getImportSignInDestination(");
+    expect(start).toContain("params.returnTo ?? params.redirect_url");
+    expect(start).toContain("getCanonicalBaseUrl()");
+    expect(signIn).toContain("fallbackRedirectUrl={redirectPath}");
     expect(signIn).toContain("window.location.replace(redirectPath)");
     expect(signIn).toContain("forceRedirectUrl={redirectPath}");
     expect(signIn).toContain("withSignUp={false}");

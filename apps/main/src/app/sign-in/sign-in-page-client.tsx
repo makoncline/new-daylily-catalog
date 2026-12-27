@@ -3,15 +3,8 @@
 import { SignIn, useAuth } from "@clerk/nextjs";
 import { useEffect } from "react";
 
-const DASHBOARD_PATH = "/dashboard";
-const DASHBOARD_IMPORTS_PATH = "/dashboard/imports";
-
-export function SignInPageClient({ returnTo }: { returnTo?: string }) {
+export function SignInPageClient({ redirectPath }: { redirectPath: string }) {
   const { isLoaded, userId } = useAuth();
-  const redirectPath =
-    returnTo === DASHBOARD_IMPORTS_PATH
-      ? DASHBOARD_IMPORTS_PATH
-      : DASHBOARD_PATH;
 
   useEffect(() => {
     if (isLoaded && userId) {

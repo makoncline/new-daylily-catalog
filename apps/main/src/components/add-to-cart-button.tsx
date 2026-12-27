@@ -2,22 +2,16 @@
 
 import { useCart } from "@/hooks/use-cart";
 import { Button } from "@/components/ui/button";
-import { type CartItem } from "@/types";
-import { ShoppingCart, Check, Plus } from "lucide-react";
+import { ShoppingCart, Plus } from "lucide-react";
 import { useState, type MouseEvent } from "react";
 import { toast } from "sonner";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
+import { cn, formatCartDescription } from "@/lib/utils";
 
 interface AddToCartButtonProps {
   listing: {
     id: string;
     title: string;
+    description?: string | null;
     price: number | null;
     userId: string;
   };
@@ -32,7 +26,7 @@ export function AddToCartButton({
   className = "",
 }: AddToCartButtonProps) {
   const { items, addItem } = useCart(listing.userId);
-  const isInCart = items.some((item) => item.id === listing.id);
+  const quantity = items.find((item) => item.id === listing.id)?.quantity ?? 0;
   const [isAdding, setIsAdding] = useState(false);
 
   const handleAddToCart = (event: MouseEvent<HTMLButtonElement>) => {
@@ -40,18 +34,15 @@ export function AddToCartButton({
     event.preventDefault();
     setIsAdding(true);
 
-    // Create the cart item
-    const cartItem: CartItem = {
+    addItem({
       id: listing.id,
       title: listing.title,
+      publicDescription: formatCartDescription(listing.description),
       price: listing.price,
       quantity: 1,
       listingId: listing.id,
       userId: listing.userId,
-    };
-
-    // Add to cart
-    addItem(cartItem);
+    });
 
     // Show toast notification
     toast.success("Added to cart", {
@@ -64,37 +55,31 @@ export function AddToCartButton({
   };
 
   return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            variant={variant}
-            size="sm"
-            className={cn(
-              "flex h-8 items-center gap-1.5 rounded-full px-2.5 transition-all",
-              className,
-            )}
-            onClick={handleAddToCart}
-            disabled={isAdding}
-            aria-label={
-              isInCart
-                ? `${listing.title} is already in cart`
-                : `Add ${listing.title} to cart`
-            }
-          >
-            <ShoppingCart className="size-1" />
-            <div className="h-3 w-px bg-current opacity-30" />
-            {isInCart ? (
-              <Check className="size-1" />
-            ) : (
-              <Plus className="size-1" />
-            )}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="top">
-          {isInCart ? "Already in cart" : "Add to cart"}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Button
+      type="button"
+      variant={variant}
+      size="sm"
+      className={cn("h-10 gap-1.5", className)}
+      onClick={handleAddToCart}
+      disabled={isAdding}
+      aria-label={
+        quantity
+          ? `${listing.title} is already in cart`
+          : `Add ${listing.title} to cart`
+      }
+      aria-description={
+        quantity ? `${quantity} in cart. Add one more.` : undefined
+      }
+    >
+      {quantity ? (
+        <>
+          {quantity} in cart <Plus />
+        </>
+      ) : (
+        <>
+          <ShoppingCart /> Add to cart
+        </>
+      )}
+    </Button>
   );
 }

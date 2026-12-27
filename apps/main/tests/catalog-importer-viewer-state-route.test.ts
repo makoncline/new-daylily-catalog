@@ -25,7 +25,10 @@ vi.mock("@/server/db", () => ({
   db: {
     user: {
       findUnique: () =>
-        Promise.resolve({ stripeCustomerId: state.stripeCustomerId }),
+        Promise.resolve({
+          id: "grower",
+          stripeCustomerId: state.stripeCustomerId,
+        }),
     },
   },
 }));
@@ -68,6 +71,21 @@ describe("catalog importer viewer state", () => {
     const response = await GET(signedInRequest());
 
     expect(await response.json()).toEqual({ viewerState: "pro" });
+  });
+
+  it("checks the current member only for an import update", async () => {
+    const url = "http://localhost/api/catalog-importer/viewer-state?account=1";
+    state.userId = "clerk-grower";
+    const signed = await GET(
+      new Request(url, { headers: signedInRequest().headers }),
+    );
+    expect(signed.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(await signed.json()).toEqual({
+      viewerState: "signed_in_nonpro",
+      account: { id: "grower", clerkUserId: state.userId },
+    });
+    const guest = await GET(new Request(url));
+    expect(await guest.json()).toEqual({ viewerState: "anonymous" });
   });
 
   it("keeps checkout available when Stripe cannot confirm the status", async () => {

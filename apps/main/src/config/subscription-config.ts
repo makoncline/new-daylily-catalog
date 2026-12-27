@@ -8,6 +8,7 @@ export type SubscriptionBillingOption = z.infer<
 export const SUBSCRIPTION_CONFIG = {
   PATHS: {
     DASHBOARD_SIGN_IN: "/sign-in",
+    GROWER_PREVIEW: "/playground",
     NEW_USER_ONBOARDING: "/catalog-importer",
     SELLER_SIGNUP: "/sign-up",
   },
@@ -24,15 +25,15 @@ export const SUBSCRIPTION_CONFIG = {
     MARKETING: {
       FINAL_CTA:
         "Build and preview your catalog. Choose a paid membership when you are ready to publish.",
-      HERO: "Build and preview your catalog first. Choose a membership when you are ready to publish.",
+      HERO: "Paste or upload your list for free. Link a cultivar to see its image and details.",
       HOW_IT_WORKS_TITLE: "Build first. Publish when you are ready.",
       MEMBERSHIP_FAQ_ANSWER:
-        "Build and preview your catalog for free. Choose a paid membership when you are ready to publish it.",
+        "Build your catalog for free. Choose Pro when you are ready to share it. Payment alone does not publish your list.",
       MEMBERSHIP_FAQ_QUESTION: "When do I choose a membership?",
       PUBLISH_STEP:
-        "Choose a paid membership, select your public URL, and import the ready listings.",
+        "In your dashboard, select the listings you want to add and confirm the import.",
       VALUE_PANEL:
-        "Build and preview first. Choose a paid membership only when you are ready to publish your catalog.",
+        "Share one searchable catalog link and get buyer inquiries. You choose which listings to import.",
     },
     STATUS: {
       ACTIVE_DESCRIPTION:

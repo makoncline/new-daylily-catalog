@@ -23,10 +23,15 @@ export function useLocalStorageInitialTableState({
   const [state] = React.useState(() => {
     if (typeof window === "undefined") return {};
 
-    const item = localStorage.getItem(getTableLocalStorageKey(storageKey));
-    if (!item) return {};
-
-    const data = JSON.parse(item) as unknown;
+    let data: unknown;
+    try {
+      const item = localStorage.getItem(getTableLocalStorageKey(storageKey));
+      if (!item) return {};
+      data = JSON.parse(item) as unknown;
+    } catch {
+      // Do not overwrite preferences that this tab could not read.
+      return null;
+    }
     const parsed = localStorageStateSchema.safeParse(data);
     if (!parsed.success) {
       console.error("Invalid table state in localStorage", parsed.error);
@@ -36,10 +41,10 @@ export function useLocalStorageInitialTableState({
   });
 
   return {
-    columnVisibility: state.columnVisibility,
-    columnOrder: state.columnOrder,
+    columnVisibility: state?.columnVisibility,
+    columnOrder: state?.columnOrder,
     meta: {
-      storageKey,
+      storageKey: state === null ? undefined : storageKey,
     },
   };
 }
@@ -64,9 +69,13 @@ export function useTableLocalStorageSync(state: {
       return;
     }
 
-    localStorage.setItem(
-      getTableLocalStorageKey(state.meta.storageKey),
-      JSON.stringify(parsed.data),
-    );
+    try {
+      localStorage.setItem(
+        getTableLocalStorageKey(state.meta.storageKey),
+        JSON.stringify(parsed.data),
+      );
+    } catch {
+      // Keep the current layout in memory when browser storage is full or blocked.
+    }
   }, [state.columnVisibility, state.columnOrder, state.meta?.storageKey]);
 }

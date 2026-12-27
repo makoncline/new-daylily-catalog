@@ -28,10 +28,12 @@ export async function POST(request: Request) {
     await request.json().catch(() => null),
   );
   if (!result.success) return new Response(null, { status: 400 });
+  const previewId = "preview_id" in result.data ? result.data.preview_id : null;
   await captureServerPosthogEvent({
-    distinctId: `preview:${result.data.preview_id}`,
-    event:
-      result.data.stage === "playground_ready"
+    distinctId: previewId ? `preview:${previewId}` : "playground",
+    event: !previewId
+      ? "playground_step"
+      : result.data.stage === "playground_ready"
         ? "catalog_preview_playground_ready"
         : "catalog_preview_action",
     properties: {

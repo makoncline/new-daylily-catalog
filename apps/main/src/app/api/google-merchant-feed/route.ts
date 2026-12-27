@@ -1,3 +1,5 @@
+import { METADATA_CONFIG } from "@/config/constants";
+import { getPublicGardenName } from "@/lib/profile-content";
 import { logEvent } from "@/lib/telemetry";
 import { publicDb } from "@/server/db";
 import { getCanonicalBaseUrl } from "@/lib/utils/getBaseUrl";
@@ -121,9 +123,9 @@ export async function GET(_request: Request) {
             : null;
           const additionalImages = resolvedImages.slice(1, 4);
           const productUrl = `${baseUrl}/${displayListing.userId}/${displayListing.id}`;
-          const catalogName =
-            displayListing.user.profile?.title ??
-            `Daylily Catalog #${displayListing.userId}`;
+          const catalogName = getPublicGardenName(
+            displayListing.user.profile?.title,
+          );
           const mpn = displayListing.id;
           const enhancedTitle = `${listingName} Daylily`;
 
@@ -131,8 +133,11 @@ export async function GET(_request: Request) {
           const cleanTitle = cleanTextForXml(enhancedTitle);
           const cleanCatalogName = cleanTextForXml(catalogName);
           const cleanCombinedDescription = cleanTextForXml(combinedDescription);
-          // Append seller info to the end
-          const fullDescription = `${cleanCombinedDescription}\n\n Available from ${cleanCatalogName} on Daylily Catalog.`;
+          const seller =
+            cleanCatalogName === METADATA_CONFIG.SITE_NAME
+              ? ""
+              : ` from ${cleanCatalogName}`;
+          const fullDescription = `${cleanCombinedDescription}\n\n Available${seller} on Daylily Catalog.`;
           const priceFormatted = listing.price?.toFixed(2) ?? "0.00";
 
           // Build the item XML with all required Google Merchant fields

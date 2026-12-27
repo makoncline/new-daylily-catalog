@@ -77,10 +77,9 @@ async function completeClerkEmailCodeFlow(page: Page, email: string) {
   await codeInput.type(TEST_CODE, { delay: 100 });
 }
 
-test.describe("importer-first seller onboarding @local", () => {
+test.describe("direct catalog importer onboarding @local", () => {
   test("previews a catalog, starts Pro, and reaches the preserved import", async ({
     page,
-    homePage,
   }) => {
     test.slow();
 
@@ -101,20 +100,7 @@ test.describe("importer-first seller onboarding @local", () => {
 
     try {
       await mockCultivarMatches(page);
-      await homePage.goto();
-      await homePage.isReady();
-      await page
-        .getByRole("link", { name: "Create your catalog" })
-        .first()
-        .click();
-      await expect(page).toHaveURL(/\/start-membership/);
-
-      const importerCta = page.getByTestId("start-membership-checkout").first();
-      await expect(importerCta).toHaveAttribute("href", "/catalog-importer");
-      await Promise.all([
-        page.waitForURL(/\/catalog-importer/),
-        importerCta.click(),
-      ]);
+      await page.goto("/catalog-importer");
       await expect(
         page.getByRole("heading", {
           name: "Turn the catalog you already have into one buyers can browse",
@@ -139,8 +125,10 @@ test.describe("importer-first seller onboarding @local", () => {
       });
       await expect(page.getByText(/go straight to Stripe/)).toBeVisible();
 
+      const draftId = new URL(page.url()).searchParams.get("import_id");
+      expect(draftId).toBeTruthy();
       await completeClerkEmailCodeFlow(page, email);
-      await expect(page).toHaveURL(/\/dashboard\/imports$/, {
+      await expect(page).toHaveURL(`/dashboard/imports?import_id=${draftId}`, {
         timeout: 45_000,
       });
       await expect(

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { Suspense, useId, useState } from "react";
 import { ClipboardList, FileSpreadsheet, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,11 +20,15 @@ import {
   type TempInputBatch,
 } from "../_lib/temp-list";
 import type { CatalogInputDraft } from "../_lib/catalog-input";
+import {
+  pastedColumns,
+  readPastedColumns,
+} from "../_lib/temp-list-sheet-source";
 import { TempListCultivarSearch } from "./temp-list-cultivar-search";
 import { TempListSpreadsheetInput } from "./temp-list-spreadsheet-input";
 
 export function TempListInput({
-  disabled,
+  disabled: blocked,
   checking = false,
   sheetNeedsReview = false,
   remaining,
@@ -34,9 +38,7 @@ export function TempListInput({
   onAdd,
   onSelect,
   onAddUnlinked,
-  onAddExamples,
   linkedIds,
-  onSourceChange,
   onDraftChange,
 }: {
   disabled: boolean;
@@ -48,27 +50,51 @@ export function TempListInput({
   draft: CatalogInputDraft;
   onDraftChange: (change: Partial<CatalogInputDraft>) => void;
   onAdd: (batch: TempInputBatch) => Promise<boolean>;
-  onSelect: (cultivar: CultivarMatchCandidate) => void;
-  onAddUnlinked: (name: string) => void;
-  onAddExamples?: (flowers: CultivarMatchCandidate[]) => void;
+  onSelect: (cultivar: CultivarMatchCandidate, example?: boolean) => void;
+  onAddUnlinked: (name: string, example?: boolean) => void;
   linkedIds: ReadonlySet<string>;
-  onSourceChange: () => void;
 }) {
   const namesId = useId();
   const errorId = `${namesId}-error`;
   const { names } = draft;
-  const entries = names
+  const [reading, setReading] = useState(false);
+  const [pasteProblem, setPasteProblem] = useState<string | null>(null);
+  const disabled = blocked || reading;
+  const columns = pastedColumns(names);
+  const prices = Array.isArray(columns) ? columns : null;
+  const pasted = draft.sheet?.workbook.source === "manual";
+  const entries = (typeof columns === "string" ? "" : names)
     .split(/\r\n|\n|\r/)
     .map((name) => name.trim())
     .filter(Boolean);
   const invalidName = entries
     .map((name) => tempListingInputSchema.shape.name.safeParse(name))
     .find((result) => !result.success);
-  const pasteError = names.includes("\t")
-    ? "This looks like several columns. Upload the spreadsheet to keep all its data."
-    : entries.length > remaining
+  const reviewWarning =
+    "Finish or clear the current review before pasting columns.";
+  const sheetWarning = pasted
+    ? "Select Undo paste on Upload file to edit the pasted cells."
+    : "Remove the open spreadsheet on Upload file before using these columns.";
+  const inputError =
+    pasteProblem ??
+    (columns && reviewing ? reviewWarning : null) ??
+    (columns && draft.sheet ? sheetWarning : null) ??
+    (entries.length > remaining
       ? catalogCapacityMessage(remaining)
-      : (invalidName?.error?.issues[0]?.message ?? null);
+      : invalidName?.error?.issues[0]?.message);
+  const pasteError =
+    inputError ??
+    (prices?.some(
+      (row) =>
+        row.warning !== null ||
+        !tempListingInputSchema.shape.price.safeParse(row.price).success,
+    )
+      ? "Check the dollar amounts. Use one price per line, as in $12.50. Only SF, DF, single fan or double fan can follow the price."
+      : null);
+
+  function checkNames() {
+    void onAdd({ listings: entries.map(createTempListing) });
+  }
 
   return (
     <section
@@ -129,27 +155,52 @@ export function TempListInput({
             hasCatalog ? "mt-3 min-w-0 flex-1 lg:mt-0 lg:ml-4" : "mt-3"
           }
         >
-          <TempListCultivarSearch
-            disabled={disabled || remaining === 0}
-            onSelect={onSelect}
-            onAddUnlinked={onAddUnlinked}
-            onAddExamples={onAddExamples}
-            linkedIds={linkedIds}
-          />
+          <Suspense fallback={<div className="bg-muted min-h-12 rounded-lg" />}>
+            <TempListCultivarSearch
+              disabled={disabled || remaining === 0}
+              onSelect={onSelect}
+              onAddUnlinked={onAddUnlinked}
+              showExamples={
+                !hasCatalog && !reviewing && !draft.sheet && !names.trim()
+              }
+              linkedIds={linkedIds}
+            />
+          </Suspense>
         </TabsContent>
         <TabsContent value="paste" className="mt-4 max-w-3xl">
           <form
             className="flex flex-col items-start gap-3"
             onSubmit={(event) => {
               event.preventDefault();
-              if (disabled || pasteError || !entries.length) return;
-              void onAdd({ listings: entries.map(createTempListing) });
+              if (disabled || pasteError || !remaining) return;
+              if (prices) {
+                void onAdd({
+                  listings: prices.map(({ name, price, description }) => ({
+                    ...createTempListing(name),
+                    price,
+                    description,
+                  })),
+                });
+              } else if (typeof columns === "string") {
+                try {
+                  const sheet = readPastedColumns(names, columns);
+                  onDraftChange({ input: "spreadsheet", sheet });
+                } catch (error) {
+                  setPasteProblem(
+                    error instanceof Error
+                      ? error.message
+                      : "Check the pasted columns.",
+                  );
+                }
+              } else if (entries.length) {
+                checkNames();
+              }
             }}
           >
             <p className="text-muted-foreground text-sm">
               {reviewing
                 ? "Changing the names starts a new review."
-                : "Enter one name per line."}
+                : "Paste one name per line, with or without prices. You can also paste spreadsheet rows."}
             </p>
             <FieldGroup>
               <Field>
@@ -163,15 +214,35 @@ export function TempListInput({
                   aria-describedby={pasteError ? errorId : undefined}
                   aria-label="Cultivar names"
                   className="min-h-40"
-                  placeholder={
-                    "One name per line\nStella de Oro\nHappy Returns"
-                  }
+                  placeholder={"Stella de Oro $8\nHappy Returns $12.50"}
                   value={names}
                   maxLength={1_005_000}
                   disabled={disabled}
+                  readOnly={pasted}
+                  onPaste={(event) => {
+                    const text = event.clipboardData.getData("text/plain");
+                    const { selectionStart, selectionEnd, maxLength } =
+                      event.currentTarget;
+                    if (
+                      text.length +
+                        names.length -
+                        (selectionEnd - selectionStart) >
+                      maxLength
+                    ) {
+                      event.preventDefault();
+                      setPasteProblem(
+                        "Paste fewer rows or upload the spreadsheet.",
+                      );
+                    }
+                  }}
                   onChange={(event) => {
-                    onSourceChange();
-                    onDraftChange({ names: event.target.value });
+                    const value = event.target.value;
+                    if (reviewing && pastedColumns(value)) {
+                      setPasteProblem(reviewWarning);
+                      return;
+                    }
+                    setPasteProblem(null);
+                    onDraftChange({ names: value });
                   }}
                 />
               </Field>
@@ -179,6 +250,11 @@ export function TempListInput({
 
             {pasteError ? (
               <FieldError id={errorId}>{pasteError}</FieldError>
+            ) : prices?.some((row) => row.description) ? (
+              <p role="status" className="text-muted-foreground text-sm">
+                Select “Check names and prices” to include fan sizes in the
+                descriptions buyers see.
+              </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-3">
               <Button
@@ -186,13 +262,29 @@ export function TempListInput({
                 disabled={
                   disabled ||
                   remaining === 0 ||
-                  !entries.length ||
+                  (!columns && !entries.length) ||
                   Boolean(pasteError)
                 }
               >
-                {checking ? "Checking…" : "Check names"}
+                {checking
+                  ? "Checking…"
+                  : prices
+                    ? "Check names and prices"
+                    : columns
+                      ? "Use these columns"
+                      : "Check names"}
               </Button>
-              {entries.length > 0 && !pasteError && (
+              {prices && !inputError && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={disabled}
+                  onClick={checkNames}
+                >
+                  Use full names
+                </Button>
+              )}
+              {!columns && entries.length > 0 && !pasteError && (
                 <p role="status" className="text-muted-foreground text-sm">
                   {entries.length} {entries.length === 1 ? "name" : "names"} to
                   check
@@ -207,14 +299,20 @@ export function TempListInput({
           className="mt-4 data-[state=inactive]:hidden"
         >
           <TempListSpreadsheetInput
+            key={pasted ? "paste" : "file"}
             disabled={disabled || remaining === 0}
             checking={checking}
+            reading={reading}
+            setReading={setReading}
             remaining={remaining}
             reviewing={reviewing}
             sheetDraft={draft.sheet}
-            onSheetChange={(sheet) => onDraftChange({ sheet })}
+            onSheetChange={(sheet) =>
+              onDraftChange(
+                !sheet && pasted ? { input: "paste", sheet } : { sheet },
+              )
+            }
             onAdd={sheetNeedsReview ? undefined : onAdd}
-            onSourceChange={onSourceChange}
           />
         </TabsContent>
       </Tabs>
