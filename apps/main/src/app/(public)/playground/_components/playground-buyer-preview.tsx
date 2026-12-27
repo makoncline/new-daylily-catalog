@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { trackPlaygroundStage } from "@/app/catalog-importer/preview/events";
-import { ArrowLeft, Check, ShoppingCart } from "lucide-react";
+import { ArrowLeft, Check, Eye, ShoppingCart } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { normalizeSearchText } from "@/lib/search-normalization";
 import { Button } from "@/components/ui/button";
@@ -17,8 +17,9 @@ import {
 import { CatalogListingCard } from "@/components/catalog-listing-card";
 import { CartItems } from "@/components/cart-items";
 import { getCultivarImage } from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
-import { formatCartDescription } from "@/lib/utils";
-import { PlaygroundProPrice } from "./playground-pro-price";
+
+import { cn, formatCartDescription } from "@/lib/utils";
+import styles from "../playground.module.css";
 import type { TempPreviewRow } from "../_lib/temp-list";
 
 const pageSize = 6;
@@ -28,7 +29,7 @@ type PreviewProps = {
   duplicates: number;
   priced: number;
   guest: boolean;
-  onPublish: () => void;
+  share: React.ReactNode;
 };
 
 export function PlaygroundBuyerPreview(props: PreviewProps) {
@@ -36,16 +37,21 @@ export function PlaygroundBuyerPreview(props: PreviewProps) {
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <button
+        <Button
           type="button"
-          className="text-primary font-medium underline underline-offset-4"
+          variant="outline"
+          className="px-2 max-sm:h-11 max-sm:grow sm:px-4"
         >
+          <Eye aria-hidden="true" className="max-sm:hidden" />
           Preview as buyer
-        </button>
+        </Button>
       </DialogTrigger>
       <DialogContent
         ref={dialog}
-        className="flex max-h-dvh max-w-3xl flex-col overflow-hidden"
+        className={cn(
+          styles.dialog,
+          "text-foreground flex max-h-dvh max-w-3xl flex-col overflow-hidden max-sm:p-4",
+        )}
         onOpenAutoFocus={(event) => {
           if (props.rows.length <= pageSize || !dialog.current) return;
           event.preventDefault();
@@ -62,7 +68,7 @@ function BuyerRequest({
   rows,
   duplicates,
   priced,
-  onPublish,
+  share,
   guest,
 }: PreviewProps) {
   const [quantities, setQuantities] = useState(new Map<string, number>());
@@ -153,7 +159,7 @@ function BuyerRequest({
               <p className="text-muted-foreground mb-3 text-sm">
                 {duplicates.toLocaleString()}{" "}
                 {duplicates === 1 ? "listing needs" : "listings need"} review
-                before import.
+                before publishing.
               </p>
             )}
             {flowers.length === 0 && (
@@ -229,46 +235,40 @@ function BuyerRequest({
           </>
         )}
       </div>
-      {!priced && (
-        <DialogClose asChild>
-          <Button type="button" variant="outline">
-            Back to catalog
-          </Button>
-        </DialogClose>
-      )}
-      {items.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {reviewing ? (
-            <>
-              <Button
-                type="button"
-                variant="link"
-                onClick={() => setReview(false)}
-              >
-                <ArrowLeft />
-                Back to flowers
-              </Button>
-              <div className="flex w-full flex-col gap-2 text-center sm:w-auto">
-                <PlaygroundProPrice />
-                <DialogClose asChild>
-                  <Button type="button" onClick={onPublish}>
-                    Publish with Pro
-                  </Button>
-                </DialogClose>
-              </div>
-            </>
-          ) : (
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        {!priced ? (
+          <DialogClose asChild>
             <Button
               type="button"
-              className="w-full"
-              onClick={() => setReview(true)}
+              variant="outline"
+              className="mr-auto px-2 max-sm:h-11 sm:px-4"
             >
-              <ShoppingCart />
-              View request ({items.length})
+              Back to catalog
             </Button>
-          )}
-        </div>
-      )}
+          </DialogClose>
+        ) : reviewing ? (
+          <Button
+            type="button"
+            variant="link"
+            className="mr-auto px-1 max-sm:h-11"
+            onClick={() => setReview(false)}
+          >
+            <ArrowLeft />
+            Back to flowers
+          </Button>
+        ) : items.length > 0 ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="mr-auto px-2 max-sm:h-11 sm:px-4"
+            onClick={() => setReview(true)}
+          >
+            <ShoppingCart />
+            View request ({items.length})
+          </Button>
+        ) : null}
+        {share}
+      </div>
     </>
   );
 }

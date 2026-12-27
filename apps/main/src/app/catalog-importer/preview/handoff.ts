@@ -8,6 +8,7 @@ import {
   toTempPreviewRow,
   type TempListing,
 } from "@/app/(public)/playground/_lib/temp-list";
+import { clearPlaygroundPublication } from "@/app/(public)/playground/_lib/playground-publication";
 import { downloadTempListSpreadsheet } from "@/app/(public)/playground/_lib/temp-list-downloads";
 import { hasPendingTempReview } from "@/app/(public)/playground/_lib/temp-list-review-store";
 import {
@@ -166,6 +167,7 @@ export async function openSharedCatalog(
         checkCurrent(current);
         throw new CatalogOpenError("storage");
       }
+      clearPlaygroundPublication();
     }
     if (navigator.locks)
       await navigator.locks.request(TEMP_LIST_STORAGE_KEY, { signal }, commit);

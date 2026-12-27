@@ -7,17 +7,25 @@ import {
 
 // This only guides the browser back to the right account. The server checks membership.
 const key = "catalog-importer-checkout:v1";
+function checkoutKey(projectId: string) {
+  return projectId.startsWith("playground-") ? `${key}:${projectId}` : key;
+}
 const attempt = z.object({
   projectId: catalogImporterImportIdSchema,
   clerkUserId: z.string().min(1),
   confirming: z.boolean(),
+  keepOwner: z.literal(true).optional(),
 });
 
 export function readImportCheckout(projectId?: string) {
   if (!projectId) return null;
   try {
     const saved = attempt.safeParse(
-      JSON.parse(localStorage.getItem(key) ?? "null"),
+      JSON.parse(
+        localStorage.getItem(checkoutKey(projectId)) ??
+          localStorage.getItem(key) ??
+          "null",
+      ),
     ).data;
     return saved?.projectId === projectId ? saved : null;
   } catch {
@@ -26,9 +34,16 @@ export function readImportCheckout(projectId?: string) {
 }
 
 export function rememberImportCheckout(projectId: string, clerkUserId: string) {
+  const keepOwner =
+    projectId.startsWith("playground-") && !!readImportCheckout(projectId);
   localStorage.setItem(
-    key,
-    JSON.stringify({ projectId, clerkUserId, confirming: false }),
+    checkoutKey(projectId),
+    JSON.stringify({
+      projectId,
+      clerkUserId,
+      confirming: false,
+      keepOwner: keepOwner || undefined,
+    }),
   );
 }
 
@@ -40,11 +55,21 @@ export function updateImportCheckout(
   if (!saved) return;
   try {
     if (status === "canceled") {
-      if (!saved.confirming) localStorage.removeItem(key);
+      // A canceled tab cannot release another tab's Playground checkout.
+      if (!saved.confirming && !saved.keepOwner) {
+        const currentKey = checkoutKey(projectId);
+        localStorage.removeItem(
+          localStorage.getItem(currentKey) ? currentKey : key,
+        );
+      }
     } else if (saved.confirming !== (status === "confirming")) {
       localStorage.setItem(
-        key,
-        JSON.stringify({ ...saved, confirming: status === "confirming" }),
+        checkoutKey(projectId),
+        JSON.stringify({
+          ...saved,
+          confirming: status === "confirming",
+          keepOwner: projectId.startsWith("playground-") || undefined,
+        }),
       );
     }
   } catch {

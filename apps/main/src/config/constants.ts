@@ -1,10 +1,4 @@
-import {
-  ExternalLink,
-  HandHeart,
-  ImageIcon,
-  ListChecks,
-  Package,
-} from "lucide-react";
+import { Images, Link2, Mail, Tags } from "lucide-react";
 import { CACHE_CONFIG } from "@/config/cache-config";
 
 const UPLOAD_CONFIG = {
@@ -109,33 +103,23 @@ const PUBLIC_ROUTES_CONFIG = {
 export const PRO_FEATURES = [
   {
     id: "catalog-page",
-    text: "Public grower catalog",
-    icon: ListChecks,
+    text: "Share one searchable catalog link",
+    icon: Link2,
+  },
+  {
+    id: "listing-photos",
+    text: `Store up to ${LISTING_CONFIG.IMAGES.MAX_COUNT} photos per listing`,
+    icon: Images,
   },
   {
     id: "listing-details",
-    text: "Listings with photos, prices, and availability",
-    icon: ImageIcon,
+    text: "Update prices and availability anytime",
+    icon: Tags,
   },
   {
-    id: "custom-url",
-    text: "Shareable catalog URL",
-    icon: ExternalLink,
-  },
-  {
-    id: "unlimited",
-    text: "Listings, lists, and photos",
-    icon: Package,
-  },
-  {
-    id: "cultivar-page",
-    text: "Cultivar-linked listings",
-    icon: ImageIcon,
-  },
-  {
-    id: "support",
-    text: "Email support for catalog setup",
-    icon: HandHeart,
+    id: "buyer-requests",
+    text: "Get buyer requests by email",
+    icon: Mail,
   },
 ] as const;
 

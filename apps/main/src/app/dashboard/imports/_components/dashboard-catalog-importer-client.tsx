@@ -13,6 +13,9 @@ import {
   getCatalogImporterMembershipCheckPath,
 } from "@/lib/catalog-importer-membership";
 import Link from "next/link";
+import { PlaygroundSource } from "./playground-source";
+import { loadPlaygroundReview } from "@/app/(public)/playground/_lib/playground-import";
+import { currentPlaygroundPublication } from "@/app/(public)/playground/_lib/playground-publication";
 import { usePrivateColumnReview } from "@/hooks/use-private-column-review";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -30,21 +33,24 @@ export function DashboardCatalogImporterClient({
 }: {
   expectedImportId?: string;
 }) {
-  const { isLoading, isFetching, isPro } = usePro();
+  const { isLoading, isFetching, isPro, subscriptionStatus } = usePro();
   const { userId } = useDashboardDb();
   const { userId: clerkUserId } = useAuth();
   const [checkout, setCheckout] =
     useState<ReturnType<typeof readImportCheckout>>(null);
   const startedLoading = useRef(false);
+  const [playground, setPlayground] =
+    useState<Awaited<ReturnType<typeof loadPlaygroundReview>>>(null);
+  const [reviewError, setReviewError] = useState(false);
   const [savedDraft, setSavedDraft] = useState<
     CatalogImporterDraft | null | undefined
   >(undefined);
   const unavailable =
     expectedImportId && savedDraft?.projectId !== expectedImportId;
   const initialDraft = unavailable ? null : (savedDraft ?? null);
-  const differentOwner = initialDraft?.importOwnerId
-    ? initialDraft.importOwnerId !== userId
-    : Boolean(checkout && checkout.clerkUserId !== clerkUserId);
+  const differentOwner =
+    (!!initialDraft?.importOwnerId && initialDraft.importOwnerId !== userId) ||
+    (!!checkout && checkout.clerkUserId !== clerkUserId);
   useEffect(() => {
     if (
       initialDraft &&
@@ -61,17 +67,36 @@ export function DashboardCatalogImporterClient({
     initialDraft?.parsedSpreadsheet?.sheets[initialDraft.selectedSheetIndex],
     initialDraft?.headerRowIndex,
   );
-  const loadDraft = useCallback((node: HTMLDivElement | null) => {
-    if (!node || startedLoading.current) return;
+  const loadDraft = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node || startedLoading.current) return;
 
-    startedLoading.current = true;
-    void readCatalogImporterDraft()
-      .then((draft) => {
-        setCheckout(readImportCheckout(draft?.projectId));
-        setSavedDraft(draft);
-      })
-      .catch(() => setSavedDraft(null));
-  }, []);
+      startedLoading.current = true;
+      if (
+        expectedImportId?.startsWith("playground-") &&
+        currentPlaygroundPublication() === expectedImportId
+      ) {
+        void loadPlaygroundReview(expectedImportId)
+          .then((review) => {
+            setCheckout(readImportCheckout(expectedImportId));
+            setPlayground(review);
+            setSavedDraft(review?.draft ?? null);
+          })
+          .catch(() => {
+            setReviewError(true);
+            setSavedDraft(null);
+          });
+        return;
+      }
+      void readCatalogImporterDraft()
+        .then((draft) => {
+          setCheckout(readImportCheckout(draft?.projectId));
+          setSavedDraft(draft);
+        })
+        .catch(() => setSavedDraft(null));
+    },
+    [expectedImportId],
+  );
 
   return (
     <PrivateCatalog
@@ -82,24 +107,42 @@ export function DashboardCatalogImporterClient({
       data-ph-capture-attribute-import_id={initialDraft?.projectId}
       data-ph-capture-attribute-step="dashboard-import"
     >
+      {!expectedImportId && <PlaygroundSource member={isPro} />}
       {savedDraft === undefined || isLoading || (!isPro && isFetching) ? (
         <p
           className="text-muted-foreground flex items-center gap-2 py-8 text-sm"
           role="status"
         >
           <Spinner />
-          Checking your import…
+          {expectedImportId?.startsWith("playground-")
+            ? "Checking your catalog…"
+            : "Checking your import…"}
         </p>
+      ) : reviewError ? (
+        <div className="space-y-3">
+          <p role="alert">
+            We couldn’t check your Playground listings. Nothing was published.
+          </p>
+          <Button onClick={() => window.location.reload()}>Try again</Button>
+          <Button variant="link" asChild>
+            <Link href="/playground">Open Playground</Link>
+          </Button>
+        </div>
       ) : unavailable ? (
         <FindImport
           fromPlayground={expectedImportId.startsWith("playground-")}
-          differentDraft={Boolean(savedDraft)}
+          differentDraft={
+            !expectedImportId.startsWith("playground-") && Boolean(savedDraft)
+          }
         />
       ) : initialDraft?.projectId &&
-        (differentOwner || (!isPro && checkout?.confirming)) ? (
+        (differentOwner ||
+          (!isPro &&
+            (checkout?.confirming || (playground && !subscriptionStatus)))) ? (
         <RecoverMembership
           projectId={initialDraft.projectId}
           differentOwner={differentOwner}
+          confirming={!!checkout?.confirming}
         />
       ) : columnReview ? (
         <div className="space-y-3">
@@ -111,7 +154,10 @@ export function DashboardCatalogImporterClient({
       ) : !isPro ? (
         <DashboardImportProGate initialDraft={initialDraft} />
       ) : (
-        <DashboardCatalogImporter initialDraft={initialDraft} />
+        <DashboardCatalogImporter
+          initialDraft={initialDraft}
+          playground={playground ?? undefined}
+        />
       )}
     </PrivateCatalog>
   );
@@ -120,12 +166,14 @@ export function DashboardCatalogImporterClient({
 function RecoverMembership({
   projectId,
   differentOwner,
+  confirming,
 }: {
   projectId: string;
   differentOwner: boolean;
+  confirming: boolean;
 }) {
   const path = getCatalogImporterMembershipPath(projectId);
-  const check = getCatalogImporterMembershipCheckPath(path);
+  const check = confirming ? getCatalogImporterMembershipCheckPath(path) : path;
   return (
     <section
       role="status"
@@ -139,7 +187,9 @@ function RecoverMembership({
       <p className="text-muted-foreground text-sm leading-6">
         {differentOwner
           ? "Sign in with the account you used for this import."
-          : "Do not pay again. Check whether your membership is ready."}
+          : confirming
+            ? "Do not pay again. Check whether your membership is ready."
+            : "We couldn’t confirm your membership. Your list is still in Playground."}
       </p>
       {differentOwner ? (
         <SignOutButton
@@ -151,6 +201,11 @@ function RecoverMembership({
         <Button asChild>
           <a href={check}>Check again</a>
         </Button>
+      )}
+      {projectId.startsWith("playground-") && (
+        <Link className="underline" href="/playground">
+          Back to Playground
+        </Link>
       )}
     </section>
   );
@@ -177,7 +232,7 @@ function FindImport({
       </h2>
       <p className="text-muted-foreground text-sm leading-6">
         {fromPlayground
-          ? "Open Playground in the browser you used before checkout. Choose “Review listings” or upload your spreadsheet again."
+          ? "Use the same browser you used for Playground. Open your list and choose “Review for my catalog”."
           : "Open your import in the browser you used before checkout or upload your spreadsheet again."}
       </p>
       <Button asChild>

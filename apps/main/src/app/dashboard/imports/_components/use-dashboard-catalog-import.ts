@@ -1,7 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useCatalogImporterSession } from "@/hooks/use-catalog-importer-session";
+import {
+  useCatalogImporterSession,
+  type PlaygroundReviewState,
+} from "@/hooks/use-catalog-importer-session";
 import { useDashboardDb } from "@/app/dashboard/_components/dashboard-db-provider";
 
 import {
@@ -47,6 +50,7 @@ function getImportErrorMessage(error: unknown) {
 
 export function useDashboardCatalogImport(
   initialDraft: CatalogImporterDraft | null,
+  review?: PlaygroundReviewState,
 ) {
   const { refreshDashboardCatalog, userId } = useDashboardDb();
   const {
@@ -57,7 +61,14 @@ export function useDashboardCatalogImport(
     storageWarning,
     resetSession,
     getSourceCellsForRow,
-  } = useCatalogImporterSession(initialDraft);
+  } = useCatalogImporterSession(
+    review && initialDraft
+      ? { ...initialDraft, importOwnerId: initialDraft.importOwnerId ?? userId }
+      : initialDraft,
+    review,
+  );
+  const fromPlayground =
+    (session.source ?? session.parsedSpreadsheet?.source) === "playground";
   const listTitle = session.importListTitle ?? "";
   const hasList = listTitle.trim().length > 0;
   const setListTitle = (value: string) => {
@@ -255,28 +266,22 @@ export function useDashboardCatalogImport(
   const defaultSelectedRowIds = useMemo(
     () =>
       new Set(
-        readyRows
-          .slice(0, IMPORT_BATCH_SIZE)
+        (session.source === "playground"
+          ? readyRows
+          : readyRows.slice(0, IMPORT_BATCH_SIZE)
+        )
           .filter((row) => !reviewIds.has(row.id) && !uncheckedIds.has(row.id))
           .map((currentRow) => currentRow.id),
       ),
-    [readyRows, reviewIds, uncheckedIds],
+    [readyRows, reviewIds, uncheckedIds, session.source],
   );
   const effectiveSelectedRowIds = selectedRowIds ?? defaultSelectedRowIds;
   const offerPairs = useMemo(
     () =>
-      session.parsedSpreadsheet?.source === "playground" &&
-      issueRows.length &&
-      readyRowIds.size
+      fromPlayground && issueRows.length && readyRowIds.size
         ? getDistinctOffers(listingRows, readyRowIds, existingMatches)
         : [],
-    [
-      session.parsedSpreadsheet,
-      issueRows,
-      readyRowIds,
-      listingRows,
-      existingMatches,
-    ],
+    [fromPlayground, issueRows, readyRowIds, listingRows, existingMatches],
   );
   const pairedIds = new Set(offerPairs.map((pair) => pair.secondId));
   const keepBoth = async (pair: (typeof offerPairs)[number]) => {
@@ -521,15 +526,14 @@ export function useDashboardCatalogImport(
     let name = canNameGarden ? gardenName.trim() : "";
     let recheck = false;
     // Keep only the outstanding row keys. A tab can close after the server saves a batch.
-    const pending =
-      session.parsedSpreadsheet?.source === "playground"
-        ? readyRows
-            .filter(({ id }) => !uncheckedIds.has(id))
-            .map(({ id }) => ({
-              rowId: id,
-              expectedListingId: existingMatches.get(id)?.listings[0]?.id,
-            }))
-        : undefined;
+    const pending = fromPlayground
+      ? readyRows
+          .filter(({ id }) => !uncheckedIds.has(id))
+          .map(({ id }) => ({
+            rowId: id,
+            expectedListingId: existingMatches.get(id)?.listings[0]?.id,
+          }))
+      : undefined;
     const saveProgress = () =>
       commitSession({
         importOwnerId: userId,
@@ -719,7 +723,7 @@ export function useDashboardCatalogImport(
     batchResult,
     canShareCatalog: canViewCatalog && onlyUncheckedRemain,
     directPlayground:
-      session.parsedSpreadsheet?.source === "playground" &&
+      fromPlayground &&
       !listingRows.some((row) => row.id.startsWith("preview-")),
     canViewPartialCatalog:
       canViewCatalog &&
@@ -735,6 +739,10 @@ export function useDashboardCatalogImport(
     hasSpreadsheet: session.parsedSpreadsheet !== null,
     importedRows,
     importListingCount: importListingIds.size,
+    singleListingId:
+      importListingIds.size === 1
+        ? importListingIds.values().next().value
+        : undefined,
     savedListCount: listId
       ? new Set([...members, ...confirmedListingIds]).size
       : 0,

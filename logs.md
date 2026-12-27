@@ -268,3 +268,5 @@ check current code before applying them.
 [2026-12-27] Buyer link freshness: A live link can bypass HTML caches while still reading an older embedded copy. Test with a disposable local libSQL server and a 600-second replica interval. Check the public cart after a price edit and a hide without requesting a new link.
 
 [2026-12-27] Import status in a batch: A profile read can precede the import status check in the same tRPC URL. Match the procedure anywhere in the request path when testing the retry. A route that expects it first can let the real response through.
+
+[2026-12-27] Playground checkout: A cancellation in one tab can precede payment in another tab. Keep the account and project ID separate from spreadsheet progress. Check the live Playground list on return and before each publication batch.

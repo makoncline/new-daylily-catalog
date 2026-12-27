@@ -1,5 +1,6 @@
 /* Keep the garden colors local to the public workspace. */
-.workspace {
+.workspace,
+.dialog {
   --primary: #234b35;
   --primary-foreground: #fff;
   --background: #fff;
@@ -13,11 +14,14 @@
   --input: #bac8ba;
   --border: #d4dfd1;
   --ring: #386448;
+}
+
+.workspace {
   width: 100%;
   padding-bottom: calc(2rem + env(safe-area-inset-bottom));
 }
 
-.workspace :where(button:not(:disabled), summary) {
+:is(.workspace, .dialog) :where(button:not(:disabled), summary) {
   cursor: pointer;
 }
 

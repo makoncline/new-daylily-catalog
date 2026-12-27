@@ -1,4 +1,6 @@
 import * as React from "react";
+import { PRO_FEATURES } from "@/config/constants";
+import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
 import { cn } from "@/lib/utils";
 
 const ProUpgrade = React.forwardRef<
@@ -137,8 +139,51 @@ function ProUpgradeActions({
   );
 }
 
+function ProUpgradeOffer({
+  children,
+  details,
+  stacked = false,
+  hasPrices = true,
+}: {
+  children: React.ReactNode;
+  details?: React.ReactNode;
+  stacked?: boolean;
+  hasPrices?: boolean;
+}) {
+  const { MONTHLY_USD, ANNUAL_USD } = SUBSCRIPTION_CONFIG.OFFER;
+  return (
+    <ProUpgradeContent className={stacked ? "gap-5 lg:grid-cols-1" : undefined}>
+      <ProUpgradeDetails>
+        <ProUpgradeFeatures className="gap-3">
+          {PRO_FEATURES.map(({ id, icon: Icon, text }) => (
+            <ProUpgradeFeature key={id} className="items-start gap-3">
+              <Icon
+                aria-hidden="true"
+                className="text-primary mt-0.5 size-4 shrink-0"
+              />
+              {id === "buyer-requests" && !hasPrices
+                ? "Add prices to get buyer requests by email"
+                : text}
+            </ProUpgradeFeature>
+          ))}
+        </ProUpgradeFeatures>
+      </ProUpgradeDetails>
+      <ProUpgradeActions className={stacked ? "border-t pt-4" : undefined}>
+        <div className="space-y-1 text-sm">
+          <p className="font-semibold">
+            Pro · {MONTHLY_USD}/month or {ANNUAL_USD}/year
+          </p>
+          {details}
+        </div>
+        {children}
+      </ProUpgradeActions>
+    </ProUpgradeContent>
+  );
+}
+
 export {
   ProUpgrade,
+  ProUpgradeOffer,
   ProUpgradeActions,
   ProUpgradeContent,
   ProUpgradeDescription,

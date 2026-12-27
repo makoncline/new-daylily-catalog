@@ -88,7 +88,7 @@ describe("catalog importer viewer state", () => {
     expect(await guest.json()).toEqual({ viewerState: "anonymous" });
   });
 
-  it("keeps checkout available when Stripe cannot confirm the status", async () => {
+  it("distinguishes an unconfirmed membership from a free account", async () => {
     state.userId = "clerk-user";
     state.stripeCustomerId = "cus_unconfirmed";
     state.confirmed = false;
@@ -97,6 +97,7 @@ describe("catalog importer viewer state", () => {
 
     expect(await response.json()).toEqual({
       viewerState: "signed_in_nonpro",
+      membershipConfirmed: false,
     });
   });
 });

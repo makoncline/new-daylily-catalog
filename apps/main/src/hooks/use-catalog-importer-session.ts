@@ -36,7 +36,7 @@ export const EMPTY_CATALOG_IMPORT_MAPPING: CatalogColumnMapping = {
 
 function getImportSource(draft: CatalogImporterDraft | null) {
   if (draft?.importSource) return draft.importSource;
-  if (!draft?.matchedRows) return undefined;
+  if (!draft?.matchedRows || draft.source === "playground") return undefined;
 
   const source = draft.parsedSpreadsheet?.source;
   const rowIds: string[] | undefined =
@@ -51,8 +51,14 @@ function getImportSource(draft: CatalogImporterDraft | null) {
   };
 }
 
+export interface PlaygroundReviewState {
+  saved: CatalogImporterDraft | null;
+  isCurrent: () => boolean;
+}
+
 export function useCatalogImporterSession(
   initialDraft: CatalogImporterDraft | null = null,
+  review?: PlaygroundReviewState,
 ) {
   const initialReviewedIssueActions = initialDraft?.reviewedIssueActions ?? [];
   const [session, setSession] = useState<CatalogImporterSession>(() => {
@@ -61,6 +67,7 @@ export function useCatalogImporterSession(
       : null;
     const restoredImportState = getCatalogImportState(matchedRows ?? []);
     return {
+      source: initialDraft?.source,
       activeReviewRowId: initialDraft?.activeReviewRowId ?? null,
       headerRowIndex: initialDraft?.headerRowIndex ?? null,
       initialIssueCount:
@@ -88,18 +95,27 @@ export function useCatalogImporterSession(
   });
   const sessionRef = useRef(session);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
-  const savedDraft = useRef(initialDraft);
+  const savedDraft = useRef(review ? review.saved : initialDraft);
   const draftWriteChain = useRef(Promise.resolve());
   const commitSession = useCallback(
     (updates: Partial<CatalogImporterSession> = {}) => {
       const previous = sessionRef.current;
       const nextSession = { ...previous, ...updates };
       sessionRef.current = nextSession;
-      if (nextSession.parsedSpreadsheet) setSession(nextSession);
-      const draft = nextSession.parsedSpreadsheet
+      const hasContent =
+        nextSession.parsedSpreadsheet ??
+        (nextSession.source === "playground" && nextSession.matchedRows);
+      if (hasContent) setSession(nextSession);
+      const draft = hasContent
         ? serializeCatalogImporterSession(nextSession)
         : undefined;
       const write = draftWriteChain.current.then(async () => {
+        if (review && !review.isCurrent()) {
+          setStorageWarning(
+            "Your Playground catalog changed. Open Playground to review your latest listings.",
+          );
+          return false;
+        }
         const result = await replaceCatalogImporterDraft(
           draft,
           savedDraft.current,
@@ -116,12 +132,12 @@ export function useCatalogImporterSession(
               ? "Browser progress could not be saved on this device."
               : null,
         );
-        return result === "saved";
+        return result === "saved" && (!review || review.isCurrent());
       });
       draftWriteChain.current = write.then(() => undefined);
       return write;
     },
-    [],
+    [review],
   );
 
   const issueActionSequence = useRef(

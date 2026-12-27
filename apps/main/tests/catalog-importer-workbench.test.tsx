@@ -3,10 +3,13 @@ import "fake-indexeddb/auto";
 import { File as NodeFile } from "node:buffer";
 import { autocapturePropertiesForElement } from "posthog-js/lib/src/autocapture";
 import {
-  preparePlaygroundHandoff,
+  createPlaygroundImportDraft,
   selectPlaygroundListingsForImport,
 } from "@/app/(public)/playground/_lib/playground-import";
-import { toTempPreviewRow } from "@/app/(public)/playground/_lib/temp-list";
+import {
+  createTempListSpreadsheet,
+  toTempPreviewRow,
+} from "@/app/(public)/playground/_lib/temp-list";
 import { getTempListSnapshot } from "@/app/(public)/playground/_lib/temp-list-store";
 import { openSharedCatalog } from "@/app/catalog-importer/preview/handoff";
 import { CatalogImporterClient } from "@/app/(public)/catalog-importer/_components/catalog-importer-client";
@@ -232,7 +235,7 @@ describe("CatalogImporterWorkbench", () => {
     routerPushMock.mockReset();
   });
 
-  it("blocks capture of the restored Playground card and its portaled details after checkout cancellation", async () => {
+  it("blocks capture of a legacy Playground spreadsheet and its portaled details on cancel", async () => {
     const previewId = "76d615cb-3889-483f-ae1a-1ed7570f5253";
     const candidate = {
       ...savedIdCandidate,
@@ -276,11 +279,28 @@ describe("CatalogImporterWorkbench", () => {
         toTempPreviewRow(listing, candidate),
       ),
     );
-    const {
-      status,
-      draft: { projectId },
-    } = await preparePlaygroundHandoff(selection, "continue");
-    expect(status).toBe("ready");
+    const legacy = createPlaygroundImportDraft(selection);
+    const { projectId } = legacy;
+    await writeCatalogImporterDraft({
+      ...legacy,
+      source: undefined,
+      headerRowIndex: 0,
+      mapping: {
+        title: 0,
+        price: 1,
+        description: 2,
+        privateNote: 3,
+        cultivarReferenceId: 4,
+      },
+      parsedSpreadsheet: {
+        ...createTempListSpreadsheet(selection.valid),
+        source: "playground",
+      },
+      matchedRows: legacy.matchedRows!.map((row) => ({
+        ...row,
+        sourceRow: row.sourceRow + 1,
+      })),
+    });
     expect(projectId).toMatch(/^playground-/);
     history.replaceState(
       null,

@@ -120,6 +120,7 @@ export type CatalogImporterViewerState = z.infer<
 export const catalogImporterViewerResponseSchema = z
   .object({
     viewerState: catalogImporterViewerStateSchema,
+    membershipConfirmed: z.literal(false).optional(),
     account: z
       .strictObject({
         id: z.string().min(1).nullable(),

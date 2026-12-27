@@ -39,6 +39,7 @@ import type {
   ParsedSpreadsheet,
 } from "@/lib/catalog-importer";
 import type { CatalogInputDraft } from "../_lib/catalog-input";
+import { clearPlaygroundPublication } from "../_lib/playground-publication";
 import { selectTempSheet } from "../_lib/temp-list-spreadsheet";
 import {
   normalizeCatalogImportName,
@@ -85,6 +86,8 @@ import {
 } from "../_lib/temp-list-review";
 import { TempListInput } from "./temp-list-input";
 import { clearFlowerLink, OpenLinkedFlower } from "./temp-list-cultivar-search";
+import { usePlaygroundViewer } from "./playground-import";
+import { selectPlaygroundListingsForImport } from "../_lib/playground-import";
 import { TempListEditor } from "./temp-list-editor";
 import { FirstPlaygroundPrice } from "./first-playground-price";
 import { TempListPreview } from "./temp-list-preview";
@@ -134,6 +137,8 @@ function removeTempListings(ids: string[]) {
   const removed = current.filter((listing) => ids.includes(listing.id));
   if (!writeTempList(current.filter((listing) => !ids.includes(listing.id))))
     return false;
+  if (removed.length === current.length && !getTempListSnapshot().storageError)
+    clearPlaygroundPublication();
   showUndo("Removed from Playground", () => restoreTempListings(removed));
   return true;
 }
@@ -269,9 +274,10 @@ export function TempListClient() {
     toast.dismiss(addedToastId);
     setEditing(listing);
   }, []);
-  const [resetOpen, setResetOpen] = useState(false);
+  const [resetTarget, setResetTarget] = useState<TempListing[] | null>(null);
   const catalogRef = useRef<HTMLElement>(null);
   const reviewRef = useRef<HTMLElement>(null);
+  const viewer = usePlaygroundViewer(listings.length > 0);
   const starting = !listings.length && !reviewSummary;
 
   function focusSection(ref: React.RefObject<HTMLElement | null>) {
@@ -665,9 +671,9 @@ export function TempListClient() {
           </div>
           {starting && (
             <p className="text-muted-foreground mt-3 max-w-2xl text-pretty sm:text-lg">
-              Paste your price list or upload a spreadsheet. Link a cultivar to
-              see its image and details. No account needed. Your work stays in
-              this browser.
+              Paste names or upload a spreadsheet. Link a cultivar to see its
+              image and details. Print sale cards or download your list. No
+              account needed.
             </p>
           )}
         </header>
@@ -697,7 +703,10 @@ export function TempListClient() {
                 >
                   Download saved data
                 </Button>
-                <Button variant="outline" onClick={() => setResetOpen(true)}>
+                <Button
+                  variant="outline"
+                  onClick={() => setResetTarget(listings)}
+                >
                   Reset saved data
                 </Button>
               </div>
@@ -879,6 +888,7 @@ export function TempListClient() {
           >
             <FirstPlaygroundPrice fresh={storageError ? null : fresh}>
               <TempListPreview
+                viewer={viewer}
                 showCards={linked.length > 0}
                 rows={rows}
                 storageError={storageError}
@@ -893,8 +903,10 @@ export function TempListClient() {
                       }
                     : undefined
                 }
-                waitingForMatches={linked.length > 0 && details.isPending}
-                onReset={() => setResetOpen(true)}
+                waitingForMatches={
+                  linked.length > 0 && (details.isPending || details.isFetching)
+                }
+                onReset={() => setResetTarget(listings)}
                 onAnotherSheet={
                   otherSheets &&
                   !draft.sheet &&
@@ -910,7 +922,7 @@ export function TempListClient() {
                       }
                     : undefined
                 }
-                busy={!ready || busy || writeBlocked}
+                busy={!ready || adding || writeBlocked}
                 onEdit={openEditor}
                 onUpdate={updateTempListing}
                 onRemove={removeTempListings}
@@ -934,14 +946,44 @@ export function TempListClient() {
               : null
           }
           onClose={() => setEditing(null)}
-          onSave={(listing, match) => {
+          viewerState={viewer.state}
+          guest={viewer.isOrganicGuest(rows)}
+          onSignIn={viewer.signIn}
+          checkoutDisabled={
+            !!storageError ||
+            !!loadError ||
+            busy ||
+            viewer.continuing ||
+            writeBlocked ||
+            (!!pendingCount && !!reviewStorageError)
+          }
+          onSave={(listing, match, publish) => {
             if (
-              save(
-                listings.map((row) => (row.id === listing.id ? listing : row)),
-                match ? [match] : [],
-              )
-            )
-              setEditing(null);
+              getTempListSnapshot().listings !== listings ||
+              !listings.includes(editing)
+            ) {
+              toast.error("Your list changed. Reopen the listing to edit it.");
+              return;
+            }
+            const next = listings.map((row) =>
+              row === editing ? listing : row,
+            );
+            if (!save(next, match ? [match] : [], publish)) {
+              toast.error("Could not save your changes. Try again.");
+              return;
+            }
+            setEditing(null);
+            if (publish) {
+              const updated = rows.map((row) =>
+                row.listing === editing
+                  ? toTempPreviewRow(listing, match)
+                  : row,
+              );
+              void viewer.runHandoff(
+                selectPlaygroundListingsForImport(updated),
+                "continue",
+              );
+            }
           }}
           onRemove={
             listings.some((row) => row.id === editing.id)
@@ -985,7 +1027,10 @@ export function TempListClient() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <Dialog open={resetOpen} onOpenChange={setResetOpen}>
+      <Dialog
+        open={resetTarget === listings}
+        onOpenChange={(open) => setResetTarget(open ? listings : null)}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
@@ -1005,7 +1050,7 @@ export function TempListClient() {
             </p>
           ) : null}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setResetOpen(false)}>
+            <Button variant="outline" onClick={() => setResetTarget(null)}>
               Cancel
             </Button>
             <Button
@@ -1013,14 +1058,20 @@ export function TempListClient() {
               onClick={() => {
                 if (writeBlocked) {
                   resetTempList();
-                  setResetOpen(false);
+                  if (!getTempListSnapshot().writeBlocked)
+                    clearPlaygroundPublication();
+                  setResetTarget(null);
                   return;
                 }
-                if (!save([], [], true)) {
+                if (
+                  getTempListSnapshot().listings !== resetTarget ||
+                  !save([], [], true)
+                ) {
                   toast.error("Could not reset the saved catalog. Try again.");
                   return;
                 }
-                setResetOpen(false);
+                setResetTarget(null);
+                clearPlaygroundPublication();
                 setOtherSheets(null);
                 showUndo("List reset", () => restoreTempListings(listings));
               }}
