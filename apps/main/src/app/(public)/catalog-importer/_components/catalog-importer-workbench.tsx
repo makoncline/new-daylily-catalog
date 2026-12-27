@@ -52,8 +52,10 @@ export function CatalogImporterWorkbench({
   };
   const buildCatalog = async () => {
     if (columnReview) return;
-    const built = await controller.buildCatalogPreview();
-    if (built) {
+    if (
+      controller.matchedRows !== null ||
+      (await controller.buildCatalogPreview())
+    ) {
       changeStep("preview");
     }
   };

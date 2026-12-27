@@ -17,7 +17,12 @@ import { getOptimizedMetaImageUrl } from "@/lib/utils/cloudflareLoader";
 import { IMAGES } from "@/lib/constants/images";
 import { getCanonicalBaseUrl } from "@/lib/utils/getBaseUrl";
 import { getSocialCardImageUrl } from "@/lib/social-card";
-import { getPublicListingPath } from "@/lib/public-catalog-url-state";
+import { getPublicGardenName } from "@/lib/profile-content";
+import {
+  getPublicListingPath,
+  getPublicProfilePagePath,
+  type PublicCatalogSearchParamRecord,
+} from "@/lib/public-catalog-url-state";
 import { serializeJsonLd } from "@/lib/utils/json-ld";
 import {
   formatAhsListingSummary,
@@ -35,6 +40,7 @@ export const dynamic = "force-dynamic";
 export const dynamicParams = true;
 
 interface PageProps {
+  searchParams?: Promise<PublicCatalogSearchParamRecord>;
   params: Promise<{
     userSlugOrId: string;
     listingSlugOrId: string;
@@ -110,9 +116,9 @@ function getListingDescription(listing: PublicListingPageData) {
       ? trimmedDescription
       : formatAhsListingSummary(listing.ahsListing);
   const parts = [
-    listing.price ? `${formatPrice(listing.price)}.` : null,
+    listing.price !== null ? `${formatPrice(listing.price)}.` : null,
     buyerDescription,
-    `From ${listing.sellerTitle ?? "a Daylily Catalog grower"}.`,
+    `From ${getPublicGardenName(listing.sellerTitle)}.`,
   ].filter(Boolean);
   let description = parts.join(" ").trim().replace(/\s+/g, " ");
 
@@ -128,10 +134,10 @@ function getListingDescription(listing: PublicListingPageData) {
 function getListingTitle(listing: PublicListingPageData) {
   const parts = [
     listing.title,
-    listing.price ? formatPrice(listing.price) : null,
+    listing.price !== null ? formatPrice(listing.price) : null,
   ].filter(Boolean);
 
-  return `${parts.join(" - ")} | ${listing.sellerTitle ?? "Daylily Catalog"}`;
+  return `${parts.join(" - ")} | ${getPublicGardenName(listing.sellerTitle)}`;
 }
 
 function getCanonicalListingPath(listing: PublicListingPageData) {
@@ -181,8 +187,13 @@ export async function generateMetadata({
   });
 }
 
-export default async function PublicListingPage({ params }: PageProps) {
+export default async function PublicListingPage({
+  params,
+  searchParams,
+}: PageProps) {
   const listing = await loadPublicListingPage(params);
+  const live = (await searchParams)?.live === "1";
+  const gardenName = getPublicGardenName(listing.sellerTitle);
   const canonicalPath = getCanonicalListingPath(listing);
   const baseUrl = getCanonicalBaseUrl();
   const listingUrl = `${baseUrl}${canonicalPath}`;
@@ -214,7 +225,7 @@ export default async function PublicListingPage({ params }: PageProps) {
         sellerId={listing.userId}
       />
       <h1 className="sr-only">
-        {listing.title} from {listing.sellerTitle ?? "Daylily Catalog"}
+        {listing.title} from {gardenName}
       </h1>
 
       <ServerBreadcrumbs
@@ -222,8 +233,8 @@ export default async function PublicListingPage({ params }: PageProps) {
         items={[
           { title: "Catalogs", href: "/catalogs" },
           {
-            title: listing.sellerTitle ?? "Untitled Catalog",
-            href: `/${listing.userSlug}`,
+            title: gardenName,
+            href: getPublicProfilePagePath(listing.userSlug, 1, live),
           },
           { title: listing.title },
         ]}
@@ -233,6 +244,7 @@ export default async function PublicListingPage({ params }: PageProps) {
         <PublicListingContactButton
           listingId={listing.id}
           listingTitle={listing.title}
+          listingDescription={listing.description}
           listingPrice={listing.price}
           sellerId={listing.userId}
           sellerName={listing.sellerTitle ?? undefined}

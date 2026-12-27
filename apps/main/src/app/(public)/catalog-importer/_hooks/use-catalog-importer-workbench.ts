@@ -147,37 +147,6 @@ function removeRowFromDuplicateGroup(rows: CatalogImportRow[], rowId: string) {
   );
 }
 
-function getNextReviewedIssueActions({
-  actionId,
-  affectedRowIds,
-  message,
-  previousRows,
-  reviewedIssueActions,
-}: {
-  actionId: number;
-  affectedRowIds: Iterable<string>;
-  message: string;
-  previousRows: CatalogImportRow[];
-  reviewedIssueActions: CatalogImporterSession["reviewedIssueActions"];
-}) {
-  const affectedIds = new Set(affectedRowIds);
-  const affectedRows = previousRows.filter((row) => affectedIds.has(row.id));
-  if (affectedRows.length === 0) {
-    return reviewedIssueActions;
-  }
-
-  return [
-    ...reviewedIssueActions.filter((action) =>
-      action.previousRows.every((row) => !affectedIds.has(row.id)),
-    ),
-    {
-      id: actionId,
-      message,
-      previousRows: affectedRows,
-    },
-  ];
-}
-
 function useImporterRequest() {
   const active = useRef<AbortController | null>(null);
   return useMemo(() => {
@@ -203,6 +172,8 @@ export function useCatalogImporterWorkbench(
     session,
     sessionRef,
     commitSession,
+    createReviewedIssueActions,
+    prepareKeptDuplicates,
     resetSession,
     flushDraft,
     storageWarning,
@@ -224,7 +195,6 @@ export function useCatalogImporterWorkbench(
     ) ??
     initialReviewRows[0] ??
     null;
-  const initialReviewedIssueActions = initialDraft?.reviewedIssueActions ?? [];
   const {
     activeReviewRowId,
     headerRowIndex,
@@ -281,30 +251,6 @@ export function useCatalogImporterWorkbench(
     previousRow: CatalogImportRow;
     rowId: string;
   } | null>(null);
-  const issueActionSequence = useRef(
-    initialReviewedIssueActions.reduce(
-      (highestId, action) => Math.max(highestId, action.id),
-      0,
-    ),
-  );
-  const createReviewedIssueActions = (
-    message: string,
-    previousRows: CatalogImportRow[],
-    affectedRowIds: Iterable<string>,
-  ) => {
-    const actionId = issueActionSequence.current + 1;
-    const nextActions = getNextReviewedIssueActions({
-      actionId,
-      affectedRowIds,
-      message,
-      previousRows,
-      reviewedIssueActions: sessionRef.current.reviewedIssueActions,
-    });
-    if (nextActions !== sessionRef.current.reviewedIssueActions) {
-      issueActionSequence.current = actionId;
-    }
-    return nextActions;
-  };
   const fileRequest = useImporterRequest();
   const exactMatchRequest = useImporterRequest();
   const closeCandidateRequest = useImporterRequest();
@@ -1372,30 +1318,13 @@ export function useCatalogImporterWorkbench(
   };
 
   const keepDuplicateRows = (rowIds: string[]) => {
-    const retainedIds = new Set(rowIds);
-    if (retainedIds.size === 0 || !matchedRows) {
-      return;
-    }
-
-    const nextRows = matchedRows.map((row) =>
-      retainedIds.has(row.id)
-        ? {
-            ...row,
-            duplicateAccepted: true,
-            duplicateOfSourceRow: null,
-          }
-        : row,
-    );
-    const nextReviewedIssueActions = createReviewedIssueActions(
-      `Kept ${retainedIds.size.toLocaleString()} listings.`,
-      matchedRows,
-      retainedIds,
-    );
-    saveMatchedRows(nextRows, undefined, {
-      reviewedIssueActions: nextReviewedIssueActions,
+    const kept = prepareKeptDuplicates(rowIds);
+    if (!kept) return;
+    saveMatchedRows(kept.matchedRows, undefined, {
+      reviewedIssueActions: kept.reviewedIssueActions,
     });
     setLiveAnnouncement(
-      `${retainedIds.size.toLocaleString()} duplicate listings kept.`,
+      `${rowIds.length.toLocaleString()} duplicate listings kept.`,
     );
   };
 

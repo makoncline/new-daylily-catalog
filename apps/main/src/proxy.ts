@@ -3,6 +3,7 @@ import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import type { NextFetchEvent, NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { getCanonicalBaseUrl } from "@/lib/utils/getBaseUrl";
+import { isReservedProfileSlug } from "@/lib/utils/slugify";
 import {
   getHomeMarkdown,
   getRequestBaseUrl,
@@ -14,7 +15,8 @@ import {
 } from "@/lib/public-cache-policy";
 
 const isProtectedRoute = createRouteMatcher([
-  "/dashboard(.*)",
+  "/dashboard",
+  "/dashboard/(.*)",
   "/subscribe/success(.*)",
 ]);
 
@@ -146,6 +148,19 @@ function isPublicHtmlCloudflareCacheRequest(req: NextRequest) {
   );
 }
 
+function isLiveCatalogRequest(req: NextRequest) {
+  if (req.nextUrl.searchParams.get("live") !== "1") return false;
+
+  const segments = req.nextUrl.pathname.split("/").filter(Boolean);
+  const [garden, section, page] = segments;
+  if (!garden || isReservedProfileSlug(garden)) return false;
+
+  return (
+    segments.length <= 2 ||
+    (segments.length === 3 && section === "page" && /^\d+$/.test(page ?? ""))
+  );
+}
+
 function cloudflareCachedPublicHtmlResponse() {
   const response = NextResponse.next();
 
@@ -258,6 +273,13 @@ export function proxy(req: NextRequest, event: NextFetchEvent) {
   }
 
   if (isPublicHtmlCloudflareCacheRequest(req)) {
+    // A buyer can reuse a grower’s link after prices or availability change.
+    if (isLiveCatalogRequest(req)) {
+      const response = NextResponse.next();
+      response.headers.set("Cache-Control", "no-store");
+      response.headers.set(PUBLIC_CLOUDFLARE_CACHE_CONTROL_HEADER, "no-store");
+      return response;
+    }
     return cloudflareCachedPublicHtmlResponse();
   }
 

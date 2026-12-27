@@ -1,5 +1,6 @@
 // eslint-disable react/no-danger -- intentional static JSON-LD, style, or compatibility script injection.
 import { generateProfilePageJsonLd } from "../_seo/json-ld";
+import { getPublicGardenName } from "@/lib/profile-content";
 import {
   createBreadcrumbListSchema,
   createUserProfileBreadcrumbs,
@@ -42,7 +43,7 @@ export async function ProfilePageSEO({
     baseUrl,
     createUserProfileBreadcrumbs(
       baseUrl,
-      profile.title ?? "Daylily Catalog",
+      getPublicGardenName(profile.title),
       profile.slug ?? profile.id,
       profile.slug ?? profile.id,
     ),

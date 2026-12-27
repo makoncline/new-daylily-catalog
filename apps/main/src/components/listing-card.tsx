@@ -54,7 +54,7 @@ export function ListingCard({
             <ImagePopover
               images={listing.images}
               size="sm"
-              className="hover:bg-secondary backdrop-blur-sm"
+              className="hover:bg-secondary"
             />
           </div>
         )}
@@ -71,10 +71,7 @@ export function ListingCard({
                       prefetch={false}
                       onClick={(event) => event.stopPropagation()}
                     >
-                      <Badge
-                        variant="secondary"
-                        className="hover:bg-secondary backdrop-blur-sm"
-                      >
+                      <Badge variant="secondary" className="hover:bg-secondary">
                         <Link2 className="size-3" />
                         <span className="sr-only">
                           View linked cultivar page
@@ -82,10 +79,7 @@ export function ListingCard({
                       </Badge>
                     </Link>
                   ) : (
-                    <Badge
-                      variant="secondary"
-                      className="hover:bg-secondary backdrop-blur-sm"
-                    >
+                    <Badge variant="secondary" className="hover:bg-secondary">
                       <Link2 className="size-3" />
                     </Badge>
                   )}
@@ -119,7 +113,13 @@ export function ListingCard({
       </CatalogListingCard.Content>
 
       {listing.lists.length > 0 || listing.price !== null ? (
-        <CatalogListingCard.Footer>
+        <CatalogListingCard.Footer className="flex-wrap justify-start gap-3">
+          {listing.price !== null ? (
+            <div className="relative z-20">
+              <AddToCartButton listing={listing} />
+            </div>
+          ) : null}
+
           {listing.lists.length > 0 ? (
             <div className="relative z-20 flex items-center gap-2">
               <TooltipProvider>
@@ -150,21 +150,6 @@ export function ListingCard({
                   </TooltipContent>
                 </Tooltip>
               </TooltipProvider>
-            </div>
-          ) : (
-            <span />
-          )}
-
-          {listing.price !== null ? (
-            <div className="relative z-20">
-              <AddToCartButton
-                listing={{
-                  id: listing.id,
-                  title: listing.title,
-                  price: listing.price,
-                  userId: listing.userId,
-                }}
-              />
             </div>
           ) : null}
         </CatalogListingCard.Footer>

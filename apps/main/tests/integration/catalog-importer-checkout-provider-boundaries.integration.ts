@@ -176,6 +176,27 @@ test("a member signed in with the wrong email can switch accounts without paying
       await request.get(`${process.env.INTEGRATION_PROVIDER_URL}/__checkout`)
     ).json(),
   ).toBeNull();
+
+  // This legacy receipt is for a different import than the local sample.
+  expect(new URL(page.url()).searchParams.get("import_id")).toBe(
+    "integration-catalog-import",
+  );
+  await expect(
+    page.getByRole("heading", { name: "This browser has a different draft" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "Include Happy Returns" }),
+  ).toHaveCount(0);
+  await context.addCookies([
+    { name: "__session", value: "integration-importer", url: baseURL },
+  ]);
+  await page.getByRole("link", { name: "Open import builder" }).click();
+  await expect(page.locator("#catalog-importer-workbench")).toHaveAttribute(
+    importIdAttribute,
+    draftProjectId,
+  );
+  await page.getByRole("button", { name: "Finish", exact: true }).click();
+  await page.getByRole("link", { name: "Continue to import" }).click();
   await expect(
     page.getByRole("checkbox", { name: "Include Happy Returns" }),
   ).toBeVisible({ timeout: 15_000 });
@@ -229,7 +250,7 @@ test("sign in instead from importer upgrades saved draft through importer checko
   ).json();
   expect(checkoutState).toEqual({
     cancelUrl: `${baseURL}/catalog-importer?checkout=canceled&import_id=${encodeURIComponent(draftProjectId)}`,
-    successUrl: `${baseURL}/subscribe/success?redirect=%2Fdashboard%2Fimports`,
+    successUrl: `${baseURL}/subscribe/success?redirect=%2Fdashboard%2Fimports%3Fimport_id%3D${draftProjectId}`,
     metadata: {
       entry_source: "catalog_importer",
       import_id: draftProjectId,

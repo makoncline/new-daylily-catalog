@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ArrowRight, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SellerIntentLink } from "@/components/seller-intent-link";
 import { H1, Muted } from "@/components/typography";
 import { type RouterOutputs } from "@/trpc/react";
 import { CultivarShareImageButton } from "@/components/cultivar-share-image-button";
@@ -14,11 +15,15 @@ type CultivarSummary = CultivarPageOutput["summary"];
 
 interface CultivarSummaryPanelProps {
   summary: CultivarSummary;
+  cultivarId: string;
+  gardensCount: number;
   cultivarSegment: string;
 }
 
 export function CultivarSummaryPanel({
   summary,
+  cultivarId,
+  gardensCount,
   cultivarSegment,
 }: CultivarSummaryPanelProps) {
   const secondaryLineParts = [summary.hybridizer, summary.year].filter(Boolean);
@@ -53,15 +58,21 @@ export function CultivarSummaryPanel({
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button asChild size="lg" className="min-w-64 justify-between">
-          <Link href="#offers">
-            <span>
-              Available from {summary.gardensCount}{" "}
-              {summary.gardensCount === 1 ? "catalog" : "catalogs"}
-            </span>
-            <ArrowRight className="size-4" />
-          </Link>
-        </Button>
+        {gardensCount > 0 ? (
+          <Button asChild size="lg" className="min-w-64 justify-between">
+            <Link href="#offers">
+              <span>
+                Available from {gardensCount}{" "}
+                {gardensCount === 1 ? "catalog" : "catalogs"}
+              </span>
+              <ArrowRight className="size-4" />
+            </Link>
+          </Button>
+        ) : (
+          <Muted id="offers" className="mr-auto">
+            No listings yet
+          </Muted>
+        )}
 
         <Button
           type="button"
@@ -77,6 +88,21 @@ export function CultivarSummaryPanel({
           segment={cultivarSegment}
           compact
         />
+      </div>
+      <div className="flex flex-wrap items-center gap-x-2 text-sm">
+        Grow this daylily?
+        <SellerIntentLink
+          className="text-primary inline-flex min-h-11 items-center gap-1 font-medium underline underline-offset-4"
+          entrySurface="cultivar_page_inline_cta"
+          sourcePageType="cultivar"
+          sourcePath={`/cultivar/${cultivarSegment}`}
+          cultivar={{ name: summary.name, id: cultivarId }}
+          ctaId="cultivar-inline-preview-listing"
+          ctaLabel="Preview my listing"
+        >
+          Preview my listing
+          <ArrowRight className="size-4" aria-hidden="true" />
+        </SellerIntentLink>
       </div>
     </section>
   );

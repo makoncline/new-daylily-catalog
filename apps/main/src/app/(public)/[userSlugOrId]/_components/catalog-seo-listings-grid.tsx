@@ -3,6 +3,7 @@
 import { CatalogListingGrid } from "@/components/catalog-listing-grid";
 import { ListingCard, ListingCardAction } from "@/components/listing-card";
 import { ViewListingDialog } from "@/components/view-listing-dialog";
+import { useLiveCatalog } from "@/hooks/use-live-catalog";
 import { getPublicListingPath } from "@/lib/public-catalog-url-state";
 import { type RouterOutputs } from "@/trpc/react";
 
@@ -17,6 +18,7 @@ export function CatalogSeoListingsGrid({
   canonicalUserSlug,
   listings,
 }: CatalogSeoListingsGridProps) {
+  const live = useLiveCatalog();
   if (listings.length === 0) {
     return null;
   }
@@ -33,6 +35,7 @@ export function CatalogSeoListingsGrid({
                     listingId: listing.id,
                     listingSlug: listing.slug,
                     sellerSlug: canonicalUserSlug,
+                    live,
                   })}
                   aria-label={`View ${listing.title}`}
                 />

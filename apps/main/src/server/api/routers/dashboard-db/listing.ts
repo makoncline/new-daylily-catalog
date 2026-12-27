@@ -1,6 +1,12 @@
 import { z } from "zod";
+import { publicDb } from "@/server/db";
+import { getDashboardCatalogLink } from "@/server/catalog-importer/public-catalog";
 import { TRPCError } from "@trpc/server";
-import { protectedProcedure, createTRPCRouter } from "@/server/api/trpc";
+import {
+  catalogWriteProcedure,
+  createTRPCRouter,
+  protectedProcedure,
+} from "@/server/api/trpc";
 import { generateUniqueSlug } from "@/lib/utils/slugify-server";
 import {
   getDisplayAhsListing,
@@ -34,11 +40,19 @@ const importListingSchema = z.object({
   allowExistingDuplicate: z.boolean().default(false),
   cultivarReferenceId: z.string().trim().min(1).nullable(),
   description: z.string().trim().max(10_000).nullable(),
+  expectedListingId: z.string().min(1).max(200).optional(),
   importKey: z.string().trim().min(1).max(300),
   price: z.number().nonnegative().nullable(),
   privateNote: z.string().trim().max(10_000).nullable(),
   title: z.string().trim().min(1).max(200),
 });
+
+function changedImportMatch(title: string) {
+  return new TRPCError({
+    code: "CONFLICT",
+    message: `A listing changed after review. Reload this page and check ${title} before importing again.`,
+  });
+}
 
 function reserveUniqueSlug(title: string, reservedSlugs: Set<string>) {
   const baseSlug = slugify(title);
@@ -54,11 +68,23 @@ function reserveUniqueSlug(title: string, reservedSlugs: Set<string>) {
   return slug;
 }
 
-function nextListingVersion(updatedAt: Date) {
+function nextVersion(updatedAt: Date) {
   return new Date(Math.max(Date.now(), updatedAt.getTime() + 1));
 }
 
 export const dashboardDbListingRouter = createTRPCRouter({
+  publicCatalogLink: protectedProcedure
+    .input(z.object({ projectId: z.string().min(1).max(200).optional() }))
+    .query(async ({ ctx, input }) => ({
+      userId: ctx.user.id,
+      catalog: await getDashboardCatalogLink(
+        ctx.db,
+        publicDb,
+        ctx.user.id,
+        input.projectId,
+      ),
+    })),
+
   importStatus: protectedProcedure
     .input(z.object({ projectId: z.string().min(1).max(200) }))
     .query(async ({ ctx, input }) => {
@@ -97,10 +123,11 @@ export const dashboardDbListingRouter = createTRPCRouter({
       };
     }),
 
-  importRows: protectedProcedure
+  importRows: catalogWriteProcedure
     .input(
       z.object({
         rows: z.array(importListingSchema).min(1).max(100),
+        gardenName: z.string().trim().min(1).max(200).optional(),
         list: z
           .object({
             key: z.string().trim().min(1).max(200),
@@ -195,9 +222,7 @@ export const dashboardDbListingRouter = createTRPCRouter({
             });
           }
           if (existingList) {
-            listUpdatedAt = new Date(
-              Math.max(Date.now(), existingList.updatedAt.getTime() + 1),
-            );
+            listUpdatedAt = nextVersion(existingList.updatedAt);
           }
         }
         const existingImportedRows = await tx.listing.findMany({
@@ -207,13 +232,8 @@ export const dashboardDbListingRouter = createTRPCRouter({
           },
           select: { id: true, importKey: true },
         });
-        const existingImportKeys = new Set(
-          existingImportedRows.flatMap((row) =>
-            row.importKey ? [row.importKey] : [],
-          ),
-        );
-        const newImportRows = input.rows.filter(
-          (row) => !existingImportKeys.has(row.importKey),
+        const importedIds = new Map(
+          existingImportedRows.map(({ importKey, id }) => [importKey, id]),
         );
 
         const existingListings = await tx.listing.findMany({
@@ -230,11 +250,27 @@ export const dashboardDbListingRouter = createTRPCRouter({
         });
         const rowsToCreate: z.infer<typeof importListingSchema>[] = [];
         const reusedListingIds: string[] = [];
-        for (const row of newImportRows) {
+        for (const row of input.rows) {
+          const importedId = importedIds.get(row.importKey);
+          const { expectedListingId } = row;
+          if (importedId) {
+            if (expectedListingId && expectedListingId !== importedId)
+              throw changedImportMatch(row.title);
+            continue;
+          }
           const match = getCatalogImportExistingListingMatch(
             row,
             existingListings,
           );
+          if (expectedListingId) {
+            if (
+              match.kind !== "exact" ||
+              !match.listings.some(({ id }) => id === expectedListingId)
+            )
+              throw changedImportMatch(row.title);
+            reusedListingIds.push(expectedListingId);
+            continue;
+          }
           if (match.kind === "possible" && !row.allowExistingDuplicate) {
             throw new TRPCError({
               code: "CONFLICT",
@@ -262,6 +298,35 @@ export const dashboardDbListingRouter = createTRPCRouter({
             code: "FORBIDDEN",
             message: "Upgrade to Pro to import this catalog.",
           });
+        }
+
+        if (rowsToCreate.length > 0 && input.gardenName) {
+          const userId = ctx.user.id;
+          const profile = await tx.userProfile.findUnique({
+            where: { userId },
+            select: { title: true, updatedAt: true },
+          });
+          const savedName = profile?.title?.trim();
+          if (savedName && savedName !== input.gardenName) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message:
+                "Your garden name changed. Check it before importing again.",
+            });
+          }
+          if (!profile) {
+            await tx.userProfile.create({
+              data: { userId, title: input.gardenName, slug: userId },
+            });
+          } else if (!savedName) {
+            await tx.userProfile.update({
+              where: { userId, updatedAt: profile.updatedAt },
+              data: {
+                title: input.gardenName,
+                updatedAt: nextVersion(profile.updatedAt),
+              },
+            });
+          }
         }
 
         if (rowsToCreate.length > 0) {
@@ -326,7 +391,7 @@ export const dashboardDbListingRouter = createTRPCRouter({
       });
     }),
 
-  create: protectedProcedure
+  create: catalogWriteProcedure
     .input(
       z.object({
         title: z.string().trim().min(1).max(200),
@@ -467,7 +532,7 @@ export const dashboardDbListingRouter = createTRPCRouter({
     });
   }),
 
-  linkAhs: protectedProcedure
+  linkAhs: catalogWriteProcedure
     .input(
       z.object({
         id: z.string(),
@@ -543,7 +608,7 @@ export const dashboardDbListingRouter = createTRPCRouter({
           cultivarReferenceId: cultivarReference.id,
           ...(nextTitle ? { title: nextTitle } : {}),
           ...(nextSlug ? { slug: nextSlug } : {}),
-          updatedAt: nextListingVersion(listing.updatedAt),
+          updatedAt: nextVersion(listing.updatedAt),
         },
       });
       if (updated.count === 0) {
@@ -559,7 +624,7 @@ export const dashboardDbListingRouter = createTRPCRouter({
       });
     }),
 
-  unlinkAhs: protectedProcedure
+  unlinkAhs: catalogWriteProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const listing = await ctx.db.listing.findFirst({
@@ -584,7 +649,7 @@ export const dashboardDbListingRouter = createTRPCRouter({
         },
         data: {
           cultivarReferenceId: null,
-          updatedAt: nextListingVersion(listing.updatedAt),
+          updatedAt: nextVersion(listing.updatedAt),
         },
       });
       if (updated.count === 0) {
@@ -600,7 +665,7 @@ export const dashboardDbListingRouter = createTRPCRouter({
       });
     }),
 
-  syncAhsName: protectedProcedure
+  syncAhsName: catalogWriteProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const listing = await ctx.db.listing.findFirst({
@@ -643,7 +708,7 @@ export const dashboardDbListingRouter = createTRPCRouter({
         data: {
           title: name,
           slug: nextSlug,
-          updatedAt: nextListingVersion(listing.updatedAt),
+          updatedAt: nextVersion(listing.updatedAt),
         },
       });
       if (updated.count === 0) {
@@ -660,7 +725,7 @@ export const dashboardDbListingRouter = createTRPCRouter({
       });
     }),
 
-  setVisibility: protectedProcedure
+  setVisibility: catalogWriteProcedure
     .input(
       z.object({
         status: z.literal("HIDDEN").nullable(),
@@ -718,7 +783,7 @@ export const dashboardDbListingRouter = createTRPCRouter({
       });
     }),
 
-  update: protectedProcedure
+  update: catalogWriteProcedure
     .input(
       z.object({
         id: z.string(),
@@ -777,7 +842,7 @@ export const dashboardDbListingRouter = createTRPCRouter({
         data: {
           ...input.data,
           ...(nextSlug ? { slug: nextSlug } : {}),
-          updatedAt: nextListingVersion(expectedUpdatedAt),
+          updatedAt: nextVersion(expectedUpdatedAt),
         },
       });
       if (result.count === 0) {
@@ -796,7 +861,7 @@ export const dashboardDbListingRouter = createTRPCRouter({
       return updated;
     }),
 
-  delete: protectedProcedure
+  delete: catalogWriteProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
       // Advance affected list versions so an open editor detects this change.

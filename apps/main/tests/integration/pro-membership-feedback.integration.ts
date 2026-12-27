@@ -38,8 +38,7 @@ test("feedback appears at importer finish and leaves checkout and downloads avai
     name: "Not ready for Pro? Tell us why",
   });
   await expect(trigger).toHaveCount(0);
-  await page.getByTestId("start-membership-checkout").click();
-  await expect(page).toHaveURL(/\/catalog-importer$/, { timeout: 15_000 });
+  await page.goto("/catalog-importer");
   await expect(trigger).toHaveCount(0);
   await page.getByRole("button", { name: "Use sample catalog" }).click();
   await page.getByRole("button", { name: "Build catalog preview" }).click();

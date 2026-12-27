@@ -31,13 +31,17 @@ describe("profile page json-ld", () => {
     ] as unknown as ListingsInput;
 
     const metadata = {
-      title: "Rolling Oaks Daylilies",
+      title: "Rolling Oaks Daylilies | Daylily Catalog",
       description: "Catalog",
       imageUrl: "https://example.com/cover.jpg",
       pageUrl: "https://daylily-catalog.com/rolling-oaks",
     } as MetadataInput;
 
     const jsonLd = await generateProfilePageJsonLd(profile, listings, metadata);
+    expect(jsonLd).toMatchObject({
+      name: metadata.title,
+      mainEntity: { name: profile.title },
+    });
     const mainEntity = jsonLd.mainEntity as {
       makesOffer?: Array<{
         availability?: string;

@@ -31,11 +31,15 @@ export async function GET(request: Request) {
   const userId = await getClerkUserId(request);
   let viewerState: CatalogImporterViewerState = "anonymous";
 
+  let account;
   if (userId) {
     const user = await db.user.findUnique({
       where: { clerkUserId: userId },
-      select: { stripeCustomerId: true },
+      select: { id: true, stripeCustomerId: true },
     });
+    if (new URL(request.url).searchParams.get("account") === "1") {
+      account = { id: user?.id ?? null, clerkUserId: userId };
+    }
     viewerState = "signed_in_nonpro";
 
     if (user?.stripeCustomerId) {
@@ -50,7 +54,7 @@ export async function GET(request: Request) {
   }
 
   return NextResponse.json(
-    { viewerState },
+    { viewerState, account },
     { headers: PRIVATE_NO_STORE_HEADERS },
   );
 }

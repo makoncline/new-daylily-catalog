@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { getPublicGardenName } from "@/lib/profile-content";
 import type { PublicSocialCardData, SocialCardKind } from "@/lib/social-card";
 import { publicDb } from "@/server/db";
 import {
@@ -30,7 +31,7 @@ async function getCatalogSocialCardData(
 
   return {
     kind: "catalog",
-    title: profile.title ?? "Daylily Catalog",
+    title: getPublicGardenName(profile.title),
     location: profile.location,
     listingCount: profile.listingCount,
     imageUrls: uniqueImageUrls([
@@ -93,7 +94,7 @@ async function getListSocialCardData(
   return {
     kind: "list",
     title: list.title,
-    sellerTitle: list.user.profile?.title ?? "Daylily Catalog",
+    sellerTitle: getPublicGardenName(list.user.profile?.title),
     listingCount: list._count.listings,
     imageUrls: uniqueImageUrls([
       ...listings.map((listing) => listing.images[0]?.url),
@@ -131,7 +132,7 @@ async function getForSaleSocialCardData(
   return {
     kind: "list",
     title: "For Sale",
-    sellerTitle: profile.title ?? "Daylily Catalog",
+    sellerTitle: getPublicGardenName(profile.title),
     listingCount,
     imageUrls: uniqueImageUrls([
       ...listings.map((listing) => listing.images[0]?.url),
@@ -147,7 +148,7 @@ async function getListingSocialCardData(
   return {
     kind: "listing",
     title: listing.title,
-    sellerTitle: listing.sellerTitle ?? "Daylily Catalog",
+    sellerTitle: getPublicGardenName(listing.sellerTitle),
     hybridizer:
       listing.ahsListing?.hybridizer?.toLowerCase() === "unknown"
         ? null

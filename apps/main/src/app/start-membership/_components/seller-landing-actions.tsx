@@ -7,13 +7,12 @@ import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
 import { capturePosthogEvent } from "@/lib/analytics/posthog";
 
 const SELLER_LANDING_PATH = "/start-membership";
-const SELLER_ONBOARDING_PATH = SUBSCRIPTION_CONFIG.PATHS.NEW_USER_ONBOARDING;
+const SELLER_ONBOARDING_PATH = SUBSCRIPTION_CONFIG.PATHS.GROWER_PREVIEW;
 
 interface SellerLandingOnboardingCtaProps {
   ctaId: string;
   ctaLabel: string;
   className?: string;
-  testId?: string;
 }
 
 interface SellerLandingExampleLinkProps {
@@ -106,7 +105,6 @@ export function SellerLandingOnboardingCta({
   ctaId,
   ctaLabel,
   className,
-  testId,
 }: SellerLandingOnboardingCtaProps) {
   const { trackSellerCtaClicked } = useSellerLandingEvents();
 
@@ -121,11 +119,7 @@ export function SellerLandingOnboardingCta({
 
   return (
     <Button asChild className={className} size="lg">
-      <Link
-        href={SELLER_ONBOARDING_PATH}
-        data-testid={testId}
-        onClick={startSellerOnboarding}
-      >
+      <Link href={SELLER_ONBOARDING_PATH} onClick={startSellerOnboarding}>
         {ctaLabel}
       </Link>
     </Button>

@@ -1347,12 +1347,12 @@ describe("CatalogImporterWorkbench", () => {
     ).toBeVisible();
   });
 
-  it("keeps a quoted decimal comma for review until the price is corrected", async () => {
-    requestCultivarMatchesMock.mockResolvedValue(createSavedIdMatchResults());
-    render(<CatalogImporterWorkbench />);
-    const upload = screen.getByRole("button", { name: "Upload spreadsheet" });
+  async function uploadPrice(price: string) {
+    const upload = await screen.findByRole("button", {
+      name: "Upload spreadsheet",
+    });
     const file = new NodeFile(
-      ['name,price\r\nA.W. Shucks,"12,50"\r\n'],
+      [`name,price\r\nA.W. Shucks,"${price}"\r\n`],
       "prices.csv",
       { type: "text/csv" },
     );
@@ -1362,9 +1362,15 @@ describe("CatalogImporterWorkbench", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Build catalog preview" }),
     );
-    const preview = await screen.findByRole("region", {
+    return screen.findByRole("region", {
       name: "Your catalog preview",
     });
+  }
+
+  it("keeps a quoted decimal comma for review until the price is corrected", async () => {
+    requestCultivarMatchesMock.mockResolvedValue(createSavedIdMatchResults());
+    const editor = render(<CatalogImporterWorkbench />);
+    const preview = await uploadPrice("12,50");
     expect(preview).not.toHaveTextContent("$1,250.00");
     await waitFor(async () => {
       expect(
@@ -1414,7 +1420,59 @@ describe("CatalogImporterWorkbench", () => {
     expect(
       screen.getByRole("region", { name: "Your catalog preview" }),
     ).toHaveTextContent("$12.50");
+
+    async function reopenPreview() {
+      fireEvent.click(screen.getByRole("button", { name: "Prepare" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Build catalog preview" }),
+      );
+      expect(
+        await screen.findByRole("region", { name: "Your catalog preview" }),
+      ).toHaveTextContent("$12.50");
+      expect(requestCultivarMatchesMock).toHaveBeenCalledOnce();
+    }
+
+    await reopenPreview();
     await checkDownloads(12.5);
+    editor.unmount();
+    requestCultivarMatchesMock.mockRejectedValue(new Error("Offline"));
+    render(
+      <CatalogImporterWorkbench
+        initialDraft={await readCatalogImporterDraft()}
+      />,
+    );
+    await reopenPreview();
+    fireEvent.click(screen.getByRole("button", { name: "Issues complete" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Undo issue change for row 2" }),
+    );
+    expect(screen.getByLabelText("Correct price for row 2")).toHaveValue(
+      "12,50",
+    );
+    await waitFor(async () => {
+      expect(await readCatalogImporterDraft()).toMatchObject({
+        matchedRows: [{ price: null, priceWarning: "12,50" }],
+        reviewedIssueActions: [],
+      });
+    });
+  });
+
+  it("matches a replacement file with the same name and shape after Clear", async () => {
+    requestCultivarMatchesMock.mockResolvedValue(createSavedIdMatchResults());
+    render(<CatalogImporterWorkbench />);
+
+    expect(await uploadPrice("12.50")).toHaveTextContent("$12.50");
+    fireEvent.click(screen.getByRole("button", { name: "Prepare" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Clear local progress" }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Clear local progress",
+      }),
+    );
+    expect(await uploadPrice("19.95")).toHaveTextContent("$19.95");
+    expect(requestCultivarMatchesMock).toHaveBeenCalledTimes(2);
   });
 
   it("preserves issue repairs made while a saved ID rematch is pending", async () => {

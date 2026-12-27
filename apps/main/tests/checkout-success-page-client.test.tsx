@@ -69,6 +69,7 @@ vi.mock("@/trpc/react", () => ({
 }));
 
 const activeStatus = {
+  importId: "spring-import",
   sessionId: "cs_test_checkout_success",
   email: "importer@example.test",
   status: "active",
@@ -133,7 +134,7 @@ describe("CheckoutSuccessPageClient", () => {
       sessionId: activeStatus.sessionId,
     });
     expect(routerReplaceMock).toHaveBeenCalledWith(
-      "/dashboard/imports?subscriptionSynced=1",
+      "/dashboard/imports?import_id=spring-import&subscriptionSynced=1",
     );
   });
 

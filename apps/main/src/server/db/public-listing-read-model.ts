@@ -317,6 +317,13 @@ export async function getPublicListingsPageIdsForUserId(
   };
 }
 
+export function getPublicCartListings(userId: string, listingIds: string[]) {
+  return publicDb.listing.findMany({
+    where: { userId, id: { in: listingIds }, ...isPublished() },
+    select: { id: true, title: true, description: true, price: true },
+  });
+}
+
 export async function getPublicListingDetail(listingId: string) {
   const listing = await publicDb.listing.findFirst({
     where: { id: listingId, ...isPublished() },

@@ -128,6 +128,28 @@ describe("PublicCatalogSearchClient", () => {
     mockShouldRevalidateSnapshot.mockReset();
   });
 
+  it("loads the full shared catalog without restoring a stale device copy", async () => {
+    navigationState.query = "live=1";
+    persistedSWRConfig.enabled = true;
+    mockUseInfiniteQuery.mockReturnValue({
+      data: undefined,
+      fetchNextPage: mockFetchNextPage,
+      hasNextPage: true,
+      isFetchingNextPage: false,
+    });
+    render(
+      <PublicCatalogSearchClient
+        userId="user-1"
+        userSlugOrId="seeded-daylily"
+        lists={[]}
+        initialListings={[createListing("new", "Fresh")]}
+        totalListingsCount={512}
+      />,
+    );
+    await waitFor(() => expect(mockFetchNextPage).toHaveBeenCalledTimes(1));
+    expect(mockReadSnapshot).not.toHaveBeenCalled();
+  });
+
   it("falls back to initial listings when query data is not available", () => {
     const initialListings = [
       createListing("listing-1", "Alpha"),

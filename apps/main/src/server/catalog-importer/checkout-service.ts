@@ -5,8 +5,9 @@ import { TRPCError } from "@trpc/server";
 import { type SubscriptionBillingOption } from "@/config/subscription-config";
 import {
   CATALOG_IMPORTER_ENTRY_SOURCE,
-  CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
   CATALOG_IMPORTER_RETURN_PATH,
+  getCatalogImporterMembershipCheckPath,
+  getCatalogImporterMembershipPath,
   catalogImporterCheckoutSourceSchema,
 } from "@/lib/catalog-importer-membership";
 import { withSubscribeSuccessSyncedParam } from "@/lib/utils/safe-redirect";
@@ -156,9 +157,8 @@ export async function createSignedInCatalogImporterCheckout({
   input: z.infer<typeof signedInCatalogImporterCheckoutInputSchema>;
   user: AuthenticatedUser;
 }) {
-  const importUrl = withSubscribeSuccessSyncedParam(
-    CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
-  );
+  const destination = getCatalogImporterMembershipPath(input.importId);
+  const importUrl = withSubscribeSuccessSyncedParam(destination);
   if (
     isLocalE2ECheckoutEnabled() &&
     !user.stripeCustomerId &&
@@ -186,9 +186,7 @@ export async function createSignedInCatalogImporterCheckout({
     )}`,
     db,
     metadata,
-    successPath: `/subscribe/success?redirect=${encodeURIComponent(
-      CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
-    )}`,
+    successPath: getCatalogImporterMembershipCheckPath(destination),
     user,
   });
 }

@@ -39,7 +39,6 @@ describe("DashboardImportTable", () => {
         disabled={false}
         onRowsSelectionChange={controller.setImportRowsIncluded}
         onRowSelectionChange={controller.setImportRowIncluded}
-        selectionLimit={100}
         selectedRowIds={
           new Set(
             controller.matchedRows
@@ -61,7 +60,7 @@ describe("DashboardImportTable", () => {
     expect(scrollableColumns).not.toBeNull();
     expect(
       within(pinnedColumns as HTMLElement).getByRole("checkbox", {
-        name: "Select up to 100 visible listings",
+        name: "Select visible listings",
       }),
     ).toBeVisible();
     expect(
@@ -128,7 +127,6 @@ describe("DashboardImportTable", () => {
         disabled={false}
         onRowsSelectionChange={controller.setImportRowsIncluded}
         onRowSelectionChange={controller.setImportRowIncluded}
-        selectionLimit={100}
         selectedRowIds={
           new Set(
             controller.matchedRows
@@ -174,14 +172,13 @@ describe("DashboardImportTable", () => {
         disabled={false}
         onRowsSelectionChange={controller.setImportRowsIncluded}
         onRowSelectionChange={controller.setImportRowIncluded}
-        selectionLimit={100}
         selectedRowIds={new Set()}
       />,
     );
 
     fireEvent.click(
       screen.getByRole("checkbox", {
-        name: "Select up to 100 visible listings",
+        name: "Select visible listings",
       }),
     );
 
@@ -205,7 +202,6 @@ describe("DashboardImportTable", () => {
         disabled={false}
         onRowsSelectionChange={controller.setImportRowsIncluded}
         onRowSelectionChange={onRowSelectionChange}
-        selectionLimit={100}
         selectedRowIds={new Set()}
       />,
     );
@@ -237,7 +233,6 @@ describe("DashboardImportTable", () => {
         disabled={false}
         onRowsSelectionChange={controller.setImportRowsIncluded}
         onRowSelectionChange={controller.setImportRowIncluded}
-        selectionLimit={100}
         selectedRowIds={
           new Set(
             controller.matchedRows
@@ -289,7 +284,6 @@ describe("DashboardImportTable", () => {
         disabled={false}
         onRowsSelectionChange={controller.setImportRowsIncluded}
         onRowSelectionChange={controller.setImportRowIncluded}
-        selectionLimit={100}
         selectedRowIds={new Set(rows.slice(0, 100).map((item) => item.id))}
       />,
     );
@@ -301,7 +295,7 @@ describe("DashboardImportTable", () => {
     ).toBeChecked();
     expect(
       screen.getByRole("checkbox", { name: "Include Listing 101" }),
-    ).toBeDisabled();
+    ).toBeEnabled();
 
     rerender(
       <DashboardImportTable
@@ -309,7 +303,6 @@ describe("DashboardImportTable", () => {
         disabled={false}
         onRowsSelectionChange={controller.setImportRowsIncluded}
         onRowSelectionChange={controller.setImportRowIncluded}
-        selectionLimit={100}
         selectedRowIds={new Set(rows.slice(0, 99).map((item) => item.id))}
       />,
     );
@@ -339,7 +332,6 @@ describe("DashboardImportTable", () => {
         disabled={false}
         onRowsSelectionChange={controller.setImportRowsIncluded}
         onRowSelectionChange={controller.setImportRowIncluded}
-        selectionLimit={100}
         selectedRowIds={
           new Set(
             controller.matchedRows

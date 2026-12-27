@@ -80,6 +80,103 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+async function loadPlayground() {
+  history.replaceState(null, "", "/playground");
+  vi.resetModules();
+  return import("@/app/catalog-importer/preview/events");
+}
+
+describe("anonymous Playground totals", () => {
+  it("sends each stage once per document from its own page", async () => {
+    const { trackPlaygroundStage } = await loadPlayground();
+    const stages = [
+      "playground_price_visible",
+      "playground_buyer_preview",
+      "playground_request_viewed",
+      "playground_pro_clicked",
+      "playground_handoff_failed",
+      "playground_link_ready",
+    ] as const;
+    trackPlaygroundStage("playground_link_ready");
+    expect(fetch).not.toHaveBeenCalled();
+    for (const stage of stages) {
+      if (stage === "playground_link_ready")
+        history.replaceState(
+          null,
+          "",
+          `/dashboard/imports?import_id=${projectId}&subscriptionSynced=1`,
+        );
+      trackPlaygroundStage(stage);
+      trackPlaygroundStage(stage);
+    }
+    expect(requests.map(readBody)).toEqual(stages.map((stage) => ({ stage })));
+    for (const init of requests)
+      expect(init).toMatchObject({
+        credentials: "omit",
+        mode: "same-origin",
+        referrerPolicy: "no-referrer",
+        redirect: "error",
+        keepalive: true,
+      });
+    await vi.waitFor(() => expect(collected).toHaveLength(stages.length));
+    expect(collected).toEqual(
+      stages.map((stage) => ({
+        api_key: key,
+        distinct_id: "playground",
+        event: "playground_step",
+        properties: {
+          stage,
+          $process_person_profile: false,
+          $geoip_disable: true,
+        },
+      })),
+    );
+    expect(JSON.stringify(vi.mocked(fetch).mock.calls)).not.toContain(
+      projectId,
+    );
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+    expect(posthog.init).not.toHaveBeenCalled();
+    expect(posthog.capture).not.toHaveBeenCalled();
+  });
+
+  it("skips private documents, shared links and unrelated pages", async () => {
+    const preview = await import("@/app/catalog-importer/preview/events");
+    const playground = await loadPlayground();
+    preview.trackPlaygroundStage("playground_price_visible");
+    for (const url of [
+      link,
+      "/playground#" + token,
+      "/playground/more",
+      path,
+      "/dashboard/imports",
+    ]) {
+      history.replaceState(null, "", url);
+      playground.trackPlaygroundStage("playground_buyer_preview");
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("rejects identifiers, content and unknown stages", async () => {
+    const { POST } = await import(
+      "@/app/catalog-importer/preview/events/route"
+    );
+    for (const extra of [
+      { preview_id: id },
+      { import_id: projectId },
+      { url: link },
+      { price: 12 },
+      { name: "private" },
+      { stage: "playground_ready" },
+      { stage: "playground_other" },
+    ]) {
+      const body = { stage: "playground_buyer_preview", ...extra };
+      expect((await POST(request(body))).status).toBe(400);
+    }
+    expect(collected).toHaveLength(0);
+  });
+});
+
 describe("shared Playground links", () => {
   it.each([
     link,
@@ -211,10 +308,11 @@ describe("shared Playground links", () => {
     "localStorage",
     "development",
     "blocked storage",
-  ])("withholds link events and attribution for %s", async (mode) => {
+  ])("withholds link events, totals and attribution for %s", async (mode) => {
     const { trackPreview } = await import(
       "@/app/catalog-importer/preview/events"
     );
+    const { trackPlaygroundStage } = await loadPlayground();
     if (mode === "query") history.replaceState(null, "", link);
     if (mode === "webdriver") vi.stubGlobal("navigator", { webdriver: true });
     if (mode === "DNT") vi.stubGlobal("navigator", { doNotTrack: "1" });
@@ -228,6 +326,8 @@ describe("shared Playground links", () => {
       vi.spyOn(Storage.prototype, "length", "get").mockImplementation(() => {
         throw new Error("blocked");
       });
+    trackPlaygroundStage("playground_price_visible");
+    if (mode !== "query") history.replaceState(null, "", path);
     trackPreview(id, "opened");
     trackPreview(id, "ready");
     expect(fetch).not.toHaveBeenCalled();
@@ -279,8 +379,11 @@ describe("shared Playground links", () => {
       ["dnt", "1"],
       ["sec-gpc", "1"],
       ["content-length", "99999"],
-    ] as const)
-      await POST(request(good, { [name]: value }));
+    ] as const) {
+      const headers = { [name]: value };
+      await POST(request(good, headers));
+      await POST(request({ stage: "playground_pro_clicked" }, headers));
+    }
     expect(collected).toHaveLength(0);
   });
 });
@@ -293,9 +396,7 @@ describe("confirmed Playground handoff", () => {
     const events = await import("@/app/catalog-importer/preview/events");
     events.trackPreview(id, "opened");
     events.trackPreview(id, "ready");
-    history.replaceState(null, "", "/playground");
-    vi.resetModules();
-    return import("@/app/catalog-importer/preview/events");
+    return loadPlayground();
   }
 
   it("links the same saved copy and confirmed project once, independently of checkout", async () => {

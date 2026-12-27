@@ -2,6 +2,7 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import { auth } from "@clerk/nextjs/server";
 import superjson from "superjson";
 import { db, hasEmbeddedReplica, replicaDb } from "@/server/db";
+import { refreshCatalogReplica } from "@/server/db/catalog-replica";
 import { getClerkUserData } from "@/server/clerk/sync-user";
 import { ZodError } from "zod";
 import {
@@ -346,3 +347,11 @@ const isAuthenticated = t.middleware(async (opts) => {
 });
 
 export const protectedProcedure = publicProcedure.use(isAuthenticated);
+
+export const catalogWriteProcedure = protectedProcedure.use(
+  async ({ next }) => {
+    const result = await next();
+    if (result.ok) void refreshCatalogReplica();
+    return result;
+  },
+);

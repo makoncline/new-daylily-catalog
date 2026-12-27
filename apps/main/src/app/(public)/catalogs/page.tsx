@@ -4,6 +4,7 @@ import { type Metadata } from "next";
 import { getPublicProfiles } from "@/server/db/public-seller-read-model";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/page-header";
+import { getPublicGardenName } from "@/lib/profile-content";
 import { getCanonicalBaseUrl } from "@/lib/utils/getBaseUrl";
 import { METADATA_CONFIG } from "@/config/constants";
 import {
@@ -50,7 +51,7 @@ export default async function CatalogsPage() {
         "@type": "ListItem",
         position: index + 1,
         url: `${baseUrl}/${catalog.slug ?? catalog.id}`,
-        name: catalog.title ?? "Unnamed Garden",
+        name: getPublicGardenName(catalog.title),
         ...(catalog.description && {
           description: catalog.description,
         }),

@@ -173,7 +173,7 @@ describe("catalog importer checkout", () => {
       await expect(
         importerCaller().createSignedInCheckout(checkoutInput()),
       ).resolves.toEqual({
-        url: "/dashboard/imports?subscriptionSynced=1",
+        url: `/dashboard/imports?import_id=${checkoutInput().importId}&subscriptionSynced=1`,
       });
       expect(stripeMocks.checkoutCreate).not.toHaveBeenCalled();
     },
@@ -405,8 +405,7 @@ describe("catalog importer checkout", () => {
             entry_source: CATALOG_IMPORTER_ENTRY_SOURCE,
           },
         },
-        success_url:
-          "https://daylilycatalog.test/subscribe/success?redirect=%2Fdashboard%2Fimports",
+        success_url: `https://daylilycatalog.test/subscribe/success?redirect=%2Fdashboard%2Fimports%3Fimport_id%3D${input.importId}`,
       }),
     );
   });
@@ -425,8 +424,7 @@ describe("catalog importer checkout", () => {
       expect.objectContaining({
         cancel_url:
           "https://daylilycatalog.test/playground?checkout=canceled&import_id=playground-123e4567-e89b-42d3-a456-426614174000",
-        success_url:
-          "https://daylilycatalog.test/subscribe/success?redirect=%2Fdashboard%2Fimports",
+        success_url: `https://daylilycatalog.test/subscribe/success?redirect=%2Fdashboard%2Fimports%3Fimport_id%3D${input.importId}`,
         metadata: {
           userId: "user-importer",
           billing_choice: "stripe_checkout_upsell",

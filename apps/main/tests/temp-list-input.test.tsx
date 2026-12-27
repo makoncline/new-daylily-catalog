@@ -16,7 +16,10 @@ import {
 import { updateTempReview } from "@/app/(public)/playground/_lib/temp-list-review-store";
 import { resetQueryClient } from "@/trpc/query-client";
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
 
 vi.mock("@/app/(public)/playground/_components/temp-list-preview", () => ({
   TempListPreview: ({ rows }: { rows: TempPreviewRow[] }) => (

@@ -21,6 +21,8 @@ export function CultivarHeroSection({
       <div className="grid gap-6 lg:col-span-6">
         <CultivarSummaryPanel
           summary={cultivarPage.summary}
+          cultivarId={cultivarPage.cultivar.id}
+          gardensCount={cultivarPage.offers.gardenCards.length}
           cultivarSegment={cultivarSegment}
         />
         <CultivarGallery

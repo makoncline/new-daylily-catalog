@@ -10,6 +10,7 @@ import {
   withResolvedDisplayAhsListing,
 } from "@/lib/utils/ahs-display";
 import { toCultivarRouteSegment } from "@/lib/utils/cultivar-utils";
+import { getPublicGardenName } from "@/lib/profile-content";
 import { publicDb } from "@/server/db";
 import { getCloudflareUrlForDaylilyS3Image } from "@/lib/utils/cloudflareLoader";
 import type { ImageAssetView } from "@/server/services/image-asset-read-model";
@@ -243,7 +244,7 @@ function getCultivarHeroImages(
           alt: `${listing.title} catalog image`,
           listingId: listing.id,
           sellerSlug: listing.userSlug,
-          sellerTitle: listing.sellerTitle,
+          sellerTitle: getPublicGardenName(listing.sellerTitle),
           source: "catalog" as const,
         };
       }),
@@ -311,8 +312,6 @@ function toGardenCards(args: {
       return;
     }
 
-    const sellerTitle = summary.title ?? summary.slug ?? "Unnamed Garden";
-
     if (!gardenCardsMap.has(listing.userId)) {
       gardenCardsMap.set(listing.userId, {
         createdAt: summary.createdAt,
@@ -323,7 +322,7 @@ function toGardenCards(args: {
         offers: [],
         profileImages: summary.images.slice(0, 1),
         slug: summary.slug ?? summary.id,
-        title: sellerTitle,
+        title: getPublicGardenName(summary.title),
         updatedAt: summary.updatedAt,
         userId: summary.id,
       });
@@ -408,7 +407,7 @@ function toGardenPhotos(args: {
           listingSlug: listing.slug,
           listingTitle: listing.title,
           sellerSlug: summary.slug ?? summary.id,
-          sellerTitle: summary.title ?? summary.slug ?? "Unnamed Garden",
+          sellerTitle: getPublicGardenName(summary.title),
           updatedAt: image.updatedAt,
         };
       });

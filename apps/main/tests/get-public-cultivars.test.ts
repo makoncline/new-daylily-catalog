@@ -152,7 +152,7 @@ describe("getPublicCultivarPage", () => {
         {
           id: "user-top",
           slug: "top-pro",
-          title: "Top Pro Garden",
+          title: null,
           description: "Top catalog",
           location: "Mississippi",
           hasActiveSubscription: true,
@@ -181,6 +181,10 @@ describe("getPublicCultivarPage", () => {
       summariesByUserId,
     });
 
+    expect(offers.offers.gardenCards[0]).toMatchObject({
+      slug: "top-pro",
+      title: "Daylily Catalog",
+    });
     expect(
       offers.offers.gardenCards[0]?.offers.map((offer) => offer.id),
     ).toEqual(["listing-top-a", "listing-top-b"]);
@@ -189,6 +193,8 @@ describe("getPublicCultivarPage", () => {
     );
     expect(photos.gardenPhotos[0]).toMatchObject({
       id: "img-top-c",
+      sellerTitle: "Daylily Catalog",
+      sellerSlug: "top-pro",
       listingSlug: "coffee-frenzy-display",
       url: "https://media.example/top-c/display-800.webp",
       imageAsset: {

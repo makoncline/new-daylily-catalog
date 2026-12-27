@@ -21,6 +21,7 @@ interface GeneratePublicProfilePageMetadataArgs {
 }
 
 interface RenderPublicProfilePageArgs {
+  live: boolean;
   requestedPage: number;
   userSlugOrId: string;
 }
@@ -114,6 +115,7 @@ const generatePublicProfilePageMetadata = async ({
 };
 
 const renderPublicProfilePage = async ({
+  live,
   requestedPage,
   userSlugOrId,
 }: RenderPublicProfilePageArgs) => {
@@ -153,17 +155,19 @@ const renderPublicProfilePage = async ({
           <ProfileContent
             initialProfile={profileForPage}
             currentPage={pageData.page}
+            forSaleCount={pageData.forSaleCount}
           />
 
           <CatalogSeoListings
+            live={live}
             canonicalUserSlug={canonicalUserSlug}
+            gardenTitle={profile.title}
             listings={pageData.items}
             profileLists={profileForPage.lists}
             page={pageData.page}
             totalPages={pageData.totalPages}
             totalCount={pageData.totalCount}
             forSaleCount={pageData.forSaleCount}
-            showListSummaries={requestedPage === 1}
           />
         </div>
       </MainContent>

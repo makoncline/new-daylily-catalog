@@ -1,11 +1,60 @@
 import { normalizeCultivarName } from "@/lib/utils/cultivar-utils";
-import type { CatalogImportPreparedListing } from "@/lib/catalog-importer";
+import {
+  prepareCatalogImportListing,
+  type CatalogImportPreparedListing,
+  type CatalogImportRow,
+} from "@/lib/catalog-importer";
 
 export type CatalogImportComparableListing = CatalogImportPreparedListing;
 
 export interface CatalogImportExistingListing
   extends CatalogImportComparableListing {
   id: string;
+}
+
+export interface PendingImportRow {
+  rowId: string;
+  expectedListingId?: string;
+}
+
+export function getSavedImportRowIds(
+  pending: PendingImportRow[],
+  listings: (CatalogImportExistingListing & { sourceRowId: string | null })[],
+  list: { listings: { id: string }[] } | null,
+  rows: CatalogImportRow[] | null,
+) {
+  const members = list && new Set(list.listings.map(({ id }) => id));
+  const bySource = new Map(listings.map((row) => [row.sourceRowId, row.id]));
+  const savedIds = new Set(listings.map(({ id }) => id));
+  const byId = new Map(rows?.map((row) => [row.id, row]));
+  const byName = new Map<string | null, CatalogImportExistingListing[]>();
+  for (const listing of listings) {
+    if (members && !members.has(listing.id)) continue;
+    const name = normalizeCultivarName(listing.title);
+    const group = byName.get(name) ?? [];
+    group.push(listing);
+    byName.set(name, group);
+  }
+  const saved = new Set<string>();
+  for (const { rowId, expectedListingId } of pending) {
+    const id = expectedListingId ?? bySource.get(rowId);
+    if (id) {
+      if (savedIds.has(id) && (!members || members.has(id))) saved.add(rowId);
+      continue;
+    }
+    // A concurrent exact match can be reused without an import key.
+    const row = byId.get(rowId);
+    if (!row || row.duplicateAccepted) continue;
+    const incoming = prepareCatalogImportListing(row);
+    const candidates = byName.get(normalizeCultivarName(incoming.title));
+    if (
+      candidates &&
+      getCatalogImportExistingListingMatch(incoming, candidates).kind ===
+        "exact"
+    )
+      saved.add(rowId);
+  }
+  return saved;
 }
 
 export type CatalogImportExistingListingMatch =

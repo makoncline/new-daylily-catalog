@@ -213,7 +213,9 @@ test("a delayed name sync cannot restore a remotely cleared price", async ({
       ).toBeVisible();
       await editListingDialog.clickSaveChanges();
       await expect(
-        page.getByText(/Load the latest version before saving/),
+        page
+          .locator("[data-sonner-toast]")
+          .filter({ hasText: "Load the latest version before saving" }),
       ).toBeVisible();
       await expect(price).toHaveValue("25");
       await expect(editListingDialog.descriptionInput).toHaveValue(

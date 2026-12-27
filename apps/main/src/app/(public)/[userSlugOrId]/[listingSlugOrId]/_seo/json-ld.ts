@@ -1,12 +1,11 @@
+import { getPublicGardenName } from "@/lib/profile-content";
 import {
   createBreadcrumbListSchema,
   createUserProfileBreadcrumbs,
 } from "@/lib/utils/breadcrumbs";
 import type { getPublicListingDetail } from "@/server/db/public-listing-read-model";
 
-type PublicListingPageData = Awaited<
-  ReturnType<typeof getPublicListingDetail>
->;
+type PublicListingPageData = Awaited<ReturnType<typeof getPublicListingDetail>>;
 
 interface CreateListingJsonLdArgs {
   baseUrl: string;
@@ -25,7 +24,7 @@ export function createListingJsonLd({
   listing,
   listingUrl,
 }: CreateListingJsonLdArgs) {
-  const sellerName = listing.sellerTitle ?? "Daylily Catalog";
+  const sellerName = getPublicGardenName(listing.sellerTitle);
   const breadcrumbs = createBreadcrumbListSchema(baseUrl, [
     ...createUserProfileBreadcrumbs(
       baseUrl,

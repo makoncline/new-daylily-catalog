@@ -10,7 +10,21 @@ import { createSpreadsheetCsv } from "@/lib/catalog-importer";
 export const MAX_CATALOG_IMPORT_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_CATALOG_IMPORT_ROWS_PER_SHEET = 5_000;
 
-function parseCsv(text: string, strict: boolean): SpreadsheetCell[][] {
+const csvRecovery =
+  "Open the original spreadsheet. Save it as XLSX or export it as CSV again. Then upload the new file.";
+
+export function parseCatalogDelimitedText(
+  text: string,
+  separator: "," | "\t",
+): SpreadsheetCell[][] {
+  function quoteError(problem: string) {
+    return new Error(
+      separator === "\t"
+        ? "Check the quotes in the pasted cells. Copy the original cells again or upload the spreadsheet."
+        : "This CSV has " + problem + " quote. " + csvRecovery,
+    );
+  }
+
   const rows: SpreadsheetCell[][] = [];
   let row: SpreadsheetCell[] = [];
   let cell = "";
@@ -20,16 +34,26 @@ function parseCsv(text: string, strict: boolean): SpreadsheetCell[][] {
     const character = text[index] ?? "";
 
     if (character === '"') {
-      if (inQuotes && text[index + 1] === '"') {
+      const next = text[index + 1];
+      const endsCell =
+        next === undefined ||
+        next === separator ||
+        next === "\r" ||
+        next === "\n";
+      if (inQuotes && next === '"') {
         cell += '"';
         index += 1;
+      } else if (inQuotes && endsCell) {
+        inQuotes = false;
+      } else if (!inQuotes && cell === "") {
+        inQuotes = true;
       } else {
-        inQuotes = !inQuotes;
+        throw quoteError("a misplaced");
       }
       continue;
     }
 
-    if (!inQuotes && character === ",") {
+    if (!inQuotes && character === separator) {
       row.push(cell);
       cell = "";
       continue;
@@ -50,17 +74,15 @@ function parseCsv(text: string, strict: boolean): SpreadsheetCell[][] {
     cell += character;
   }
 
-  if (strict && inQuotes) {
-    throw new Error(
-      "This CSV has an unclosed quote. Close the quoted cell in your spreadsheet and upload the file again.",
-    );
+  if (inQuotes) {
+    throw quoteError("an unclosed");
   }
   if (cell.length > 0 || row.length > 0) {
     row.push(cell);
     rows.push(row);
   }
 
-  return rows;
+  return trimEmptyTrailingRows(rows);
 }
 
 function trimEmptyTrailingRows(rows: SpreadsheetCell[][]) {
@@ -87,10 +109,7 @@ function assertSheetSize(sheet: SpreadsheetSheet, rowCount: number) {
 
 export async function parseCatalogImportFile(
   file: File,
-  {
-    strictCsv = false,
-    countRows = (sheet: SpreadsheetSheet) => sheet.rows.length,
-  } = {},
+  { countRows = (sheet: SpreadsheetSheet) => sheet.rows.length } = {},
 ): Promise<ParsedSpreadsheet> {
   if (file.size > MAX_CATALOG_IMPORT_FILE_BYTES) {
     throw new Error("Choose a spreadsheet smaller than 10 MB.");
@@ -103,7 +122,7 @@ export async function parseCatalogImportFile(
     sheets = [
       {
         name: "CSV",
-        rows: trimEmptyTrailingRows(parseCsv(await file.text(), strictCsv)),
+        rows: parseCatalogDelimitedText(await file.text(), ","),
       },
     ];
   } else if (extension === "xlsx") {

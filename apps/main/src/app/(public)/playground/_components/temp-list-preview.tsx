@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useRef } from "react";
+import { useCallback, useMemo, useState, useRef } from "react";
 import {
   Download,
   Pencil,
@@ -68,7 +68,7 @@ import {
 } from "./temp-list-columns";
 import { downloadTempListSpreadsheet } from "../_lib/temp-list-downloads";
 import {
-  getTempDescription,
+  getTempMeasurements,
   type TempListing,
   type TempPreviewRow,
 } from "../_lib/temp-list";
@@ -82,26 +82,28 @@ export function TempListPreview({
   busy,
   storageError,
   loadError,
-  pendingReviewCount = 0,
+  review,
   waitingForMatches,
   onEdit,
   onUpdate,
   onRemove,
   onAddToList,
   onReset,
+  onAnotherSheet,
 }: {
   rows: TempPreviewRow[];
   showCards: boolean;
   busy: boolean;
   storageError: string | null;
   loadError?: string;
-  pendingReviewCount?: number;
+  review?: React.ComponentProps<typeof PlaygroundImport>["review"];
   waitingForMatches?: boolean;
   onEdit: (listing: TempListing) => void;
   onUpdate: (listing: TempListing) => boolean;
   onRemove: (ids: string[]) => boolean;
   onAddToList: (ids: string[], title: string) => boolean;
   onReset: () => void;
+  onAnotherSheet?: () => void;
 }) {
   const listNames = JSON.stringify(
     [...new Set(rows.flatMap((row) => row.listing.lists ?? []))].sort(),
@@ -111,9 +113,15 @@ export function TempListPreview({
     () => JSON.parse(listNames) as string[],
     [listNames],
   );
+  const [priceErrors, setPriceErrors] = useState(0);
+  const priceErrorRef = useCallback((node: HTMLSpanElement | null) => {
+    if (!node) return;
+    setPriceErrors((count) => count + 1);
+    return () => setPriceErrors((count) => count - 1);
+  }, []);
   const fields = useMemo(
-    () => getTempListColumns(onUpdate, lists),
-    [onUpdate, lists],
+    () => getTempListColumns(onUpdate, lists, priceErrorRef),
+    [onUpdate, lists, priceErrorRef],
   );
   const columns = useMemo(
     () => [
@@ -141,10 +149,7 @@ export function TempListPreview({
   >("temp-catalog-view", null);
   const view =
     preferredView ?? (isMobile || showCards ? "listings" : "spreadsheet");
-  const [filtersPreference, setFiltersPreference] = useState<boolean | null>(
-    null,
-  );
-  const filtersOpen = filtersPreference ?? (!isMobile && rows.length > 5);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [mode, setMode] = useLocalStorage<PublicCatalogSearchMode>(
     "temp-list-search-mode",
     "basic",
@@ -197,6 +202,7 @@ export function TempListPreview({
     ({ listing, match }) => listing.cultivarReferenceId && !match,
   );
 
+  const canEditPrice = !busy || (waitingForMatches && !storageError);
   const printDisabled = !filtered.length || busy || missingDetails;
   const printing = previewRows === filtered;
 
@@ -218,6 +224,15 @@ export function TempListPreview({
     }
   }
 
+  const offer = (
+    <PlaygroundImport
+      rows={rows}
+      disabled={busy || !!storageError || !!loadError || !!waitingForMatches}
+      hasPriceError={priceErrors > 0}
+      review={review}
+    />
+  );
+
   const filters = (
     <PublicCatalogSearchAdvancedPanel
       advancedSectionsColumns={3}
@@ -230,7 +245,7 @@ export function TempListPreview({
       mode={mode}
       onModeChange={setMode}
       collapsed={false}
-      onCollapsedChange={(collapsed) => setFiltersPreference(!collapsed)}
+      onCollapsedChange={(collapsed) => setFiltersOpen(!collapsed)}
       showCultivarFacets
       toolbarFilterIds={["price", "hasPhoto", "lists"]}
     />
@@ -253,6 +268,16 @@ export function TempListPreview({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {onAnotherSheet && (
+            <Button
+              variant="outline"
+              disabled={busy}
+              className="max-sm:h-11"
+              onClick={onAnotherSheet}
+            >
+              Add another sheet
+            </Button>
+          )}
           <Button
             className="max-sm:h-11"
             variant="outline"
@@ -320,11 +345,7 @@ export function TempListPreview({
           This spreadsheet includes your private notes.
         </p>
       ) : null}
-      <PlaygroundImport
-        rows={rows}
-        disabled={busy || !!storageError || !!loadError || !!waitingForMatches}
-        pendingReviewCount={pendingReviewCount}
-      />
+      {rows.length > 1 && offer}
       {selected.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
           <DropdownMenu>
@@ -467,7 +488,7 @@ export function TempListPreview({
                 variant={filtersOpen ? "secondary" : "ghost"}
                 aria-expanded={filtersOpen}
                 aria-controls="playground-filters"
-                onClick={() => setFiltersPreference(!filtersOpen)}
+                onClick={() => setFiltersOpen(!filtersOpen)}
               >
                 <SlidersHorizontal aria-hidden="true" />
                 <span>
@@ -517,9 +538,13 @@ export function TempListPreview({
           </Empty>
         ) : null}
         <TabsContent value="listings" className="mt-4">
-          <CatalogListingGrid className="gap-4 xl:grid-cols-4">
+          <CatalogListingGrid
+            desktopColumns={2}
+            className="gap-4 sm:grid-cols-1 md:grid-cols-2 xl:grid-cols-3"
+          >
             {visible.map(({ listing, match }) => {
               const image = getCultivarImage(match);
+              const measurements = getTempMeasurements(match);
               return (
                 <CatalogListingCard.Root
                   key={listing.id}
@@ -540,8 +565,8 @@ export function TempListPreview({
                   <CatalogListingCard.Content
                     className={
                       image
-                        ? "min-w-0 gap-1 max-sm:p-0"
-                        : "col-span-2 min-w-0 gap-1 max-sm:p-0"
+                        ? "min-w-0 gap-1 p-0"
+                        : "col-span-2 min-w-0 gap-1 p-0"
                     }
                   >
                     <CatalogListingCard.Title title={listing.name} />
@@ -552,23 +577,29 @@ export function TempListPreview({
                           ? "Details unavailable"
                           : "No cultivar link"}
                     </p>
+                    {measurements && (
+                      <p className="text-muted-foreground text-sm">
+                        {measurements}
+                      </p>
+                    )}
                     <CatalogListingCard.Description
                       lines={2}
-                      text={getTempDescription(listing, match)}
+                      text={listing.description}
                     />
                   </CatalogListingCard.Content>
                   <CatalogListingCard.Footer
                     className={
                       image
-                        ? "gap-2 max-sm:col-start-2 max-sm:mt-2 max-sm:p-0"
-                        : "col-span-2 gap-2 max-sm:mt-2 max-sm:p-0"
+                        ? "col-start-2 mt-2 gap-2 p-0"
+                        : "col-span-2 mt-2 gap-2 p-0"
                     }
                   >
                     <div className="relative z-20">
                       <CatalogInlineField
                         {...getTempInlineFieldProps(listing, "price", onUpdate)}
+                        priceErrorRef={priceErrorRef}
                         emptyLabel="Add price"
-                        disabled={busy}
+                        disabled={!canEditPrice}
                         className="bg-muted rounded-lg text-center font-medium"
                       />
                     </div>
@@ -597,6 +628,7 @@ export function TempListPreview({
           </TabsContent>
         ) : null}
       </Tabs>
+      {rows.length === 1 && offer}
       {view !== "spreadsheet" && visible.length < filtered.length ? (
         <Button
           variant="outline"

@@ -54,6 +54,7 @@ export function catalogCapacityMessage(remaining: number) {
 
 export const tempListingSchema = z.object({
   id: z.string(),
+  fromExample: z.literal(true).optional(),
   name: listingFormSchema.shape.title.unwrap(),
   price: listingFormSchema.shape.price.unwrap().unwrap().nullable(),
   description: listingFormSchema.shape.description.unwrap().unwrap(),
@@ -241,6 +242,7 @@ async function requestMatchBatches({
       names: names.slice(offset, end),
       cultivarReferenceIds: cultivarReferenceIds.slice(offset, end),
       includeCandidates,
+      retryTransientFailure: includeCandidates,
       signal,
     });
     if (chunk.length !== end - offset) {
@@ -299,19 +301,13 @@ export async function matchTempListings(
   }));
 }
 
-export function getTempDescription(
-  listing: TempListing,
-  match: CultivarMatchCandidate | null,
-) {
-  return (
-    listing.description ||
-    [
-      match?.bloomSizeIn ? `${match.bloomSizeIn}″ bloom` : null,
-      match?.scapeHeightIn ? `${match.scapeHeightIn}″ tall` : null,
-    ]
-      .filter(Boolean)
-      .join(" · ")
-  );
+export function getTempMeasurements(match: CultivarMatchCandidate | null) {
+  return [
+    match?.bloomSizeIn ? `${match.bloomSizeIn}″ bloom` : null,
+    match?.scapeHeightIn ? `${match.scapeHeightIn}″ tall` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function toTempPreviewRow(

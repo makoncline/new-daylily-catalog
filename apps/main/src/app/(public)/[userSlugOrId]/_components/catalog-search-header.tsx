@@ -2,6 +2,7 @@
 
 import { FloatingCartButton } from "@/components/floating-cart-button";
 import { H1, P } from "@/components/typography";
+import { getPublicGardenName } from "@/lib/profile-content";
 
 interface CatalogSearchHeaderProps {
   profile: {
@@ -11,7 +12,7 @@ interface CatalogSearchHeaderProps {
 }
 
 export function CatalogSearchHeader({ profile }: CatalogSearchHeaderProps) {
-  const gardenName = profile.title ?? "Unnamed Garden";
+  const gardenName = getPublicGardenName(profile.title);
 
   return (
     <div id="profile" className="space-y-3">

@@ -1,4 +1,5 @@
 import { reportError } from "@/lib/error-utils";
+import { getPublicGardenName } from "@/lib/profile-content";
 import type { RouterOutputs } from "@/trpc/react";
 import { type generateProfileMetadata } from "./metadata";
 import { getOptimizedMetaImageUrl } from "@/lib/utils/cloudflareLoader";
@@ -27,7 +28,7 @@ async function createProfilePageJsonLd(
     // The main entity (Person or Organization) that the profile is about
     const mainEntity = {
       "@type": "Organization",
-      name: metadata.title,
+      name: getPublicGardenName(profile.title),
       description: metadata.description,
       image: metadata.imageUrl,
       url: metadata.pageUrl,
@@ -115,7 +116,7 @@ async function createProfilePageJsonLd(
     const profileSchema: Record<string, unknown> = {
       "@context": "https://schema.org",
       "@type": "ProfilePage",
-      name: `${metadata.title} | Daylily Catalog`,
+      name: metadata.title,
       description: metadata.description,
       url: metadata.pageUrl,
       image: metadata.imageUrl,
@@ -140,13 +141,13 @@ async function createProfilePageJsonLd(
     return {
       "@context": "https://schema.org",
       "@type": "ProfilePage",
-      name: metadata.title || "Daylily Catalog",
+      name: metadata.title || getPublicGardenName(profile.title),
       description:
         metadata.description || "Browse our collection of beautiful daylilies.",
       url: metadata.pageUrl,
       mainEntity: {
         "@type": "Organization",
-        name: metadata.title || "Daylily Catalog",
+        name: getPublicGardenName(profile.title),
       },
     };
   }

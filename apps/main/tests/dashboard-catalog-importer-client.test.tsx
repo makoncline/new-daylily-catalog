@@ -7,6 +7,14 @@ const mocks = vi.hoisted(() => ({
   usePro: vi.fn(),
 }));
 
+vi.mock("@/app/dashboard/_components/dashboard-db-provider", () => ({
+  useDashboardDb: () => ({ userId: "member-1" }),
+}));
+vi.mock("@clerk/nextjs", () => ({
+  useAuth: () => ({ userId: "clerk-1" }),
+  SignOutButton: ({ children }: { children: React.ReactNode }) => children,
+}));
+
 vi.mock("@/lib/catalog-importer-draft", () => ({
   readCatalogImporterDraft: mocks.readDraft,
 }));
@@ -30,6 +38,56 @@ vi.mock(
 );
 
 describe("DashboardCatalogImporterClient", () => {
+  it.each([true, false])(
+    "hides another member's draft before review or checkout (Pro %s)",
+    async (isPro) => {
+      mocks.readDraft.mockResolvedValue({
+        projectId: "playground-saved",
+        importOwnerId: "member-2",
+      });
+      mocks.usePro.mockReturnValue({ isPro, isLoading: false });
+      render(
+        <DashboardCatalogImporterClient expectedImportId="playground-saved" />,
+      );
+      expect(
+        await screen.findByRole("button", { name: "Switch accounts" }),
+      ).toBeVisible();
+      expect(screen.queryByText("Pro import gate")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Catalog import workflow"),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    null,
+    { projectId: "unrelated", mapping: { title: 0, privateNote: 0 } },
+  ])(
+    "keeps a missing or different draft out of the paid return",
+    async (draft) => {
+      mocks.readDraft.mockResolvedValue(draft);
+      mocks.usePro.mockReturnValue({ isPro: true, isLoading: false });
+      render(
+        <DashboardCatalogImporterClient expectedImportId="playground-first" />,
+      );
+      const back = await screen.findByRole("link", { name: "Open Playground" });
+      expect(back).toHaveAttribute("href", "/playground");
+      expect(back.closest(".ph-no-capture.sentry-block")).not.toBeNull();
+      expect(
+        screen.getByText(
+          draft
+            ? "This browser has a different draft"
+            : "Find your Playground list",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByText("Review columns")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Catalog import workflow"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Pro import gate")).not.toBeInTheDocument();
+    },
+  );
+
   it.each([true, false])(
     "checks a duplicate name and private note mapping before loading the dashboard workflow (Pro %s)",
     async (isPro) => {

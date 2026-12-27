@@ -1,7 +1,8 @@
 "use client";
 
-import Link from "next/link";
+import { SellerIntentLink } from "@/components/seller-intent-link";
 import { UserCard } from "@/components/user-card";
+import { getPublicGardenName } from "@/lib/profile-content";
 import { type RouterOutputs } from "@/trpc/react";
 import type { PublicProfile } from "@/types/public-types";
 import { useDataTable } from "@/hooks/use-data-table";
@@ -16,12 +17,11 @@ import {
   DataTableLayoutSkeleton,
 } from "@/components/data-table/data-table-layout";
 import { Button } from "@/components/ui/button";
-import { capturePosthogEvent } from "@/lib/analytics/posthog";
 
 const columns: ColumnDef<PublicProfile>[] = [
   {
     id: "name",
-    accessorFn: (row) => row.title ?? "Unnamed Garden",
+    accessorFn: (row) => getPublicGardenName(row.title),
   },
   {
     id: "description",
@@ -44,17 +44,6 @@ export function CatalogsPageClient({
     storageKey: "catalogs-table",
   });
 
-  const handleSellerIntentClick = () => {
-    capturePosthogEvent("seller_cta_clicked", {
-      entry_surface: "catalogs_page_cta",
-      source_page_type: "catalogs",
-      source_path: "/catalogs",
-      cta_id: "catalogs-create-catalog",
-      cta_label: "Create your catalog",
-      target_path: "/start-membership",
-    });
-  };
-
   if (catalogs.length === 0) {
     return (
       <EmptyState
@@ -74,9 +63,15 @@ export function CatalogsPageClient({
           ready.
         </p>
         <Button asChild size="sm">
-          <Link href="/start-membership" onClick={handleSellerIntentClick}>
+          <SellerIntentLink
+            entrySurface="catalogs_page_cta"
+            sourcePageType="catalogs"
+            sourcePath="/catalogs"
+            ctaId="catalogs-create-catalog"
+            ctaLabel="Create your catalog"
+          >
             Create your catalog
-          </Link>
+          </SellerIntentLink>
         </Button>
       </div>
 

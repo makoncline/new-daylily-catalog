@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCatalogImporterSession } from "@/hooks/use-catalog-importer-session";
 import { useDashboardDb } from "@/app/dashboard/_components/dashboard-db-provider";
 
@@ -8,13 +8,24 @@ import {
   getCatalogImportRowDisposition,
   prepareCatalogImportListing,
 } from "@/lib/catalog-importer";
-import { type CatalogImporterDraft } from "@/lib/catalog-importer-draft";
-import { getCatalogImportExistingListingMatch } from "@/lib/catalog-import-existing-listings";
+import {
+  getVerifiedImportProgress,
+  type CatalogImporterDraft,
+} from "@/lib/catalog-importer-draft";
+import { getDistinctOffers } from "@/lib/catalog-import-duplicates";
+import {
+  getSavedImportRowIds,
+  getCatalogImportExistingListingMatch,
+  type PendingImportRow,
+} from "@/lib/catalog-import-existing-listings";
 import { capturePosthogEvent } from "@/lib/analytics/posthog";
 import { api } from "@/trpc/react";
 
 import { STATUS } from "@/config/constants";
 import { IMPORT_BATCH_SIZE } from "./dashboard-import-config";
+
+const interruptedImportMessage =
+  "Your import is still saved. Try creating the listings again.";
 
 function getImportErrorMessage(error: unknown) {
   if (
@@ -22,13 +33,16 @@ function getImportErrorMessage(error: unknown) {
     (error.message.includes("Upgrade to Pro") ||
       error.message.includes("Cultivar reference not found") ||
       error.message.includes("Review the existing listing") ||
+      error.message.includes("A listing changed after review") ||
+      error.message.startsWith("Your garden name changed.") ||
+      error.message.startsWith("Your account changed.") ||
       error.message.includes("This import already has a named list") ||
       error.message.includes("Request ID was already used"))
   ) {
     return error.message;
   }
 
-  return "Your import is still saved. Try creating the listings again.";
+  return interruptedImportMessage;
 }
 
 export function useDashboardCatalogImport(
@@ -37,7 +51,9 @@ export function useDashboardCatalogImport(
   const { refreshDashboardCatalog, userId } = useDashboardDb();
   const {
     session,
+    sessionRef,
     commitSession,
+    prepareKeptDuplicates,
     storageWarning,
     resetSession,
     getSourceCellsForRow,
@@ -47,8 +63,16 @@ export function useDashboardCatalogImport(
   const setListTitle = (value: string) => {
     if (busy.current || listId) return;
     void commitSession({ importListTitle: value });
-    setSelectedRowIds(null);
-    if (Boolean(value.trim()) !== hasList) setImportedRowIds(new Set());
+    const willHaveList = value.trim().length > 0;
+    if (willHaveList === hasList) return;
+    setImportedRowIds(new Set());
+    if (!willHaveList) {
+      setSelectedRowIds(
+        (current) =>
+          current &&
+          new Set([...current].filter((id) => !existingMatches.has(id))),
+      );
+    }
   };
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [selectedRowIds, setSelectedRowIds] = useState<Set<string> | null>(
@@ -59,11 +83,23 @@ export function useDashboardCatalogImport(
     () => new Set<string>(),
   );
   const busy = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const [progress, setProgress] = useState<{
+    saved: number;
+    total: number;
+  } | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const refreshing = useRef(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshWarning, setRefreshWarning] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const pendingCheck = useRef<PendingImportRow[] | null>(null);
   const [batchResult, setBatchResult] = useState<{
     alreadyExistedCount: number;
     createdCount: number;
@@ -79,6 +115,12 @@ export function useDashboardCatalogImport(
   const importRows = api.dashboardV2.listing.importRows.useMutation();
   const wrongOwner =
     !!session.importOwnerId && session.importOwnerId !== userId;
+  const profile = api.dashboardV2.userProfile.get.useQuery(undefined, {
+    enabled: !wrongOwner && !!session.matchedRows,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
   const status = api.dashboardV2.listing.importStatus.useQuery(
     { projectId: session.projectId },
     {
@@ -115,10 +157,6 @@ export function useDashboardCatalogImport(
   }
   const checkFailure = getCheckFailure();
   const checkFailed = checkFailure !== null;
-  const retryCheck = () => {
-    if (wrongOwner) window.location.reload();
-    else void status.refetch();
-  };
 
   const listingRows = useMemo(
     () =>
@@ -170,6 +208,9 @@ export function useDashboardCatalogImport(
       return match.kind === "none" ? [] : [{ comparable, match, row }];
     });
   }, [eligibleRows, status.data]);
+  const possibleCount = existingMatchRows.filter(
+    ({ match }) => match.kind === "possible",
+  ).length;
   const existingMatches = useMemo(
     () => new Map(existingMatchRows.map(({ match, row }) => [row.id, match])),
     [existingMatchRows],
@@ -203,16 +244,81 @@ export function useDashboardCatalogImport(
     () => new Set(readyRows.map((row) => row.id)),
     [readyRows],
   );
+  const reviewIds = useMemo(
+    () => new Set(session.importReviewRowIds),
+    [session.importReviewRowIds],
+  );
+  const uncheckedIds = useMemo(
+    () => new Set(session.importUncheckedRowIds),
+    [session.importUncheckedRowIds],
+  );
   const defaultSelectedRowIds = useMemo(
     () =>
       new Set(
         readyRows
           .slice(0, IMPORT_BATCH_SIZE)
+          .filter((row) => !reviewIds.has(row.id) && !uncheckedIds.has(row.id))
           .map((currentRow) => currentRow.id),
       ),
-    [readyRows],
+    [readyRows, reviewIds, uncheckedIds],
   );
   const effectiveSelectedRowIds = selectedRowIds ?? defaultSelectedRowIds;
+  const offerPairs = useMemo(
+    () =>
+      session.parsedSpreadsheet?.source === "playground" &&
+      issueRows.length &&
+      readyRowIds.size
+        ? getDistinctOffers(listingRows, readyRowIds, existingMatches)
+        : [],
+    [
+      session.parsedSpreadsheet,
+      issueRows,
+      readyRowIds,
+      listingRows,
+      existingMatches,
+    ],
+  );
+  const pairedIds = new Set(offerPairs.map((pair) => pair.secondId));
+  const keepBoth = async (pair: (typeof offerPairs)[number]) => {
+    if (busy.current || storageWarning || !offerPairs.includes(pair)) return;
+    const ids = [pair.firstId, pair.secondId];
+    const update = prepareKeptDuplicates(ids);
+    if (!update) return;
+    setSelectedRowIds((current) => {
+      const next = new Set(current ?? defaultSelectedRowIds);
+      for (const id of ids) {
+        if (!uncheckedIds.has(id) && !reviewIds.has(id)) next.add(id);
+      }
+      return next;
+    });
+    if (await commitSession(update))
+      setLiveAnnouncement(`Kept both offers for ${pair.title}.`);
+  };
+  const additionalRows = readyRows.filter(
+    ({ id }) =>
+      !effectiveSelectedRowIds.has(id) &&
+      !reviewIds.has(id) &&
+      !uncheckedIds.has(id),
+  );
+  const selectRemaining = () => {
+    if (busy.current) return;
+    setSelectedRowIds(
+      new Set([
+        ...effectiveSelectedRowIds,
+        ...additionalRows.map(({ id }) => id),
+      ]),
+    );
+  };
+  const resetSelection = () => {
+    if (!busy.current) setSelectedRowIds(null);
+  };
+  const uncheckedMatch = readyRows.find(
+    (row) => reviewIds.has(row.id) && !effectiveSelectedRowIds.has(row.id),
+  );
+  const reviewWarning =
+    !isImporting && uncheckedMatch
+      ? `${importError?.startsWith("A listing changed after review.") ? "" : `Check ${uncheckedMatch.title}. `}Select each changed listing individually to include it. New listings go public immediately.`
+      : null;
   const selectedReadyRows = useMemo(
     () => readyRows.filter((row) => effectiveSelectedRowIds.has(row.id)),
     [effectiveSelectedRowIds, readyRows],
@@ -230,27 +336,44 @@ export function useDashboardCatalogImport(
   const builderExcludedCount = builderExcludedRows.length;
 
   const setRowsSelected = useCallback(
-    (rowIds: string[], selected: boolean) => {
+    (rowIds: string[], selected: boolean, individual = false) => {
       if (busy.current) return;
-      setSelectedRowIds((current) => {
-        const next = new Set(current ?? defaultSelectedRowIds);
-        for (const rowId of rowIds) {
-          if (
-            selected &&
-            readyRowIds.has(rowId) &&
-            next.size < IMPORT_BATCH_SIZE
-          )
-            next.add(rowId);
-          else if (!selected) next.delete(rowId);
+      const next = new Set(effectiveSelectedRowIds);
+      const unchecked = new Set(uncheckedIds);
+      for (const rowId of rowIds) {
+        if (!readyRowIds.has(rowId)) continue;
+        if (selected) {
+          if (!individual && reviewIds.has(rowId)) continue;
+          unchecked.delete(rowId);
+          next.add(rowId);
+        } else {
+          next.delete(rowId);
+          unchecked.add(rowId);
         }
-        return next;
+      }
+      setSelectedRowIds(next);
+      void commitSession({
+        importUncheckedRowIds: unchecked.size ? [...unchecked] : undefined,
       });
     },
-    [defaultSelectedRowIds, readyRowIds],
+    [
+      commitSession,
+      effectiveSelectedRowIds,
+      readyRowIds,
+      reviewIds,
+      uncheckedIds,
+    ],
   );
 
-  const setRowSelected = (rowId: string, selected: boolean) =>
-    setRowsSelected([rowId], selected);
+  const setRowSelected = (rowId: string, selected: boolean) => {
+    if (
+      selected &&
+      reviewIds.has(rowId) &&
+      importError?.startsWith("A listing changed after review.")
+    )
+      setImportError(null);
+    setRowsSelected([rowId], selected, true);
+  };
 
   const startOver = async () => {
     if (busy.current) return;
@@ -259,6 +382,7 @@ export function useDashboardCatalogImport(
     busy.current = false;
     if (!cleared) return;
     setLiveAnnouncement("Local progress cleared.");
+    pendingCheck.current = null;
     setRefreshWarning(false);
     setSelectedRowIds(null);
     setImportedRowIds(new Set());
@@ -288,23 +412,85 @@ export function useDashboardCatalogImport(
     }
   };
 
+  const checkSavedImport = async () => {
+    const pending = pendingCheck.current;
+    const latest = await status.refetch();
+    if (
+      !pending ||
+      pending !== pendingCheck.current ||
+      !latest?.isSuccess ||
+      latest.isFetching ||
+      latest.isPaused ||
+      latest.data.userId !== userId
+    )
+      return false;
+    const { list, listDeleted, listings } = latest.data;
+    if (
+      listDeleted ||
+      (session.importListId && list?.id !== session.importListId) ||
+      (hasList && list?.title !== listTitle.trim())
+    )
+      return false;
+
+    pendingCheck.current = null;
+    const saved = getSavedImportRowIds(
+      pending,
+      listings,
+      hasList ? list : null,
+      session.matchedRows,
+    );
+    const progress = getVerifiedImportProgress(
+      sessionRef.current.importPendingRows,
+      saved,
+      list?.id,
+    );
+    if (progress) await commitSession(progress);
+    return saved.size === pending.length;
+  };
+
+  const retryCheck = async () => {
+    if (wrongOwner) return window.location.reload();
+    if (await checkSavedImport()) {
+      setImportError(null);
+      setSelectedRowIds(null);
+      if (!batchResult || refreshWarning) await retryRefresh();
+    }
+  };
+
+  const selectionHasNewListings = selectedReadyRows.some(
+    (row) => !existingMatches.has(row.id),
+  );
+  const publicName =
+    !profile.isFetching &&
+    !profile.isPaused &&
+    !profile.isError &&
+    profile.data?.userId === userId
+      ? (profile.data.title?.trim() ?? "")
+      : undefined;
+  const checkingGardenName = selectionHasNewListings && profile.isFetching;
+  const retryGardenNameCheck =
+    selectionHasNewListings && !checkingGardenName && publicName === undefined
+      ? () => void profile.refetch()
+      : undefined;
+  const canNameGarden = selectionHasNewListings && publicName === "";
+  const [gardenName, setGardenName] = useState("");
+
   const runImport = async () => {
-    if (busy.current || checkingCatalog || checkFailed) return;
+    if (busy.current || checkingCatalog || checkFailed || checkingGardenName)
+      return;
+    pendingCheck.current = null;
     setImportError(null);
     setBatchResult(null);
     const rows = selectedReadyRows.map((row) => ({
       ...prepareCatalogImportListing(row),
       allowExistingDuplicate:
         row.duplicateAccepted && !existingMatches.has(row.id),
+      expectedListingId: existingMatches.get(row.id)?.listings[0]?.id,
       importKey: `${session.projectId}:${row.id}`,
     }));
 
     if (rows.length === 0) {
       setImportError("Select at least one listing to import.");
-      return;
-    }
-    if (rows.length > IMPORT_BATCH_SIZE) {
-      setImportError("Select no more than 100 listings.");
       return;
     }
 
@@ -323,79 +509,178 @@ export function useDashboardCatalogImport(
     busy.current = true;
     setIsImporting(true);
     setRefreshWarning(false);
-    try {
-      const saved = await commitSession({
+    const protectedIds = new Set(reviewIds);
+    for (const row of selectedReadyRows) {
+      if (existingMatches.has(row.id)) protectedIds.add(row.id);
+    }
+    const importedIds = new Set<string>();
+    const confirmed = new Set<string>();
+    let createdCount = 0;
+    let alreadyExistedCount = 0;
+    let savedListId = listId;
+    let name = canNameGarden ? gardenName.trim() : "";
+    let recheck = false;
+    // Keep only the outstanding row keys. A tab can close after the server saves a batch.
+    const pending =
+      session.parsedSpreadsheet?.source === "playground"
+        ? readyRows
+            .filter(({ id }) => !uncheckedIds.has(id))
+            .map(({ id }) => ({
+              rowId: id,
+              expectedListingId: existingMatches.get(id)?.listings[0]?.id,
+            }))
+        : undefined;
+    const saveProgress = () =>
+      commitSession({
         importOwnerId: userId,
-        importListId: listId,
+        importPendingRows: pending?.filter(
+          ({ rowId }) => !importedIds.has(rowId),
+        ),
+        importListId: savedListId,
+        importReviewRowIds: protectedIds.size ? [...protectedIds] : undefined,
       });
-      if (!saved) {
-        setImportError(
-          "Could not save your import progress. Check the saved draft before you retry.",
-        );
-        return;
+    try {
+      for (let start = 0; start < rows.length; start += IMPORT_BATCH_SIZE) {
+        if (rows.length > IMPORT_BATCH_SIZE) {
+          setProgress({ saved: start, total: rows.length });
+        }
+        // Check the draft in case another tab changed it between requests.
+        if (!(await saveProgress())) {
+          setImportError(
+            "Could not save your import progress. Check the saved draft before you retry.",
+          );
+          return;
+        }
+        if (!mounted.current) return;
+        const batch = rows.slice(start, start + IMPORT_BATCH_SIZE);
+        const result = await importRows.mutateAsync({
+          rows: batch,
+          gardenName: name || undefined,
+          list: hasList
+            ? { key: session.projectId, title: listTitle.trim() }
+            : undefined,
+        });
+        const previousProtected = protectedIds.size;
+        for (const { id } of selectedReadyRows.slice(
+          start,
+          start + batch.length,
+        )) {
+          importedIds.add(id);
+          protectedIds.delete(id);
+        }
+        for (const id of result.listingIds) confirmed.add(id);
+        const existing = result.existingCount + result.skippedExactCount;
+        createdCount += result.createdCount;
+        alreadyExistedCount += existing;
+        importTotals.current.createdCount += result.createdCount;
+        importTotals.current.existingCount += existing;
+        importTotals.current.importedCount += batch.length;
+        if (result.existingCount > 0) recheck = true;
+        if (result.createdCount > 0) {
+          if (name) {
+            name = "";
+            setGardenName("");
+            void profile.refetch();
+          }
+          capturePosthogEvent("catalog_import_listings_created", {
+            created_count: result.createdCount,
+            existing_count: existing,
+            import_id: session.projectId,
+            imported_count: batch.length,
+            remaining_count: readyRows.length - importedIds.size,
+          });
+        }
+        const newList = result.listId && !savedListId;
+        savedListId = result.listId ?? savedListId;
+        if (!mounted.current) return;
+        if (
+          importedIds.size === rows.length &&
+          (pending || newList || protectedIds.size !== previousProtected)
+        ) {
+          await saveProgress();
+        }
       }
-      const result = await importRows.mutateAsync({
-        rows,
-        list: hasList
-          ? { key: session.projectId, title: listTitle.trim() }
-          : undefined,
-      });
-      if (result.listId && !listId)
-        await commitSession({ importListId: result.listId });
-      const importedIds = selectedReadyRows.map((row) => row.id);
-      const remainingCount = Math.max(0, readyRows.length - rows.length);
-      const batchExistingCount =
-        result.existingCount + result.skippedExactCount;
-      const nextTotals = {
-        createdCount: importTotals.current.createdCount + result.createdCount,
-        existingCount: importTotals.current.existingCount + batchExistingCount,
-        importedCount: importTotals.current.importedCount + rows.length,
-      };
-      importTotals.current = nextTotals;
-      setImportedRowIds((current) => new Set([...current, ...importedIds]));
-      setConfirmedListingIds(
-        (current) => new Set([...current, ...result.listingIds]),
-      );
+      if (recheck) {
+        await status.refetch();
+        if (name) await profile.refetch();
+      }
       setSelectedRowIds(null);
-      setBatchResult({
-        alreadyExistedCount: batchExistingCount,
-        createdCount: result.createdCount,
-        remainingCount,
-        totalCreatedCount: nextTotals.createdCount,
-      });
-      if (result.createdCount > 0) {
-        capturePosthogEvent("catalog_import_listings_created", {
-          created_count: result.createdCount,
-          existing_count: batchExistingCount,
-          import_id: session.projectId,
-          imported_count: rows.length,
-          remaining_count: remainingCount,
-        });
-      }
-      if (remainingCount === 0 && !importCompleted.current) {
+      if (importedIds.size === readyRows.length && !importCompleted.current) {
         importCompleted.current = true;
+        const otherExactIds = new Set(
+          existingMatchRows.flatMap(({ match, row }) =>
+            match.kind === "exact" &&
+            !importedRowIds.has(row.id) &&
+            !importedIds.has(row.id)
+              ? [match.listings[0]!.id]
+              : [],
+          ),
+        );
         capturePosthogEvent("catalog_import_completed", {
-          created_count: nextTotals.createdCount,
+          created_count: importTotals.current.createdCount,
           existing_count:
-            existingMatchRows.filter(
-              ({ row }) =>
-                !importedRowIds.has(row.id) && !importedIds.includes(row.id),
-            ).length + nextTotals.existingCount,
+            otherExactIds.size + importTotals.current.existingCount,
           import_id: session.projectId,
-          imported_count: nextTotals.importedCount,
+          imported_count: importTotals.current.importedCount,
           skipped_count:
-            reviewRows.length + issueRows.length + builderExcludedCount,
+            reviewRows.length +
+            issueRows.length +
+            builderExcludedCount +
+            possibleCount,
         });
       }
-      await retryRefresh();
     } catch (error) {
-      setImportError(getImportErrorMessage(error));
+      const message = getImportErrorMessage(error);
+      const changed = message.startsWith("A listing changed after review.");
+      setSelectedRowIds(
+        new Set(
+          selectedReadyRows
+            .filter(
+              ({ id }) =>
+                !importedIds.has(id) && !(changed && existingMatches.has(id)),
+            )
+            .map(({ id }) => id),
+        ),
+      );
+      if (message.startsWith("Your garden name changed.")) {
+        await profile.refetch();
+        setGardenName("");
+      } else {
+        // A dropped response can follow a successful write. Check before offering a retry.
+        if (message === interruptedImportMessage)
+          pendingCheck.current = selectedReadyRows.map(({ id }, index) => ({
+            rowId: id,
+            expectedListingId: rows[index]?.expectedListingId,
+          }));
+        const saved = await checkSavedImport();
+        if (name) void profile.refetch();
+        if (saved) {
+          setSelectedRowIds(null);
+          if (!importedIds.size) await retryRefresh();
+          return;
+        }
+      }
+      setImportError(message.replace("Reload this page and check ", "Check "));
       capturePosthogEvent("catalog_import_failed", {
         error_code: "catalog_write_failed",
         import_id: session.projectId,
         stage: "dashboard-import",
       });
     } finally {
+      if (importedIds.size > 0 && mounted.current) {
+        setImportedRowIds((current) => new Set([...current, ...importedIds]));
+        setConfirmedListingIds(
+          (current) => new Set([...current, ...confirmed]),
+        );
+        setBatchResult({
+          alreadyExistedCount,
+          createdCount,
+          remainingCount: readyRows.length - importedIds.size,
+          totalCreatedCount: importTotals.current.createdCount,
+        });
+        await retryRefresh();
+      }
+      setProgress(null);
       busy.current = false;
       setIsImporting(false);
     }
@@ -414,20 +699,32 @@ export function useDashboardCatalogImport(
     const member = match.listings.find(({ id }) => members.has(id));
     if (member) importListingIds.add(member.id);
   }
-  const canShareCatalog =
+  const canViewCatalog =
     !checkingCatalog &&
     !checkFailed &&
     !storageWarning &&
-    readyRows.length === 0 &&
     !isImporting &&
     !importError &&
     !refreshWarning &&
     !isRefreshing &&
     ((batchResult?.totalCreatedCount ?? 0) > 0 || hasVisibleImport);
 
+  const onlyUncheckedRemain = readyRows.every(({ id }) => uncheckedIds.has(id));
   return {
+    additionalCount: additionalRows.length,
+    selectRemaining,
+    resetSelection,
+    progress,
+    possibleCount,
     batchResult,
-    canShareCatalog,
+    canShareCatalog: canViewCatalog && onlyUncheckedRemain,
+    directPlayground:
+      session.parsedSpreadsheet?.source === "playground" &&
+      !listingRows.some((row) => row.id.startsWith("preview-")),
+    canViewPartialCatalog:
+      canViewCatalog &&
+      !onlyUncheckedRemain &&
+      session.importOwnerId === userId,
     builderExcludedRows,
     checkingCatalog,
     checkFailure,
@@ -443,9 +740,12 @@ export function useDashboardCatalogImport(
       : 0,
     importedRowCount: importedRowIds.size,
     importError,
+    reviewWarning,
     isImporting,
     isRefreshing,
-    issueRows,
+    issueRows: issueRows.filter((row) => !pairedIds.has(row.id)),
+    keepBoth,
+    offerPairs,
     liveAnnouncement,
     listTitle,
     listId,
@@ -457,6 +757,16 @@ export function useDashboardCatalogImport(
     retryRefresh,
     reviewRows,
     runImport,
+    selectionHasNewListings,
+    selectionHasExistingListings: selectedReadyRows.some(({ id }) =>
+      existingMatches.has(id),
+    ),
+    publicName,
+    checkingGardenName,
+    retryGardenNameCheck,
+    canNameGarden,
+    gardenName,
+    setGardenName,
     selectedReadyRows,
     selectedRowIds: effectiveSelectedRowIds,
     setRowSelected,

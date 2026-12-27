@@ -129,6 +129,7 @@ describe("server db clients", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     clearGlobalPrismaClients();
     vi.unstubAllEnvs();
     vi.resetModules();
@@ -236,12 +237,67 @@ describe("server db clients", () => {
     expect(mocks.libSqlClientSync).toHaveBeenCalledOnce();
   });
 
+  it("shares a sync between link checks and batches edits made during that sync", async () => {
+    const { refreshCatalogReplica, waitForCatalogReplica } = await import(
+      "@/server/db/catalog-replica"
+    );
+    vi.useFakeTimers();
+    mocks.libSqlClientSync.mockImplementationOnce(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve(mocks.syncResult), 100),
+        ),
+    );
+    const saved = refreshCatalogReplica();
+    await vi.advanceTimersByTimeAsync(0);
+    const link = waitForCatalogReplica();
+    const edited = refreshCatalogReplica();
+    refreshCatalogReplica();
+    const updatedLink = waitForCatalogReplica();
+    expect(mocks.libSqlClientSync).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(100);
+    await Promise.all([saved, link]);
+    await vi.advanceTimersByTimeAsync(899);
+    expect(mocks.libSqlClientSync).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    await Promise.all([edited, updatedLink]);
+    expect(mocks.libSqlClientSync).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("can retry after a slow or failed sync without repeating a grower's write", async () => {
+    const { waitForCatalogReplica } = await import(
+      "@/server/db/catalog-replica"
+    );
+    vi.useFakeTimers();
+    mocks.libSqlClientSync.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("Cannot reach primary")), 2000),
+        ),
+    );
+    const link = waitForCatalogReplica();
+    await vi.advanceTimersByTimeAsync(1500);
+    await link;
+    const nextCheck = waitForCatalogReplica();
+    expect(mocks.libSqlClientSync).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(500);
+    await nextCheck;
+    await waitForCatalogReplica();
+    expect(mocks.libSqlClientSync).toHaveBeenCalledTimes(2);
+  });
+
   it("returns the local database without syncing outside production", async () => {
     mocks.env.NODE_ENV = "development";
     mocks.env.TURSO_EMBEDDED_REPLICA_URL = undefined;
 
     const { db, replicaDb, syncEmbeddedReplica } = await import("@/server/db");
 
+    const { refreshCatalogReplica, waitForCatalogReplica } = await import(
+      "@/server/db/catalog-replica"
+    );
+    await refreshCatalogReplica();
+    await waitForCatalogReplica();
     expect(replicaDb).toBe(db);
     await expect(syncEmbeddedReplica()).resolves.toBe(db);
     expect(mocks.libSqlClientConfigs).toEqual([]);

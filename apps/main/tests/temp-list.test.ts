@@ -8,8 +8,10 @@ import {
   createCatalogImportRows,
   createSpreadsheetCsv,
   detectHeaderRow,
+  getCatalogImportRowDisposition,
   suggestColumnMapping,
 } from "@/lib/catalog-importer";
+import { getDistinctOffers } from "@/lib/catalog-import-duplicates";
 import { parseCatalogImportFile } from "@/lib/catalog-importer-file";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import writeExcelFile from "write-excel-file/node";
@@ -22,14 +24,260 @@ import {
   toTempPreviewRow,
 } from "@/app/(public)/playground/_lib/temp-list";
 import {
+  addReviewedFlowers,
+  matchReviewListings,
+} from "@/app/(public)/playground/_lib/temp-list-review";
+import {
+  createPlaygroundImportDraft,
+  selectPlaygroundListingsForImport,
+} from "@/app/(public)/playground/_lib/playground-import";
+import {
   readTempListSheet,
   suggestTempColumnMapping,
 } from "@/app/(public)/playground/_lib/temp-list-spreadsheet";
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe("adding prices after trying an example", () => {
+  const flower = {
+    ...createTempListing("Happy Returns"),
+    cultivarReferenceId: "happy-returns",
+  };
+  const example = { ...flower, fromExample: true as const };
+  const offer = {
+    ...flower,
+    id: "offer",
+    price: 19.5,
+    description: "Double fan",
+    privateNote: "East bed",
+    lists: ["Spring sale"],
+    extraFields: [{ label: "Code", value: "HR-2" }],
+  };
+  const other = createTempListing("Seedling A");
+
+  it("uses the grower's details and keeps the example's ID after a reload", () => {
+    const saved = tempListSchema.parse([example]);
+    expect(addReviewedFlowers(saved, [other, offer])).toEqual([
+      { ...offer, id: example.id },
+      other,
+    ]);
+    expect(saved).toEqual([example]);
+    expect(addReviewedFlowers(saved, [{ ...offer, price: 0 }])).toEqual([
+      { ...offer, id: example.id, price: 0 },
+    ]);
+  });
+
+  it("offers Keep both for two fan sizes after an example", async () => {
+    const sheet = {
+      name: "Sale",
+      rows: [
+        ["Name", "Price", "Description"],
+        ["Happy Returns", 8, "Single fan"],
+        ["Happy Returns", 12, "Double fan"],
+      ],
+    };
+    const { listings } = readTempListSheet(
+      sheet,
+      0,
+      suggestTempColumnMapping(sheet, 0),
+    );
+    vi.stubGlobal("fetch", async () =>
+      Response.json({
+        results: listings.map(({ name }) => ({
+          exactMatch: {
+            displayName: name,
+            cultivarReferenceId: example.cultivarReferenceId,
+          },
+        })),
+      }),
+    );
+    const { rows } = await matchReviewListings(listings);
+    const saved = addReviewedFlowers(
+      [example],
+      rows.map(({ listing }) => listing),
+    );
+    expect(saved).toEqual([
+      { ...rows[0]!.listing, id: example.id },
+      rows[1]!.listing,
+    ]);
+    const selection = selectPlaygroundListingsForImport(
+      saved.map((listing) => toTempPreviewRow(listing, rows[0]!.match)),
+    );
+    const imported = createPlaygroundImportDraft(selection).matchedRows!;
+    const ready = new Set(
+      imported
+        .filter((row) => getCatalogImportRowDisposition(row) === "ready")
+        .map((row) => row.id),
+    );
+    expect(getDistinctOffers(imported, ready, new Map())).toEqual([
+      {
+        firstId: example.id,
+        secondId: listings[1]!.id,
+        title: "Happy Returns",
+        offers: [
+          { price: 8, description: "Single fan" },
+          { price: 12, description: "Double fan" },
+        ],
+      },
+    ]);
+  });
+
+  it("keeps the grower's data, existing duplicates and unpriced rows", () => {
+    for (const existing of [
+      flower,
+      { ...example, description: "Hold" },
+      { ...example, privateNote: "East bed" },
+      { ...example, lists: ["Sold"] },
+      { ...example, extraFields: offer.extraFields },
+      { ...example, price: 0 },
+    ]) {
+      expect(addReviewedFlowers([existing], [offer])).toEqual([
+        existing,
+        offer,
+      ]);
+    }
+    const single = {
+      ...offer,
+      id: "single",
+      description: "Single fan",
+      price: 10,
+    };
+    const unpriced = { ...single, price: null };
+    for (const incoming of [[offer, unpriced], [unpriced, offer], [unpriced]]) {
+      expect(addReviewedFlowers([example], incoming)).toEqual([
+        example,
+        ...incoming,
+      ]);
+    }
+    expect(addReviewedFlowers([example, single], [offer])).toEqual([
+      example,
+      single,
+      offer,
+    ]);
+    const unlinked = { ...offer, cultivarReferenceId: null };
+    expect(addReviewedFlowers([example], [unlinked])).toEqual([
+      example,
+      unlinked,
+    ]);
+  });
+});
+
 describe("temp list matching", () => {
-  it("checks 350 rows in ordered API chunks and retries a later failure without changing the source", async () => {
+  function readMatchBody(options?: RequestInit) {
+    if (typeof options?.body !== "string") throw new Error("Expected JSON");
+    return JSON.parse(options.body) as {
+      names: string[];
+      cultivarReferenceIds: Array<string | null>;
+    };
+  }
+
+  it("retries only the failed third review batch and keeps private notes local", async () => {
+    const listings = Array.from({ length: 600 }, (_, index) => ({
+      ...createTempListing(`Flower ${index}`),
+      privateNote: "Hold for division",
+    }));
+    const batches: string[][] = [];
+    vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {
+      const body = readMatchBody(options);
+      expect(body).toEqual({
+        names: body.names,
+        cultivarReferenceIds: body.names.map(() => null),
+        includeCandidates: true,
+      });
+      batches.push(body.names);
+      if (batches.length === 3) throw new TypeError("Failed to fetch");
+      return Response.json({
+        results: body.names.map((name) => ({
+          exactMatch: { displayName: name, cultivarReferenceId: `id-${name}` },
+          candidates: [],
+        })),
+      });
+    });
+
+    const { rows } = await matchReviewListings(listings);
+    const names = listings.map((row) => row.name);
+    expect(batches).toEqual([
+      names.slice(0, 250),
+      names.slice(250, 500),
+      names.slice(500),
+      names.slice(500),
+    ]);
+    expect(rows.map(({ listing }) => listing)).toEqual(
+      listings.map((row) => ({
+        ...row,
+        cultivarReferenceId: `id-${row.name}`,
+      })),
+    );
+  });
+
+  it.each([502, 503, 504])(
+    "stops after one retry on HTTP %i",
+    async (status) => {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response("Gateway error", { status }))
+        .mockResolvedValue(
+          Response.json({ error: "Still unavailable" }, { status }),
+        );
+      vi.stubGlobal("fetch", fetchMock);
+      await expect(
+        matchReviewListings([createTempListing("Ruby")]),
+      ).rejects.toThrow("Still unavailable");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    [
+      "invalid input",
+      Response.json({ error: "Invalid name" }, { status: 400 }),
+    ],
+    ["rate limit", Response.json({ error: "Limit reached" }, { status: 429 })],
+    ["server error", Response.json({ error: "Failed" }, { status: 500 })],
+    ["malformed JSON", new Response("invalid JSON")],
+    ["missing result", Response.json({ results: [] })],
+  ] as const)("does not retry on %s", async (_, response) => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(response);
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      matchReviewListings([createTempListing("Ruby")]),
+    ).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the server's retry guidance without an early retry", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        Response.json(
+          { message: "Try again shortly." },
+          { status: 503, headers: { "Retry-After": "30" } },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      matchReviewListings([createTempListing("Ruby")]),
+    ).rejects.toThrow("Try again shortly.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops if the user cancels before the retry", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      controller.abort();
+      throw new TypeError("Failed to fetch");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      matchTempListings([createTempListing("Ruby")], {
+        signal: controller.signal,
+        includeCandidates: true,
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the retry to the caller when checking linked cultivars", async () => {
     const listings = Array.from({ length: 350 }, (_, index) => ({
       ...createTempListing(`Flower ${index}`),
       cultivarReferenceId: `reference-${index}`,
@@ -38,10 +286,7 @@ describe("temp list matching", () => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockImplementation(async (_url, options) => {
-        const body = JSON.parse(String(options?.body)) as {
-          names: string[];
-          cultivarReferenceIds: string[];
-        };
+        const body = readMatchBody(options);
         expect(body.names.length).toBeLessThanOrEqual(250);
         expect(
           body.names.reduce((total, name) => total + name.length, 0),
@@ -392,6 +637,33 @@ describe("temp list spreadsheet", () => {
       },
     ]);
   });
+
+  it.each([
+    { columns: ["Sale price"], price: 1 },
+    { columns: ["Cost", "SALE PRICE"], price: 2 },
+    { columns: ["Cost"], price: null },
+    { columns: ["Price", "Sale price"], price: null },
+    { columns: ["SALE PRICE", "Sale price"], price: null },
+    { columns: ["Price", "Wholesale price"], price: null },
+    { columns: ["Price", "Price paid"], price: 1 },
+    { columns: ["Description", "Lists"], price: null },
+  ])(
+    "suggests a price only for an unambiguous sale heading in $columns",
+    ({ columns, price }) => {
+      const sheet = {
+        name: "Spring",
+        rows: [
+          ["Name", ...columns],
+          ["Happy Returns", ...columns.map(() => 10)],
+        ],
+      };
+      const mapping = suggestTempColumnMapping(
+        sheet,
+        detectTempHeader(sheet.rows),
+      );
+      expect(mapping).toMatchObject({ title: 0, price });
+    },
+  );
 
   it("leaves the Playground name unset for a sheet of notes and lists", () => {
     const sheet = {

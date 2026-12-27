@@ -1,5 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import { type ComponentProps } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { CatalogSeoListings } from "@/app/(public)/[userSlugOrId]/_components/catalog-seo-listings";
 import { type RouterOutputs } from "@/trpc/react";
@@ -14,6 +15,7 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
   useParams: () => ({
     userSlugOrId: "rollingoaksdaylilies",
   }),
@@ -57,10 +59,35 @@ function createListing(id: string, title: string, slug: string): Listing {
 }
 
 describe("CatalogSeoListings", () => {
+  it("keeps the shared catalog live in the first HTML for listings and pagination", ({
+    onTestFinished,
+  }) => {
+    const previous = window.location.href;
+    window.history.replaceState(null, "", "/cedar-hill?live=1&ref=message");
+    onTestFinished(() => window.history.replaceState(null, "", previous));
+
+    const html = renderToStaticMarkup(
+      <CatalogSeoListings
+        canonicalUserSlug="cedar-hill"
+        gardenTitle="Cedar Hill"
+        listings={[createListing("7", "Ruby Spider", "ruby-spider")]}
+        profileLists={[]}
+        page={1}
+        totalPages={2}
+        totalCount={13}
+        forSaleCount={0}
+      />,
+    );
+    expect(html).toContain('href="/cedar-hill/ruby-spider?live=1"');
+    expect(html).toContain('href="/cedar-hill/page/2?live=1#listings"');
+    expect(html).not.toContain("ref=message");
+  });
+
   it("renders canonical listing links with an ID fallback", () => {
     render(
       <CatalogSeoListings
         canonicalUserSlug="rollingoaksdaylilies"
+        gardenTitle="Rolling Oaks Daylilies"
         listings={[
           createListing("listing-1", "A Green Desire", "a-green-desire"),
           createListing("listing-2", "Seedling 24-7", ""),
@@ -73,6 +100,10 @@ describe("CatalogSeoListings", () => {
       />,
     );
 
+    const section = within(document.getElementById("listings")!);
+    expect(
+      section.getByRole("link", { name: "Rolling Oaks Daylilies" }),
+    ).toHaveAttribute("href", "#profile");
     expect(
       screen.getByRole("link", { name: "View A Green Desire" }),
     ).toHaveAttribute("href", "/rollingoaksdaylilies/a-green-desire");
@@ -81,10 +112,34 @@ describe("CatalogSeoListings", () => {
     ).toHaveAttribute("href", "/rollingoaksdaylilies/listing-2");
   });
 
+  it.each([null, "  "])(
+    "keeps an account ID out of a blank garden name %j",
+    (title) => {
+      render(
+        <CatalogSeoListings
+          canonicalUserSlug="user-1"
+          gardenTitle={title}
+          listings={[]}
+          profileLists={[]}
+          page={1}
+          totalPages={1}
+          totalCount={0}
+          forSaleCount={0}
+        />,
+      );
+
+      expect(
+        screen.getByRole("link", { name: "Daylily Catalog" }),
+      ).toHaveAttribute("href", "#profile");
+      expect(document.body).not.toHaveTextContent("user-1");
+    },
+  );
+
   it("renders list cards that link to catalog search with list filter", () => {
     render(
       <CatalogSeoListings
         canonicalUserSlug="rollingoaksdaylilies"
+        gardenTitle="Rolling Oaks Daylilies"
         listings={[]}
         profileLists={[
           {
@@ -122,6 +177,7 @@ describe("CatalogSeoListings", () => {
     render(
       <CatalogSeoListings
         canonicalUserSlug="rollingoaksdaylilies"
+        gardenTitle="Rolling Oaks Daylilies"
         listings={[]}
         profileLists={[
           {
@@ -159,6 +215,7 @@ describe("CatalogSeoListings", () => {
     render(
       <CatalogSeoListings
         canonicalUserSlug="rollingoaksdaylilies"
+        gardenTitle="Rolling Oaks Daylilies"
         listings={[]}
         profileLists={[]}
         page={3}
@@ -180,6 +237,7 @@ describe("CatalogSeoListings", () => {
     render(
       <CatalogSeoListings
         canonicalUserSlug="rollingoaksdaylilies"
+        gardenTitle="Rolling Oaks Daylilies"
         listings={[]}
         profileLists={[]}
         page={3}
@@ -189,6 +247,7 @@ describe("CatalogSeoListings", () => {
       />,
     );
 
+    expect(document.getElementById("lists")).toBeNull();
     expect(screen.getByTestId("legacy-page-prev")).toHaveAttribute(
       "href",
       "/rollingoaksdaylilies/page/2#listings",
@@ -215,6 +274,7 @@ describe("CatalogSeoListings", () => {
     render(
       <CatalogSeoListings
         canonicalUserSlug="rollingoaksdaylilies"
+        gardenTitle="Rolling Oaks Daylilies"
         listings={[]}
         profileLists={[]}
         page={1}
@@ -235,6 +295,7 @@ describe("CatalogSeoListings", () => {
     render(
       <CatalogSeoListings
         canonicalUserSlug="rollingoaksdaylilies"
+        gardenTitle="Rolling Oaks Daylilies"
         listings={[]}
         profileLists={[]}
         page={1}
@@ -244,6 +305,7 @@ describe("CatalogSeoListings", () => {
       />,
     );
 
+    expect(document.getElementById("lists")).toBeNull();
     expect(
       screen.queryByRole("link", { name: /for sale/i }),
     ).not.toBeInTheDocument();

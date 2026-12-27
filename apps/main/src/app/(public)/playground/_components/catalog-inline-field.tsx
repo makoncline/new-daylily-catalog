@@ -1,16 +1,19 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useContext, useId, useRef, useState } from "react";
+import { FirstPrice } from "./first-playground-price";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn, formatPrice } from "@/lib/utils";
 
 export interface CatalogInlineFieldProps {
   value: string;
+  listingId?: string;
   label: string;
   emptyLabel?: string;
   field: "title" | "price" | "description" | "privateNote";
   onSave: (value: string) => string | null;
+  priceErrorRef?: React.RefCallback<HTMLSpanElement>;
   disabled?: boolean;
   className?: string;
 }
@@ -18,12 +21,15 @@ export interface CatalogInlineFieldProps {
 export function CatalogInlineField({
   value,
   label,
+  listingId,
   emptyLabel = "—",
   field,
   onSave,
+  priceErrorRef,
   disabled = false,
   className,
 }: CatalogInlineFieldProps) {
+  const firstPrice = useContext(FirstPrice);
   const numeric = field === "price";
   const multiline = field === "description" || field === "privateNote";
   const [error, setError] = useState<string | null>(null);
@@ -34,8 +40,15 @@ export function CatalogInlineField({
   const errorId = useId();
   const width = multiline ? "w-60" : numeric ? "w-24" : "w-48";
 
-  function commit(restoreFocus = false) {
+  function commit(
+    event: React.SyntheticEvent<HTMLInputElement | HTMLTextAreaElement>,
+    restoreFocus = false,
+  ) {
     if (cancelRef.current) return;
+    if (event.currentTarget.validity.badInput) {
+      setError("Enter a number.");
+      return;
+    }
     const failure = draft !== value ? onSave(draft) : null;
     if (failure) {
       setError(failure);
@@ -43,6 +56,12 @@ export function CatalogInlineField({
     }
     setError(null);
     restoreFocusRef.current = restoreFocus;
+    setEditing(false);
+  }
+
+  function cancelEdit() {
+    cancelRef.current = true;
+    restoreFocusRef.current = true;
     setEditing(false);
   }
 
@@ -55,6 +74,8 @@ export function CatalogInlineField({
             node.focus();
             restoreFocusRef.current = false;
           }
+          if (node && numeric && listingId && Number(value) > 0 && !disabled)
+            return firstPrice?.watch(node, listingId);
         }}
         data-sentry-element="CatalogField"
         aria-label={label}
@@ -106,20 +127,20 @@ export function CatalogInlineField({
       setDraft(event.target.value);
       setError(null);
     },
-    onBlur: () => commit(),
-    onKeyDown: (event: React.KeyboardEvent) => {
+    onBlur: commit,
+    onKeyDown: (
+      event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+    ) => {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        cancelRef.current = true;
-        restoreFocusRef.current = true;
-        setEditing(false);
+        cancelEdit();
       } else if (
         event.key === "Enter" &&
         (!multiline || event.metaKey || event.ctrlKey)
       ) {
         event.preventDefault();
-        commit(true);
+        commit(event, true);
       }
     },
   };
@@ -139,6 +160,7 @@ export function CatalogInlineField({
       )}
       {error ? (
         <span
+          ref={numeric ? priceErrorRef : undefined}
           id={errorId}
           role="alert"
           className="text-destructive px-2 text-xs leading-4"
@@ -146,6 +168,15 @@ export function CatalogInlineField({
           {error}
         </span>
       ) : null}
+      {error && numeric && (
+        <button
+          type="button"
+          className="text-primary min-h-10 text-sm underline underline-offset-4"
+          onClick={cancelEdit}
+        >
+          Revert
+        </button>
+      )}
     </div>
   );
 }

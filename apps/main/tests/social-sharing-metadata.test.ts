@@ -11,9 +11,7 @@ import {
 } from "@/app/(public)/[userSlugOrId]/_seo/metadata";
 import { getSocialCardImageUrl } from "@/lib/social-card";
 import { getCultivarPageMetadata } from "@/app/(public)/cultivar/[cultivarNormalizedName]/_lib/cultivar-page-route";
-import {
-  buildCultivarMetaDescription,
-} from "@/app/(public)/cultivar/[cultivarNormalizedName]/_lib/cultivar-meta-description";
+import { buildCultivarMetaDescription } from "@/app/(public)/cultivar/[cultivarNormalizedName]/_lib/cultivar-meta-description";
 import { metadata as privacyMetadata } from "@/app/(public)/privacy/page";
 import { metadata as supportMetadata } from "@/app/(public)/support/page";
 import { metadata as termsMetadata } from "@/app/(public)/terms/page";
@@ -34,7 +32,8 @@ function getOpenGraphImageUrl(metadata: Metadata) {
   const images = metadata.openGraph?.images;
   const image = Array.isArray(images) ? images[0] : images;
   if (!image) return null;
-  if (typeof image === "string" || image instanceof URL) return image.toString();
+  if (typeof image === "string" || image instanceof URL)
+    return image.toString();
   return image.url.toString();
 }
 
@@ -120,12 +119,25 @@ describe("social sharing metadata", () => {
     });
   });
 
+  it("uses the site name once for a catalog without a garden name", async () => {
+    const metadata = await generateProfileMetadata(
+      { ...profile, title: "  ", description: null },
+      "https://daylilycatalog.com",
+    );
+
+    expect(metadata.title).toBe("Daylily Catalog");
+    expect(metadata.description.match(/daylily catalog/gi)).toHaveLength(1);
+    expect(metadata.openGraph?.title).toBe(metadata.title);
+    expect(metadata.alternates?.canonical).toBe("/mountain-view");
+  });
+
   it("uses a catalog card without replacing the structured-data image", async () => {
     const metadata = await generateProfileMetadata(
       profile,
       "https://daylilycatalog.com",
     );
 
+    expect(metadata.title).toBe("Mountain View Daylilies | Daylily Catalog");
     expect(metadata.imageUrl).toBe(profile.images[0]!.url);
     expect(getOpenGraphImageUrl(metadata)).toBe(
       "https://daylilycatalog.com/api/og/catalog/seller-1?v=2",
@@ -149,9 +161,7 @@ describe("social sharing metadata", () => {
       "https://daylilycatalog.com",
     );
 
-    expect(shortMetadata.description).toContain(
-      "Where nature grows with you.",
-    );
+    expect(shortMetadata.description).toContain("Where nature grows with you.");
     expect(shortMetadata.description?.length).toBeGreaterThanOrEqual(110);
     expect(shortMetadata.description?.length).toBeLessThanOrEqual(160);
     expect(longMetadata.description?.endsWith("cultivar...")).toBe(true);
@@ -226,9 +236,7 @@ describe("social sharing metadata", () => {
       "https://daylilycatalog.com",
     );
 
-    expect(listMetadata?.title).toBe(
-      "Late Bloomers | Mountain View Daylilies",
-    );
+    expect(listMetadata?.title).toBe("Late Bloomers | Mountain View Daylilies");
     expect(getOpenGraphImageUrl(listMetadata!)).toBe(
       "https://daylilycatalog.com/api/og/list/list-1?v=2",
     );
@@ -236,6 +244,24 @@ describe("social sharing metadata", () => {
       "https://daylilycatalog.com/api/og/for-sale/seller-1?v=2",
     );
     expect(listMetadata?.robots).toBe("noindex, nofollow");
+  });
+
+  it("preserves the same collection preview on live buyer links", () => {
+    const origin = "https://daylilycatalog.com";
+    for (const filter of [{ price: "true" }, { lists: "list-1" }]) {
+      const expected = generateCollectionMetadata(profile, filter, origin);
+      expect(expected).not.toBeNull();
+      expect(
+        generateCollectionMetadata(profile, { ...filter, live: "1" }, origin),
+      ).toEqual(expected);
+      expect(
+        generateCollectionMetadata(
+          profile,
+          { ...filter, live: ["1", "0"] },
+          origin,
+        ),
+      ).toBeNull();
+    }
   });
 
   it("does not label combined filters as a broader collection", () => {
@@ -255,8 +281,7 @@ describe("social sharing metadata", () => {
       imageAlt: "Ruby Throat daylily listing",
       imageUrl: "https://media.daylilycatalog.com/ruby-throat.webp",
       pageUrl: "https://daylilycatalog.com/mountain-view/ruby-throat",
-      socialImageUrl:
-        "https://daylilycatalog.com/api/og/listing/listing-1?v=2",
+      socialImageUrl: "https://daylilycatalog.com/api/og/listing/listing-1?v=2",
       title: "Ruby Throat",
     });
 

@@ -16,6 +16,7 @@ import { useDisplayAhsListing } from "@/hooks/use-display-ahs-listing";
 import { toCultivarRouteSegment } from "@/lib/utils/cultivar-utils";
 import { CopyListingLinkButton } from "@/components/copy-listing-link-button";
 import { getPublicListingPath } from "@/lib/public-catalog-url-state";
+import { useLiveCatalog } from "@/hooks/use-live-catalog";
 
 type Listing = RouterOutputs["public"]["getListings"][number];
 
@@ -39,6 +40,7 @@ export function ListingDisplay({
     listingId: listing.id,
     listingSlug: listing.slug,
     sellerSlug: listing.userSlug,
+    live: useLiveCatalog(),
   });
 
   // Determine which heading component to use based on variant
@@ -88,19 +90,12 @@ export function ListingDisplay({
           </div>
         </div>
         {/* Price and Add to Cart */}
-        {listing.price && (
-          <div className="flex flex-row items-center justify-between gap-4">
+        {listing.price !== null && (
+          <div className="flex flex-wrap items-center gap-4">
             <P className="text-primary text-lg font-medium">
               {formatPrice(listing.price)}
             </P>
-            <AddToCartButton
-              listing={{
-                id: listing.id,
-                title: listing.title,
-                price: listing.price,
-                userId: listing.userId,
-              }}
-            />
+            <AddToCartButton listing={listing} />
           </div>
         )}
         {/* Lists/Badges */}

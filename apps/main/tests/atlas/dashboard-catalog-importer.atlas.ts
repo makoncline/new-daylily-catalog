@@ -207,7 +207,7 @@ test("Dashboard importer mobile unresolved issues", async ({ page }) => {
 test("Dashboard importer skips existing listings", async ({ page }) => {
   await openDashboardImporter(page, desktop);
   await prepareListings(page, existingListingCsv());
-  await expect(page.getByText("1 listing is in your catalog")).toBeVisible();
+  await expect(page.getByText("1 row has a possible match")).toBeVisible();
   await expect(page.getByRole("button", { name: "Create anyway" })).toHaveCount(
     0,
   );
@@ -217,7 +217,7 @@ test("Dashboard importer skips existing listings", async ({ page }) => {
 test("Dashboard importer mobile existing listing", async ({ page }) => {
   await openDashboardImporter(page, mobile);
   await prepareListings(page, existingListingCsv());
-  await expect(page.getByText("1 listing is in your catalog")).toBeVisible();
+  await expect(page.getByText("1 row has a possible match")).toBeVisible();
   await expectNoPageOverflow(page);
   await captureAtlasState(page, "dashboard-importer-mobile-existing");
 });
@@ -227,7 +227,7 @@ test("Dashboard importer confirmation", async ({ page }) => {
   await prepareListings(page);
   await page.getByRole("button", { name: "Import 3 listings" }).click();
   await expect(
-    page.getByRole("heading", { name: "Import 3 listings?" }),
+    page.getByRole("heading", { name: /^Import 3 listings(?: to .+)?\?$/ }),
   ).toBeVisible();
   await captureAtlasState(page, "dashboard-importer-confirm");
 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { updateImportCheckout } from "@/lib/catalog-import-checkout-attempt";
 import { capturePosthogEvent } from "@/lib/analytics/posthog";
 import { catalogImporterImportIdSchema } from "@/lib/catalog-importer-membership";
 
@@ -15,6 +16,7 @@ export function useCheckoutCanceledAnalytics() {
       const importId = catalogImporterImportIdSchema.safeParse(
         url.searchParams.get("import_id"),
       ).data;
+      if (importId) updateImportCheckout(importId, "canceled");
       capturePosthogEvent("checkout_canceled", {
         import_id: importId,
       });

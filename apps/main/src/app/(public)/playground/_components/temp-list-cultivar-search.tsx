@@ -1,6 +1,10 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { requestCultivarMatches } from "@/lib/catalog-importer-match-client";
+import { normalizeCultivarName } from "@/lib/utils/cultivar-utils";
+import { getTempMeasurements } from "../_lib/temp-list";
 import { CultivarOption } from "./cultivar-option";
 import { useQuery } from "@tanstack/react-query";
 import { useDebouncedCallback } from "use-debounce";
@@ -19,29 +23,81 @@ import type { CultivarMatchCandidate } from "@/lib/catalog-importer";
 import type { CultivarSearchResponse } from "@/app/(public)/cultivars/_components/cultivar-search-page-client";
 import { getCandidateMeta } from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
 
+function readFlowerLink(params: URLSearchParams) {
+  if (
+    params.has("catalog") ||
+    params.getAll("flower").length !== 1 ||
+    params.getAll("reference").length !== 1
+  )
+    return;
+  const name = params.get("flower")?.trim();
+  const id = params.get("reference")?.trim();
+  if (!name || name.length > 160 || !id || id.length > 200) return;
+  return { name, id };
+}
+
+export function OpenLinkedFlower({ onOpen }: { onOpen: () => void }) {
+  const flower = readFlowerLink(useSearchParams());
+  useEffect(() => {
+    if (flower?.id) onOpen();
+  }, [flower?.id, onOpen]);
+  return null;
+}
+
+export function clearFlowerLink() {
+  const url = new URL(window.location.href);
+  if (!readFlowerLink(url.searchParams)) return;
+  url.searchParams.delete("flower");
+  url.searchParams.delete("reference");
+  window.history.replaceState(null, "", url);
+}
+
 export function TempListCultivarSearch({
   disabled,
   onSelect,
   onAddUnlinked,
-  onAddExamples,
+  showExamples = false,
   linkedIds,
 }: {
-  onAddUnlinked?: (name: string) => void;
-  onAddExamples?: (flowers: CultivarMatchCandidate[]) => void;
+  onAddUnlinked?: (name: string, example?: boolean) => void;
+  showExamples?: boolean;
   linkedIds?: ReadonlySet<string>;
   disabled: boolean;
-  onSelect: (cultivar: CultivarMatchCandidate) => void;
+  onSelect: (cultivar: CultivarMatchCandidate, example?: boolean) => void;
 }) {
   const searchId = useId();
-  const [input, setInput] = useState("");
-  const [query, setQuery] = useState("");
+  const params = useSearchParams();
+  const adding = Boolean(onAddUnlinked);
+  const [typed, setInput] = useState<string | null>(null);
+  const linked = adding && typed === null ? readFlowerLink(params) : null;
+  const reference = linked?.id;
+  const input = typed ?? linked?.name ?? "";
+  const name = input.trim();
+  const [example, setExample] = useState(false);
+  const [debounced, setQuery] = useState("");
+  const query = linked?.name ?? debounced;
+  const current = query === name && (!!reference || query.length >= 3);
   const inputRef = useRef<HTMLInputElement>(null);
   const updateQuery = useDebouncedCallback(setQuery, 250);
   const resultsRef = useRef<HTMLDivElement>(null);
+
   const search = useQuery(
     {
-      queryKey: ["temp-list-search", query, Boolean(onAddUnlinked)],
+      queryKey: ["temp-list-search", query, adding, reference],
       queryFn: async ({ signal }) => {
+        if (reference) {
+          const [result] = await requestCultivarMatches({
+            names: [query],
+            cultivarReferenceIds: [reference],
+            includeCandidates: false,
+            signal,
+          });
+          const flower = result?.exactMatch;
+          return flower?.cultivarReferenceId === reference &&
+            flower.normalizedName === normalizeCultivarName(query)
+            ? [flower]
+            : [];
+        }
         const params = new URLSearchParams({
           cultivarName: query,
           mode: "summary",
@@ -76,7 +132,7 @@ export function TempListCultivarSearch({
           }),
         );
       },
-      enabled: !disabled && query.length >= 3 && query === input.trim(),
+      enabled: !disabled && current,
       staleTime: 0,
       retry: false,
       refetchOnWindowFocus: false,
@@ -84,11 +140,23 @@ export function TempListCultivarSearch({
     },
     getQueryClient(),
   );
-  const current = query === input.trim() && query.length >= 3;
+  const normalizedName = normalizeCultivarName(name);
+  const canKeepName =
+    !reference &&
+    name.length > 0 &&
+    query === name &&
+    (name.length < 3 ||
+      (search.isSuccess &&
+        !search.isFetching &&
+        !search.data.some(
+          (flower) => flower.normalizedName === normalizedName,
+        )));
 
   function resetSearch() {
+    if (reference) clearFlowerLink();
     updateQuery.cancel();
     setInput("");
+    setExample(false);
     setQuery("");
     inputRef.current?.focus();
   }
@@ -124,7 +192,9 @@ export function TempListCultivarSearch({
                 }
               }}
               onChange={(event) => {
+                if (reference) clearFlowerLink();
                 setInput(event.target.value);
+                setExample(false);
                 updateQuery(event.target.value.trim());
               }}
             />
@@ -142,10 +212,11 @@ export function TempListCultivarSearch({
           </InputGroup>
         </div>
       </Field>
-      {onAddExamples && !disabled && !input.trim() ? (
+      {showExamples && !disabled && !name ? (
         <PlaygroundExamples
-          onAdd={onAddExamples}
+          onSelect={(flower) => onSelect(flower, true)}
           onSearch={(name) => {
+            setExample(true);
             updateQuery.cancel();
             setInput(name);
             setQuery(name);
@@ -153,8 +224,11 @@ export function TempListCultivarSearch({
           }}
         />
       ) : null}
-      <div aria-live="polite" className="empty:hidden">
-        {!input.trim() ? null : input.trim().length < 3 ? (
+      <div
+        aria-live="polite"
+        className="flex flex-wrap items-center gap-2 empty:hidden"
+      >
+        {!name ? null : !reference && name.length < 3 ? (
           <p className="text-muted-foreground text-sm">
             Type at least 3 characters to search.
           </p>
@@ -176,24 +250,26 @@ export function TempListCultivarSearch({
             </Button>
           </div>
         ) : search.data?.length === 0 ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-muted-foreground text-sm">
-              No matches. Try another name.
-            </p>
-            {onAddUnlinked ? (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={disabled}
-                onClick={() => {
-                  onAddUnlinked(query);
-                  resetSearch();
-                }}
-              >
-                Add without a cultivar link
-              </Button>
-            ) : null}
-          </div>
+          <p className="text-muted-foreground text-sm">
+            {reference
+              ? "Could not verify this flower. Search by name."
+              : "No matches. Try another name."}
+          </p>
+        ) : null}
+        {onAddUnlinked && canKeepName ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11"
+            aria-description={`Use the name “${name}”.`}
+            disabled={disabled}
+            onClick={() => {
+              onAddUnlinked(name, example);
+              resetSearch();
+            }}
+          >
+            Add without a cultivar link
+          </Button>
         ) : null}
       </div>
       {current && !search.isFetching && search.data?.length ? (
@@ -233,7 +309,9 @@ export function TempListCultivarSearch({
                 ? search.data.length === 1
                   ? "This flower is already in your catalog."
                   : "All matches are already in your catalog."
-                : `${search.data.length} ${search.data.length === 1 ? "match" : "matches"}. Select a flower to add it.`}
+                : reference
+                  ? "Add this flower, then set your price."
+                  : `${search.data.length} ${search.data.length === 1 ? "match" : "matches"}. Select a flower to add it.`}
             </p>
           ) : null}
           {search.data.map((cultivar) => (
@@ -249,7 +327,7 @@ export function TempListCultivarSearch({
               aria-disabled={linkedIds?.has(cultivar.cultivarReferenceId)}
               onClick={() => {
                 if (linkedIds?.has(cultivar.cultivarReferenceId)) return;
-                onSelect(cultivar);
+                onSelect(cultivar, example);
                 resetSearch();
               }}
             >
@@ -257,6 +335,15 @@ export function TempListCultivarSearch({
                 <span className="text-primary flex items-center gap-1">
                   <Check aria-hidden="true" /> In your catalog
                 </span>
+              ) : reference ? (
+                <>
+                  {[getCandidateMeta(cultivar), getTempMeasurements(cultivar)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  <span className="text-primary mt-1 block text-sm font-semibold">
+                    Add to catalog
+                  </span>
+                </>
               ) : (
                 getCandidateMeta(cultivar)
               )}

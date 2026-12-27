@@ -1,7 +1,8 @@
 // @vitest-environment node
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CartItem } from "@/types";
+import type { InquiryItem } from "@/types";
+import type * as InquiryModule from "@/server/services/public-inquiry";
 
 const mocks = vi.hoisted(() => ({
   findListings: vi.fn(),
@@ -35,14 +36,13 @@ vi.mock("@/lib/utils/getBaseUrl", () => ({
   getCanonicalBaseUrl: () => "https://daylilycatalog.com",
 }));
 
-type InquiryModule = typeof import("@/server/services/public-inquiry");
-let sendPublicInquiry: InquiryModule["sendPublicInquiry"];
+let sendPublicInquiry: typeof InquiryModule.sendPublicInquiry;
 
 beforeAll(async () => {
   ({ sendPublicInquiry } = await import("@/server/services/public-inquiry"));
 });
 
-const baseItem: CartItem = {
+const baseItem: InquiryItem = {
   id: "cart-1",
   title: "Client title",
   price: 0.01,
@@ -89,7 +89,7 @@ describe("public inquiry cart validation", () => {
         userId: "seller-1",
         OR: [{ status: null }, { NOT: { status: "HIDDEN" } }],
       },
-      select: { id: true, title: true, price: true },
+      select: { id: true, title: true, description: true, price: true },
     });
     expect(mocks.findUser).toHaveBeenCalledWith({
       where: { id: "seller-1" },
@@ -102,6 +102,46 @@ describe("public inquiry cart validation", () => {
     expect(emailBody(0)).toContain("Database title – Qty: 2 ($25.00 each)");
     expect(emailBody(0)).toContain("Subtotal: $50.00");
     expect(emailBody(0)).not.toContain("Client title");
+  });
+
+  it("pairs each offer with the current public description in both emails", async () => {
+    mocks.findListings.mockResolvedValue([
+      {
+        id: "single",
+        title: "Happy Returns",
+        price: 8,
+        description: "Single fan",
+      },
+      {
+        id: "double",
+        title: "Happy Returns",
+        price: 12,
+        description: "  Double\r\nfan\n<b>Spring only</b>  ",
+      },
+    ]);
+    const untrusted = {
+      ...baseItem,
+      publicDescription: "Client description",
+      privateNote: "Grower only",
+    };
+    await sendPublicInquiry({
+      userId: "seller-1",
+      customerEmail: "buyer@example.test",
+      message: "",
+      inquiryItem: { ...untrusted, listingId: "double", quantity: 1 },
+      items: [{ ...untrusted, listingId: "single" }],
+    });
+
+    for (const body of [emailBody(0), emailBody(1)]) {
+      expect(body).toContain(
+        "Happy Returns – Qty: 1 ($12.00 each)\n  Double fan <b>Spring only</b>",
+      );
+      expect(body).toContain(
+        "Happy Returns – Qty: 2 ($8.00 each)\n  Single fan",
+      );
+      expect(body).toContain("Subtotal: $28.00");
+      expect(body).not.toMatch(/Client description|Grower only/);
+    }
   });
 
   it("omits invalid items and discloses the omission in both emails", async () => {

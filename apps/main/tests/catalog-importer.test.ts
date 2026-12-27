@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  createPlaygroundImportDraft,
+  selectPlaygroundListingsForImport,
+} from "@/app/(public)/playground/_lib/playground-import";
+import {
+  createTempListing,
+  toTempPreviewRow,
+} from "@/app/(public)/playground/_lib/temp-list";
+import {
   applyAutomaticCultivarMatches,
   assignCatalogImportDuplicateGroups,
   createCatalogCleanSpreadsheet,
@@ -17,6 +25,8 @@ import {
   suggestColumnMapping,
   usesPrivateNoteAsTitle,
   prepareCatalogImportListing,
+  type CatalogImportRow,
+  type CultivarMatchCandidate,
   type SpreadsheetCell,
 } from "@/lib/catalog-importer";
 import { getCultivarMatchConfidence } from "@/lib/cultivar-match-score";
@@ -920,55 +930,94 @@ describe("catalog importer normalization", () => {
     ).toBeNull();
   });
 
-  it("groups possible duplicates by linked cultivar ID", () => {
+  const awShucks = {
+    bloomSizeIn: null,
+    bloomSeason: null,
+    color: null,
+    confidence: 100,
+    cultivarReferenceId: "cultivar-aw-shucks",
+    displayName: "A.W. Shucks",
+    form: null,
+    hybridizer: null,
+    imageAsset: null,
+    imageUrl: null,
+    listingCount: 0,
+    normalizedName: "a.w. shucks",
+    ploidy: null,
+    rebloom: null,
+    scapeHeightIn: null,
+    year: null,
+  };
+
+  function playgroundRow(
+    name: string,
+    match: CultivarMatchCandidate | null = null,
+  ) {
+    const listing = createTempListing(name);
+    listing.cultivarReferenceId = match?.cultivarReferenceId ?? null;
+    return toTempPreviewRow(listing, match);
+  }
+
+  function duplicateSources(rows: CatalogImportRow[]) {
+    return rows.map((row) => row.duplicateOfSourceRow);
+  }
+
+  it.each([true, false])(
+    "flags mixed links across Playground batches before saving (linked first %s)",
+    (linkedFirst) => {
+      const linked = playgroundRow("Spring Sale", awShucks);
+      const unlinked = playgroundRow("spring  sale");
+      const selection = selectPlaygroundListingsForImport([
+        ...Array.from({ length: 99 }, (_, i) => playgroundRow(`Flower ${i}`)),
+        ...(linkedFirst ? [linked, unlinked] : [unlinked, linked]),
+      ]);
+      expect(selection.duplicates).toBe(1);
+      const pair =
+        createPlaygroundImportDraft(selection).matchedRows!.slice(-2);
+      expect(duplicateSources(pair)).toEqual([null, 101]);
+      expect(pair.map(getCatalogImportRowDisposition)).toEqual([
+        "ready",
+        "issue",
+      ]);
+      const kept = assignCatalogImportDuplicateGroups(
+        pair.map((row) => ({ ...row, duplicateAccepted: true })),
+      );
+      expect(duplicateSources(kept)).toEqual([null, null]);
+      expect(kept.map(getCatalogImportRowDisposition)).toEqual([
+        "ready",
+        "ready",
+      ]);
+    },
+  );
+
+  it("keeps aliases grouped by cultivar ID after removing a shared unlinked sale name", () => {
+    const other = { ...awShucks, cultivarReferenceId: "other" };
+    const selection = selectPlaygroundListingsForImport([
+      playgroundRow("Alias", awShucks),
+      playgroundRow("Sale", awShucks),
+      playgroundRow("Sale", other),
+      playgroundRow("Sale"),
+    ]);
+    const rows = createPlaygroundImportDraft(selection).matchedRows!;
+    expect(duplicateSources(rows)).toEqual([null, 2, 2, 2]);
+    const removed = assignCatalogImportDuplicateGroups(
+      rows.map((row) => (row.match ? row : { ...row, outputState: "removed" })),
+    );
+    expect(duplicateSources(removed)).toEqual([null, 2, null, null]);
+  });
+
+  it("checks the prepared name of a linked spreadsheet row", () => {
+    const sheet = [["Name"], ["Alias"], [awShucks.displayName], ["Alias"]];
     const rows = createCatalogImportRows({
       headerRowIndex: 0,
-      mapping: {
-        cultivarReferenceId: null,
-        description: null,
-        price: null,
-        privateNote: null,
-        title: 0,
-      },
-      rows: [["name"], ["A W Shucks"], ["A.W. Shucks plant two"]],
+      mapping: suggestColumnMapping(sheet, 0),
+      rows: sheet,
     });
-    const match = {
-      bloomSizeIn: null,
-      bloomSeason: null,
-      color: null,
-      confidence: 100,
-      cultivarReferenceId: "cultivar-aw-shucks",
-      displayName: "A.W. Shucks",
-      form: null,
-      hybridizer: null,
-      imageAsset: null,
-      imageUrl: null,
-      listingCount: 0,
-      normalizedName: "a.w. shucks",
-      ploidy: null,
-      rebloom: null,
-      scapeHeightIn: null,
-      year: null,
-    };
-
-    const grouped = assignCatalogImportDuplicateGroups(
-      rows.map((row) => ({ ...row, match })),
-    );
-
-    expect(grouped[0]?.duplicateOfSourceRow).toBeNull();
-    expect(grouped[1]?.duplicateOfSourceRow).toBe(2);
-
-    const accepted = grouped.map((row) => ({
-      ...row,
-      duplicateAccepted: true,
-      duplicateOfSourceRow: null,
-    }));
-
-    expect(
-      assignCatalogImportDuplicateGroups(accepted).every(
-        (row) => row.duplicateOfSourceRow === null,
-      ),
-    ).toBe(true);
+    const grouped = assignCatalogImportDuplicateGroups([
+      { ...rows[0]!, match: awShucks },
+      ...rows.slice(1),
+    ]);
+    expect(duplicateSources(grouped)).toEqual([null, 2, null]);
   });
 
   it("derives listing, link, review, issue, and unique-cultivar counts once", () => {

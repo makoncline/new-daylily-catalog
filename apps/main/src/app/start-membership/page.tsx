@@ -78,16 +78,15 @@ const marketingDarkSecondaryButton = `${marketingButtonBase} border border-white
 const HOW_IT_WORKS_STEPS = [
   {
     title: "Bring your catalog",
-    detail: "Upload a spreadsheet, add listings manually, or try a sample.",
+    detail: "Paste names, upload a spreadsheet, or search for a cultivar.",
   },
   {
-    title: "See the transformation",
-    detail:
-      "Review matched cultivars, photos, details, and buyer-friendly filters.",
+    title: "Check your matches",
+    detail: "Link a cultivar to see its image and details.",
   },
   {
-    title: "Prepare what matters",
-    detail: "Confirm uncertain names now, or continue with the ready listings.",
+    title: "Set your prices",
+    detail: "Edit your listings and prices. Download a copy for your records.",
   },
   {
     title: "Publish with Pro",
@@ -173,32 +172,28 @@ function StartMembershipHero() {
   return (
     <MarketingHero>
       <MarketingHeroContent
-        className="grid items-start gap-7 lg:min-h-[25rem] lg:grid-cols-[minmax(0,1fr)_31.5rem] lg:items-center lg:gap-8"
+        className="grid items-start gap-5 lg:min-h-[25rem] lg:grid-cols-[minmax(0,1fr)_31.5rem] lg:items-center lg:gap-8"
         data-testid="start-membership-page"
       >
         <div>
-          <div className="mb-6 lg:mb-3">
+          <div className="mb-3">
             <LaurelRatingBadge />
           </div>
 
-          <h1 className="max-w-4xl text-5xl leading-[0.95] font-semibold tracking-normal text-balance text-white lg:text-[4.8rem] lg:leading-[0.94]">
-            <span className="block">Your whole daylily catalog.</span>
-            <span className="block text-[#f4c477]">
-              One link buyers can browse.
-            </span>
+          <h1 className="max-w-4xl text-4xl leading-[0.95] font-semibold tracking-normal text-balance text-white min-[360px]:text-5xl lg:text-[4.8rem] lg:leading-[0.94]">
+            <span className="block">Your daylily catalog.</span>
+            <span className="block text-[#f4c477]">One link for buyers.</span>
           </h1>
 
-          <p className="mt-6 max-w-[34rem] text-xl leading-8 font-medium text-pretty text-[#dfe9dc] lg:mt-4 lg:text-lg lg:leading-7">
-            Add photos, prices, availability, notes, and contact info.{" "}
+          <p className="mt-4 max-w-[34rem] text-lg leading-7 font-medium text-pretty text-[#dfe9dc]">
             {SUBSCRIPTION_CONFIG.COPY.MARKETING.HERO}
           </p>
 
-          <div className="mt-8 flex flex-col gap-4 lg:mt-5 lg:flex-row lg:gap-5">
+          <div className="mt-5 flex flex-col gap-4 lg:flex-row lg:gap-5">
             <SellerLandingOnboardingCta
               ctaId="seller-landing-hero-primary"
               ctaLabel="Create your catalog"
               className={marketingPrimaryButton}
-              testId="start-membership-checkout"
             />
 
             <SellerLandingExampleLink
@@ -219,10 +214,11 @@ function StartMembershipHero() {
           className="border-y border-white/28 py-6 text-white backdrop-blur-[2px] lg:border-y-0 lg:border-l lg:py-1 lg:pl-10"
         >
           <p className="text-sm font-bold tracking-[0.18em] text-[#f4c477] uppercase">
-            Grower membership
+            Publish with Pro
           </p>
-          <h2 className="mt-4 text-4xl leading-tight font-semibold tracking-normal text-white lg:text-5xl">
-            Publish when you are ready
+          <h2 className="mt-2 text-xl leading-tight font-semibold tracking-normal text-white min-[360px]:text-2xl sm:text-3xl">
+            {SUBSCRIPTION_CONFIG.OFFER.MONTHLY_USD}/month or{" "}
+            {SUBSCRIPTION_CONFIG.OFFER.ANNUAL_USD}/year
           </h2>
           <p className="mt-3 max-w-lg text-lg leading-7 text-[#dfe9dc]">
             {SUBSCRIPTION_CONFIG.COPY.MARKETING.VALUE_PANEL}

@@ -7,6 +7,7 @@ export const dynamic = "force-dynamic";
 export const dynamicParams = true;
 
 interface PageProps {
+  searchParams?: Promise<{ live?: string | string[] }>;
   params: Promise<{
     userSlugOrId: string;
   }>;
@@ -20,9 +21,10 @@ export async function generateMetadata({ params }: PageProps) {
   });
 }
 
-export default async function Page({ params }: PageProps) {
+export default async function Page({ params, searchParams }: PageProps) {
   const { userSlugOrId } = await params;
   return renderPublicProfilePage({
+    live: (await searchParams)?.live === "1",
     requestedPage: 1,
     userSlugOrId,
   });

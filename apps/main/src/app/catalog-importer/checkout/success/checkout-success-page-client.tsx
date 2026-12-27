@@ -11,12 +11,13 @@ import { api } from "@/trpc/react";
 import { CheckoutSignIn } from "../checkout-sign-in";
 import { CheckoutStatusPage } from "../checkout-status-page";
 import {
-  CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
+  getCatalogImporterMembershipPath,
   CATALOG_IMPORTER_RETURN_PATH,
 } from "@/lib/catalog-importer-membership";
 
 interface CheckoutStatus {
   sessionId: string;
+  importId: string;
   email: string;
   status: string | null;
   isActive: boolean;
@@ -35,6 +36,7 @@ export function CheckoutSuccessPageClient({
   const hasStartedClaim = useRef(false);
   const lastClaim = useRef<{ sessionId: string; userId: string } | null>(null);
   const activeSessionId = status?.isActive ? status.sessionId : null;
+  const importId = status?.importId;
   const returnTo = status
     ? `/catalog-importer/checkout/success?session_id=${encodeURIComponent(
         status.sessionId,
@@ -42,7 +44,7 @@ export function CheckoutSuccessPageClient({
     : CATALOG_IMPORTER_RETURN_PATH;
 
   const claimCheckoutAndContinue = useCallback(() => {
-    if (!activeSessionId || hasStartedClaim.current) {
+    if (!activeSessionId || !importId || hasStartedClaim.current) {
       return;
     }
 
@@ -55,7 +57,7 @@ export function CheckoutSuccessPageClient({
         onSuccess: () => {
           router.replace(
             withSubscribeSuccessSyncedParam(
-              CATALOG_IMPORTER_MEMBERSHIP_RETURN_PATH,
+              getCatalogImporterMembershipPath(importId),
             ),
           );
         },
@@ -64,7 +66,7 @@ export function CheckoutSuccessPageClient({
         },
       },
     );
-  }, [activeSessionId, claimCheckout, router]);
+  }, [activeSessionId, claimCheckout, importId, router]);
 
   useEffect(() => {
     if (!isLoaded || !userId || !activeSessionId) {

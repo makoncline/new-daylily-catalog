@@ -5,6 +5,7 @@ import {
   catalogCaptureBlock,
 } from "@/components/private-catalog";
 import {
+  Suspense,
   useState,
   useCallback,
   useSyncExternalStore,
@@ -33,7 +34,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useCheckoutCanceledAnalytics } from "@/hooks/use-checkout-canceled-analytics";
-import type { CultivarMatchCandidate } from "@/lib/catalog-importer";
+import type {
+  CultivarMatchCandidate,
+  ParsedSpreadsheet,
+} from "@/lib/catalog-importer";
+import type { CatalogInputDraft } from "../_lib/catalog-input";
+import { selectTempSheet } from "../_lib/temp-list-spreadsheet";
 import {
   normalizeCatalogImportName,
   normalizeCatalogListNames,
@@ -72,12 +78,15 @@ import {
 } from "../_lib/temp-list-review-store";
 import { TempListVerify } from "./temp-list-verify";
 import {
+  addReviewedFlowers,
   getTempDuplicateIds,
   matchReviewListings,
   type TempReviewRow,
 } from "../_lib/temp-list-review";
 import { TempListInput } from "./temp-list-input";
+import { clearFlowerLink, OpenLinkedFlower } from "./temp-list-cultivar-search";
 import { TempListEditor } from "./temp-list-editor";
+import { FirstPlaygroundPrice } from "./first-playground-price";
 import { TempListPreview } from "./temp-list-preview";
 
 const addedToastId = "playground-added";
@@ -99,7 +108,9 @@ function updateTempListing(updated: TempListing) {
   const previous = current.find((row) => row.id === updated.id);
   if (
     !writeTempList(
-      current.map((row) => (row.id === updated.id ? updated : row)),
+      current.map((row) =>
+        row.id === updated.id ? { ...updated, fromExample: undefined } : row,
+      ),
     )
   )
     return false;
@@ -133,6 +144,7 @@ function addTempListingsToList(ids: string[], title: string) {
     selectedIds.has(listing.id)
       ? {
           ...listing,
+          fromExample: undefined,
           lists: normalizeCatalogListNames([...(listing.lists ?? []), title]),
         }
       : listing,
@@ -195,14 +207,14 @@ export function TempListClient() {
   }
   const duplicates = getTempDuplicateIds(review, listings);
   const uniqueReview = review.filter((row) => !duplicates.has(row.listing.id));
+  const pendingCount = uniqueReview.length + reviewIssues.length;
+  const readyCount = uniqueReview.filter(
+    (row) => row.match !== null || row.keepUnlinked,
+  ).length;
   const reviewSummary =
     review.length || reviewIssues.length
       ? [
-          [
-            uniqueReview.filter((row) => row.match !== null || row.keepUnlinked)
-              .length,
-            "ready",
-          ],
+          [readyCount, "ready"],
           [
             uniqueReview.filter(
               (row) => !row.match && row.candidates.length && !row.keepUnlinked,
@@ -224,7 +236,24 @@ export function TempListClient() {
           .join(" · ")
       : null;
   const [adding, setAdding] = useState(false);
-  const [inputOpen, setInputOpen] = useState(false);
+  const [fresh, setFresh] = useState<ReadonlySet<string> | null>(null);
+  const [inputView, setInputView] = useState<"auto" | "expanded" | "flower">(
+    "auto",
+  );
+  const inputOpen = inputView !== "auto";
+  const openLinkedFlower = useCallback(() => setInputView("flower"), []);
+  function setInputOpen(open: boolean) {
+    if (inputView === "flower") clearFlowerLink();
+    setInputView(open ? "expanded" : "auto");
+  }
+  const [otherSheets, setOtherSheets] = useState<ParsedSpreadsheet | null>(
+    null,
+  );
+  const [replacement, setReplacement] = useState<{
+    original: typeof draft;
+    change: Partial<CatalogInputDraft> | TempInputBatch;
+  } | null>(null);
+  const inputRef = useRef<HTMLDivElement>(null);
   const checkVersion = useRef(0);
   const pendingCheck = useRef<AbortController | null>(null);
   useEffect(
@@ -241,7 +270,6 @@ export function TempListClient() {
     setEditing(listing);
   }, []);
   const [resetOpen, setResetOpen] = useState(false);
-  const [exampleIds, setExampleIds] = useState<string[]>([]);
   const catalogRef = useRef<HTMLElement>(null);
   const reviewRef = useRef<HTMLElement>(null);
   const starting = !listings.length && !reviewSummary;
@@ -288,13 +316,29 @@ export function TempListClient() {
   const remainingCapacity = Math.max(0, MAX_TEMP_LISTINGS - listings.length);
   const loadError = details.error?.message;
 
-  function clearReview() {
+  function changeInput(change: Partial<CatalogInputDraft> | TempInputBatch) {
+    if ("listings" in change) return checkListings(change);
     checkVersion.current++;
     pendingCheck.current?.abort();
     setAdding(false);
-    setReview([]);
-    setReviewIssues([]);
     setError(null);
+    if (change.sheet !== undefined) setOtherSheets(null);
+    updateTempReview((current) => ({
+      ...current,
+      ...change,
+      review: [],
+      issues: [],
+    }));
+  }
+
+  function requestInputChange(
+    change: Partial<CatalogInputDraft> | TempInputBatch,
+  ) {
+    if (pendingCount) {
+      setReplacement({ original: draft, change });
+      return;
+    }
+    return changeInput(change);
   }
 
   function save(
@@ -320,7 +364,11 @@ export function TempListClient() {
     return writeTempList(next, { requirePersistence });
   }
 
-  function addFlower(name: string, cultivar?: CultivarMatchCandidate) {
+  function addFlower(
+    name: string,
+    cultivar?: CultivarMatchCandidate,
+    example = false,
+  ) {
     const current = getTempListSnapshot().listings;
     const duplicate = current.some((listing) =>
       cultivar
@@ -339,30 +387,19 @@ export function TempListClient() {
     }
     const listing = createTempListing(name);
     if (cultivar) listing.cultivarReferenceId = cultivar.cultivarReferenceId;
+    if (example && cultivar) listing.fromExample = true;
     if (!save([...current, listing], cultivar ? [cultivar] : [])) return;
     setError(null);
-    if (!getTempListSnapshot().storageError)
-      toast.success(`${name} added`, {
-        id: addedToastId,
-        className: catalogCaptureBlock,
-      });
-  }
-
-  function addExamples(flowers: CultivarMatchCandidate[]) {
-    if (getTempListSnapshot().listings.length || !flowers.length) return;
-    const examples = flowers.map((flower) => ({
-      ...createTempListing(flower.displayName),
-      cultivarReferenceId: flower.cultivarReferenceId,
-    }));
-    if (!save(examples, flowers)) return;
-    setError(null);
-    setExampleIds(examples.map((row) => row.id));
-    focusSection(catalogRef);
-    if (!getTempListSnapshot().storageError)
-      toast.success(
-        `${examples.length} ${examples.length === 1 ? "flower" : "flowers"} added. Select a flower to edit it.`,
-        { id: addedToastId },
-      );
+    if (getTempListSnapshot().storageError) return;
+    if (!current.length) {
+      setFresh(example ? null : new Set([listing.id]));
+      focusSection(catalogRef);
+      return;
+    }
+    toast.success(`${name} added`, {
+      id: addedToastId,
+      className: catalogCaptureBlock,
+    });
   }
 
   async function checkListings({
@@ -392,8 +429,11 @@ export function TempListClient() {
         controller.signal,
       );
       if (version !== checkVersion.current) return false;
-      setReview(checked.rows);
-      setReviewIssues([...issues, ...checked.issues]);
+      updateTempReview((current) => ({
+        ...current,
+        review: checked.rows,
+        issues: [...issues, ...checked.issues],
+      }));
       setInputOpen(false);
       focusSection(reviewRef);
       return true;
@@ -510,7 +550,11 @@ export function TempListClient() {
     const remaining = review.filter(
       (row) => !duplicates.has(row.listing.id) && !addedIds.has(row.listing.id),
     );
-    if (listings.length + added.length > MAX_TEMP_LISTINGS) {
+    const next = addReviewedFlowers(
+      listings,
+      added.map(({ listing }) => listing),
+    );
+    if (next.length > MAX_TEMP_LISTINGS) {
       setError(catalogCapacityMessage(remainingCapacity));
       return;
     }
@@ -521,7 +565,7 @@ export function TempListClient() {
           : null,
         () =>
           save(
-            [...listings, ...added.map(({ listing }) => listing)],
+            next,
             added.flatMap(({ match }) => (match ? [match] : [])),
             true,
           ),
@@ -533,13 +577,37 @@ export function TempListClient() {
       return;
     }
 
+    if (listings.every((row) => row.fromExample))
+      setFresh(
+        new Set(next.filter((row) => !row.fromExample).map((row) => row.id)),
+      );
+    if (!remaining.length && !reviewIssues.length) {
+      const sheet = draft.sheet;
+      const workbook = sheet?.workbook;
+      setOtherSheets(
+        sheet && workbook && workbook.sheets.length > 1
+          ? {
+              ...workbook,
+              sheets: workbook.sheets.filter(
+                (_, index) => index !== sheet.index,
+              ),
+            }
+          : null,
+      );
+    }
     setError(null);
     setInputOpen(false);
-    focusSection(
-      remaining.length || reviewIssues.length ? reviewRef : catalogRef,
-    );
+    focusSection(catalogRef);
+    const created = next.length - listings.length;
+    const updated = added.length - created;
     toast.success(
-      `${added.length} added${duplicates.size ? ` · ${duplicates.size} duplicates skipped` : ""}`,
+      [
+        created && `${created} added`,
+        updated && `${updated} updated`,
+        duplicates.size && `${duplicates.size} duplicates skipped`,
+      ]
+        .filter(Boolean)
+        .join(" · "),
       { id: addedToastId },
     );
   }
@@ -597,8 +665,9 @@ export function TempListClient() {
           </div>
           {starting && (
             <p className="text-muted-foreground mt-3 max-w-2xl text-pretty sm:text-lg">
-              Try prices and print cards without an account. Your work stays in
-              this browser and never changes your live catalog.
+              Paste your price list or upload a spreadsheet. Link a cultivar to
+              see its image and details. No account needed. Your work stays in
+              this browser.
             </p>
           )}
         </header>
@@ -664,12 +733,23 @@ export function TempListClient() {
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
+        <Suspense fallback={null}>
+          <OpenLinkedFlower onOpen={openLinkedFlower} />
+        </Suspense>
         {columnReview}
         {reviewSummary && !columnReview && (
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-muted-foreground min-w-0 text-sm" role="status">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p
+              className="text-muted-foreground min-w-0 grow text-sm"
+              role="status"
+            >
               {reviewSummary}
             </p>
+            {listings.length > 0 && (
+              <Button variant="link" onClick={() => focusSection(catalogRef)}>
+                View catalog ({listings.length})
+              </Button>
+            )}
             <Button
               variant="outline"
               aria-expanded={inputOpen}
@@ -682,32 +762,35 @@ export function TempListClient() {
         )}
         <div
           id="playground-input"
+          ref={inputRef}
+          tabIndex={-1}
+          className="scroll-mt-4 outline-none"
           hidden={Boolean(reviewSummary) && !inputOpen && !columnReview}
         >
           <TempListInput
             sheetNeedsReview={Boolean(columnReview)}
-            onSourceChange={clearReview}
             disabled={!ready || !reviewReady || busy || writeBlocked}
             remaining={remainingCapacity}
-            draft={draft}
-            onDraftChange={(change) =>
-              updateTempReview((current) => ({ ...current, ...change }))
+            draft={
+              inputView === "flower" ? { ...draft, input: "single" } : draft
             }
+            onDraftChange={(change) => {
+              if (change.input) {
+                if (inputView === "flower") setInputOpen(true);
+                updateTempReview((current) => ({ ...current, ...change }));
+              } else {
+                void requestInputChange(change);
+              }
+            }}
             checking={adding}
             reviewing={Boolean(reviewSummary)}
             hasCatalog={listings.length > 0}
-            onAdd={checkListings}
-            onSelect={(cultivar) => addFlower(cultivar.displayName, cultivar)}
-            onAddUnlinked={addFlower}
-            onAddExamples={
-              starting &&
-              !draft.sheet &&
-              !draft.names.trim() &&
-              ready &&
-              reviewReady &&
-              !writeBlocked
-                ? addExamples
-                : undefined
+            onAdd={async (batch) => (await requestInputChange(batch)) ?? false}
+            onSelect={(cultivar, example) =>
+              addFlower(cultivar.displayName, cultivar, example)
+            }
+            onAddUnlinked={(name, example) =>
+              addFlower(name, undefined, example)
             }
             linkedIds={new Set(linked.map((row) => row.cultivarReferenceId!))}
           />
@@ -721,13 +804,28 @@ export function TempListClient() {
             onRemoveIssue={(id) =>
               setReviewIssues(reviewIssues.filter((issue) => issue.id !== id))
             }
-            onKeepUnlinked={(id) =>
-              setReview(
-                review.map((row) =>
-                  row.listing.id === id ? { ...row, keepUnlinked: true } : row,
+            onKeepUnlinked={(ids) => {
+              setReview((rows) =>
+                rows.map((row) =>
+                  ids.has(row.listing.id)
+                    ? { ...row, keepUnlinked: true }
+                    : row,
                 ),
-              )
-            }
+              );
+              if (ids.size > 1) {
+                focusSection(reviewRef);
+                showUndo(`${ids.size} names kept unlinked`, () => {
+                  setReview((rows) =>
+                    rows.map((row) =>
+                      ids.has(row.listing.id) && row.keepUnlinked
+                        ? { ...row, keepUnlinked: false }
+                        : row,
+                    ),
+                  );
+                  return true;
+                });
+              }
+            }}
             onAccept={(id, candidate) =>
               setReview(
                 review.map((row) =>
@@ -769,7 +867,7 @@ export function TempListClient() {
             onRecheck={recheckName}
             onCorrectIssue={correctIssue}
             onAddReady={addReady}
-            onClear={clearReview}
+            onClear={() => void requestInputChange({})}
           />
         ) : null}
         {listings.length > 0 ? (
@@ -779,20 +877,46 @@ export function TempListClient() {
             className="flex min-w-0 scroll-mt-4 flex-col gap-3 border-t pt-4 outline-none sm:pt-5"
             aria-label="Your catalog"
           >
-            <TempListPreview
-              showCards={listings.some((row) => exampleIds.includes(row.id))}
-              rows={rows}
-              storageError={storageError}
-              loadError={loadError}
-              pendingReviewCount={uniqueReview.length + reviewIssues.length}
-              waitingForMatches={linked.length > 0 && details.isPending}
-              onReset={() => setResetOpen(true)}
-              busy={!ready || busy || writeBlocked}
-              onEdit={openEditor}
-              onUpdate={updateTempListing}
-              onRemove={removeTempListings}
-              onAddToList={addTempListingsToList}
-            />
+            <FirstPlaygroundPrice fresh={storageError ? null : fresh}>
+              <TempListPreview
+                showCards={linked.length > 0}
+                rows={rows}
+                storageError={storageError}
+                loadError={loadError}
+                review={
+                  pendingCount
+                    ? {
+                        count: pendingCount,
+                        ready: readyCount,
+                        saved: !reviewStorageError,
+                        onReview: () => focusSection(reviewRef),
+                      }
+                    : undefined
+                }
+                waitingForMatches={linked.length > 0 && details.isPending}
+                onReset={() => setResetOpen(true)}
+                onAnotherSheet={
+                  otherSheets &&
+                  !draft.sheet &&
+                  !draft.names &&
+                  !reviewSummary &&
+                  remainingCapacity > 0
+                    ? () => {
+                        void changeInput({
+                          input: "spreadsheet",
+                          sheet: selectTempSheet(otherSheets, 0),
+                        });
+                        focusSection(inputRef);
+                      }
+                    : undefined
+                }
+                busy={!ready || busy || writeBlocked}
+                onEdit={openEditor}
+                onUpdate={updateTempListing}
+                onRemove={removeTempListings}
+                onAddToList={addTempListingsToList}
+              />
+            </FirstPlaygroundPrice>
           </section>
         ) : null}
       </div>
@@ -828,6 +952,39 @@ export function TempListClient() {
           }
         />
       ) : null}
+      <Dialog
+        open={!!replacement}
+        onOpenChange={(open) => {
+          if (!open) setReplacement(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Clear this review?</DialogTitle>
+            <DialogDescription>
+              You will lose changes to {pendingCount}{" "}
+              {pendingCount === 1 ? "flower" : "flowers"} in review. Your
+              catalog stays the same.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReplacement(null)}>
+              Keep review
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={busy || writeBlocked}
+              onClick={() => {
+                if (replacement?.original === getTempReviewSnapshot().draft)
+                  void changeInput(replacement.change);
+                setReplacement(null);
+              }}
+            >
+              Clear review
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={resetOpen} onOpenChange={setResetOpen}>
         <DialogContent>
           <DialogHeader>
@@ -864,6 +1021,7 @@ export function TempListClient() {
                   return;
                 }
                 setResetOpen(false);
+                setOtherSheets(null);
                 showUndo("List reset", () => restoreTempListings(listings));
               }}
             >

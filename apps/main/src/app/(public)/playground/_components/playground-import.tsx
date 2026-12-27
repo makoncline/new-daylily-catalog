@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import {
   AlertDialog,
@@ -17,8 +17,12 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
-import { trackPlaygroundReady } from "@/app/catalog-importer/preview/events";
+import { PlaygroundProPrice } from "./playground-pro-price";
+import { FirstPrice } from "./first-playground-price";
+import {
+  trackPlaygroundStage,
+  trackPlaygroundReady,
+} from "@/app/catalog-importer/preview/events";
 import { capturePosthogEvent } from "@/lib/analytics/posthog";
 import { getCatalogImportTelemetryCounts } from "@/lib/catalog-importer";
 import type { CatalogImporterDraft } from "@/lib/catalog-importer-draft";
@@ -31,6 +35,7 @@ import {
   selectPlaygroundListingsForImport,
   type PlaygroundHandoffIntent,
 } from "../_lib/playground-import";
+import { PlaygroundBuyerPreview } from "./playground-buyer-preview";
 import type { TempPreviewRow } from "../_lib/temp-list";
 
 // eslint-disable-next-line shadcn/no-unknown-classes, shadcn/no-restyle -- PostHog uses this marker to exclude private text from recordings.
@@ -39,11 +44,18 @@ const privateLabel = "ph-no-capture wrap-anywhere";
 export function PlaygroundImport({
   rows,
   disabled,
-  pendingReviewCount = 0,
+  hasPriceError = false,
+  review,
 }: {
   rows: TempPreviewRow[];
   disabled: boolean;
-  pendingReviewCount?: number;
+  hasPriceError?: boolean;
+  review?: {
+    count: number;
+    ready: number;
+    saved: boolean;
+    onReview: () => void;
+  };
 }) {
   const router = useRouter();
   const [continuing, setContinuing] = useState(false);
@@ -52,6 +64,7 @@ export function PlaygroundImport({
   const [prompt, setPrompt] = useState<{
     intent: PlaygroundHandoffIntent;
     draft: CatalogImporterDraft;
+    update: boolean;
   } | null>(null);
 
   const viewer = useQuery(
@@ -104,17 +117,50 @@ export function PlaygroundImport({
     [rows],
   );
   const count = selection.valid.length;
-  const cannotContinue = disabled || !count || continuing;
+  const priced = selection.previewRows.filter(
+    ({ listing }) => listing.price !== null,
+  ).length;
+  const displayOnly = count > 0 && !priced;
+  const benefit = displayOnly
+    ? "Add prices so buyers can put flowers in their cart and email you their list."
+    : priced < selection.previewRows.length
+      ? "Buyers can pick priced flowers and email you their list."
+      : "Buyers pick daylilies from your catalog and email you their list.";
+  const cannotContinue =
+    disabled ||
+    hasPriceError ||
+    !count ||
+    continuing ||
+    review?.saved === false;
   const checkingViewer = viewer.isPending;
   const viewerState = viewer.data ?? null;
   const isPro = viewerState === "pro";
   const showSignIn = viewerState === null || viewerState === "anonymous";
+
+  const price = useContext(FirstPrice);
+  const guest =
+    viewerState === "anonymous" &&
+    !rows.some(({ listing }) => listing.id.startsWith("preview-"));
+  useEffect(() => {
+    if (
+      guest &&
+      !cannotContinue &&
+      price?.seenId &&
+      selection.valid.some(
+        ({ listing }) =>
+          listing.id === price.seenId && (listing.price ?? 0) > 0,
+      )
+    )
+      trackPlaygroundStage("playground_price_visible");
+  }, [guest, cannotContinue, price?.seenId, selection.valid]);
 
   async function runHandoff(
     intent: PlaygroundHandoffIntent,
     approvedDraft?: CatalogImporterDraft,
   ) {
     if (busy.current || cannotContinue) return;
+    if (guest && intent === "continue" && !approvedDraft)
+      trackPlaygroundStage("playground_pro_clicked");
     busy.current = true;
     setContinuing(true);
     setError(null);
@@ -124,8 +170,17 @@ export function PlaygroundImport({
         intent,
         approvedDraft,
       );
-      if (result.status === "confirm-overwrite") {
-        setPrompt({ intent, draft: result.draft });
+      if (result.status === "recover-account") {
+        setPrompt(null);
+        router.push(result.destination);
+        return;
+      }
+      if (result.status !== "ready") {
+        setPrompt({
+          intent,
+          draft: result.draft,
+          update: result.status === "confirm-update",
+        });
         reset();
         return;
       }
@@ -140,6 +195,8 @@ export function PlaygroundImport({
         trackPlaygroundReady(result.draft, selection.rows.length);
       router.push(result.destination);
     } catch (cause) {
+      if (guest && intent === "continue")
+        trackPlaygroundStage("playground_handoff_failed");
       setPrompt(null);
       setError(
         cause instanceof Error
@@ -158,7 +215,7 @@ export function PlaygroundImport({
       {checkingViewer ? (
         <p
           role="status"
-          className="text-muted-foreground flex items-center gap-2 py-2 text-sm"
+          className="text-muted-foreground flex items-center gap-2 py-2 text-sm max-sm:min-h-36"
         >
           <Spinner aria-hidden="true" />
           Checking your account…
@@ -169,7 +226,9 @@ export function PlaygroundImport({
             <h3 className="text-foreground text-base font-semibold tracking-tight sm:text-lg">
               {isPro
                 ? "Add to your catalog"
-                : "Sell your daylilies with one link"}
+                : displayOnly
+                  ? "Share your daylilies with one link"
+                  : "Sell your daylilies with one link"}
             </h3>
             <p className="max-w-md text-pretty">
               {isPro
@@ -178,14 +237,21 @@ export function PlaygroundImport({
                   : count === 1
                     ? "Review your listing before you import it."
                     : `Choose which of your ${count.toLocaleString()} listings to import.`
-                : "Buyers pick daylilies from your catalog and email you their list."}
+                : benefit}
+              {!isPro && !cannotContinue && (
+                <>
+                  {" "}
+                  <PlaygroundBuyerPreview
+                    rows={selection.previewRows}
+                    duplicates={selection.duplicates}
+                    priced={priced}
+                    guest={guest}
+                    onPublish={() => void runHandoff("continue")}
+                  />
+                </>
+              )}
             </p>
-            {!isPro ? (
-              <p className="text-foreground pt-0.5 font-medium sm:pt-1">
-                {SUBSCRIPTION_CONFIG.OFFER.MONTHLY_USD}/month or{" "}
-                {SUBSCRIPTION_CONFIG.OFFER.ANNUAL_USD}/year
-              </p>
-            ) : null}
+            {!isPro && <PlaygroundProPrice />}
             {selection.sharedListTitle ? (
               <p className={privateLabel} data-sentry-mask>
                 The import page will prefill the list “
@@ -213,13 +279,29 @@ export function PlaygroundImport({
                 review before import.
               </p>
             ) : null}
-            {pendingReviewCount > 0 ? (
-              <p>
-                {pendingReviewCount.toLocaleString()} unreviewed{" "}
-                {pendingReviewCount === 1 ? "entry stays" : "entries stay"} in
-                Playground review.
-              </p>
+            {review ? (
+              <div>
+                <button
+                  type="button"
+                  className="text-primary hover:text-primary/80 min-h-9 font-medium underline underline-offset-4"
+                  onClick={review.onReview}
+                >
+                  Review {review.count.toLocaleString()} more
+                </button>
+                {review.ready > 0 &&
+                  ` · ${review.ready.toLocaleString()} ready to add`}
+                {!review.saved && (
+                  <p role="alert" className="text-destructive">
+                    This review is not saved. Finish it before you leave.
+                  </p>
+                )}
+              </div>
             ) : null}
+            {hasPriceError && (
+              <p role="alert" className="text-destructive">
+                Correct each invalid price or select Revert.
+              </p>
+            )}
             {error ? (
               <p role="alert" className="text-destructive">
                 {error}
@@ -262,22 +344,36 @@ export function PlaygroundImport({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Replace your saved import draft?
+              {prompt?.update
+                ? "Review your Playground changes?"
+                : "Replace your saved import draft?"}
             </AlertDialogTitle>
             <AlertDialogDescription className={privateLabel} data-sentry-mask>
-              Continuing replaces{" "}
-              {prompt?.draft.parsedSpreadsheet?.fileName ?? "the saved import"}{" "}
-              and its changes in this browser. Your Playground catalog stays
-              saved.
+              {prompt?.update ? (
+                <>
+                  Use your current flowers in this import. Saved listings won’t
+                  change. Open a saved listing to edit it.
+                </>
+              ) : (
+                <>
+                  Continuing replaces{" "}
+                  {prompt?.draft.parsedSpreadsheet?.fileName ??
+                    "the saved import"}{" "}
+                  and its changes in this browser. Your Playground catalog stays
+                  saved.
+                </>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="sm:flex-wrap">
             <AlertDialogCancel disabled={continuing}>
-              Keep existing draft
+              {prompt?.update ? "Cancel" : "Keep existing draft"}
             </AlertDialogCancel>
-            <Button asChild variant="outline">
-              <Link href="/catalog-importer">Open existing import</Link>
-            </Button>
+            {!prompt?.update && (
+              <Button asChild variant="outline">
+                <Link href="/catalog-importer">Open existing import</Link>
+              </Button>
+            )}
             <AlertDialogAction
               disabled={cannotContinue}
               onClick={(event) => {
@@ -286,7 +382,7 @@ export function PlaygroundImport({
               }}
             >
               {continuing ? <Spinner data-icon="inline-start" /> : null}
-              Replace draft and continue
+              {prompt?.update ? "Review changes" : "Replace draft and continue"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

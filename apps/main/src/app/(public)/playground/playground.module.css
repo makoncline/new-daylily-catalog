@@ -24,23 +24,18 @@
 .workspace .listing {
   min-width: 0;
   box-shadow: none;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: calc(3 * var(--spacing));
+  padding: calc(3 * var(--spacing));
 }
 
-@media (width < 40rem) {
-  .workspace .listing {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    column-gap: calc(3 * var(--spacing));
-    padding: calc(3 * var(--spacing));
-  }
-
-  .listing > [data-slot="catalog-listing-card-media"] {
-    grid-row: span 2;
-    width: clamp(4.5rem, 24vw, 7.5rem);
-    align-self: start;
-    overflow: hidden;
-    border-radius: var(--radius);
-  }
+.listing > [data-slot="catalog-listing-card-media"] {
+  grid-row: span 2;
+  width: clamp(4.5rem, 24vw, 7.5rem);
+  align-self: start;
+  overflow: hidden;
+  border-radius: var(--radius);
 }
 
 .workspace .reviewTable {

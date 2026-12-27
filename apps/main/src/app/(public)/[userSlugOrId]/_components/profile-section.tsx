@@ -12,12 +12,17 @@ import {
 import { FloatingCartButton } from "@/components/floating-cart-button";
 import { type RouterOutputs } from "@/trpc/react";
 import { H1, P } from "@/components/typography";
+import { getPublicGardenName } from "@/lib/profile-content";
+import { useLiveCatalog } from "@/hooks/use-live-catalog";
+import { getPublicProfilePagePath } from "@/lib/public-catalog-url-state";
 
 interface ProfileSectionProps {
   profile: RouterOutputs["public"]["getProfile"];
 }
 
 export function ProfileSection({ profile }: ProfileSectionProps) {
+  const live = useLiveCatalog();
+  const catalogHref = getPublicProfilePagePath(profile.slug ?? profile.id, 1, live);
   const updatedAtTimestamp = profile.updatedAt
     ? Date.parse(String(profile.updatedAt))
     : null;
@@ -35,8 +40,8 @@ export function ProfileSection({ profile }: ProfileSectionProps) {
           <LastUpdatedBadge timestamp={updatedAtTimestamp} />
         )}
       </div>
-      <H1 className="text-[clamp(24px,5vw,48px)]">
-        {profile.title ?? "Unnamed Garden"}
+      <H1 className="text-[clamp(24px,5vw,48px)] wrap-anywhere">
+        {getPublicGardenName(profile.title)}
       </H1>
       <div className="flex items-center gap-2">
         {profile.location && <LocationBadge location={profile.location} />}
@@ -51,9 +56,11 @@ export function ProfileSection({ profile }: ProfileSectionProps) {
         <Link href="#listings" prefetch={false}>
           <ListingCountBadge count={profile._count.listings} />
         </Link>
-        <Link href={`/${profile.slug ?? profile.id}#lists`} prefetch={false}>
-          <ListCountBadge count={profile.listCount} />
-        </Link>
+        {profile.listCount > 0 && (
+          <Link href={`${catalogHref}#lists`} prefetch={false}>
+            <ListCountBadge count={profile.listCount} />
+          </Link>
+        )}
       </div>
 
       <FloatingCartButton

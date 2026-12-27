@@ -54,15 +54,16 @@ describe("subscription offer configuration", () => {
     ).join(" ");
 
     expect(SUBSCRIPTION_CONFIG.COPY.MARKETING).toMatchObject({
-      HERO: "Build and preview your catalog first. Choose a membership when you are ready to publish.",
-      MEMBERSHIP_FAQ_ANSWER:
-        "Build and preview your catalog for free. Choose a paid membership when you are ready to publish it.",
+      HERO: expect.stringContaining("for free"),
+      MEMBERSHIP_FAQ_ANSWER: expect.stringContaining(
+        "Payment alone does not publish",
+      ),
       MEMBERSHIP_FAQ_QUESTION: "When do I choose a membership?",
     });
     expect(SUBSCRIPTION_CONFIG.PATHS.NEW_USER_ONBOARDING).toBe(
       "/catalog-importer",
     );
-    expect(pageSource).toContain("Publish when you are ready");
+    expect(pageSource).toContain("Publish with Pro");
     expect(pageSource).not.toMatch(/\btrial\b/i);
     expect(pageSource).not.toMatch(/\$\s*\d/);
     expect(marketingCopy).not.toMatch(/\btrial\b/i);

@@ -5,9 +5,6 @@ import { MainContent } from "@/app/(public)/_components/main-content";
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { getCanonicalBaseUrl } from "@/lib/utils/getBaseUrl";
 import { serializeJsonLd } from "@/lib/utils/json-ld";
-import { SellerIntentLink } from "@/components/seller-intent-link";
-import { buttonVariants } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import {
   CultivarPageRoot,
   CultivarPageSection,
@@ -79,28 +76,11 @@ export default async function CultivarPage({ params }: PageProps) {
             <CultivarGardenPhotosSection photos={cultivarPage.gardenPhotos} />
           </CultivarPageSection>
 
-          <CultivarPageSection>
-            <div className="bg-card flex flex-col gap-3 rounded-lg border p-4 lg:flex-row lg:items-center lg:justify-between">
-              <p className="text-sm">
-                Want your catalog listed here? Create your catalog and publish
-                when ready.
-              </p>
-              <SellerIntentLink
-                className={cn(buttonVariants({ size: "sm" }))}
-                entrySurface="cultivar_page_inline_cta"
-                sourcePageType="cultivar"
-                sourcePath={`/cultivar/${cultivarNormalizedName}`}
-                ctaId="cultivar-inline-create-catalog"
-                ctaLabel="Create your catalog"
-              >
-                Create your catalog
-              </SellerIntentLink>
-            </div>
-          </CultivarPageSection>
-
-          <CultivarPageSection>
-            <CultivarOffersSection offers={cultivarPage.offers} />
-          </CultivarPageSection>
+          {cultivarPage.offers.gardenCards.length > 0 && (
+            <CultivarPageSection>
+              <CultivarOffersSection offers={cultivarPage.offers} />
+            </CultivarPageSection>
+          )}
 
           {cultivarPage.relatedByHybridizer.length > 0 && (
             <CultivarPageSection>
