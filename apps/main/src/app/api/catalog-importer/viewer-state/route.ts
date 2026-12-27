@@ -32,6 +32,7 @@ export async function GET(request: Request) {
   let viewerState: CatalogImporterViewerState = "anonymous";
 
   let account;
+  let membershipConfirmed: false | undefined;
   if (userId) {
     const user = await db.user.findUnique({
       where: { clerkUserId: userId },
@@ -44,17 +45,16 @@ export async function GET(request: Request) {
 
     if (user?.stripeCustomerId) {
       const result = await getStripeSubscriptionResult(user.stripeCustomerId);
-      if (
-        result.confirmed &&
-        hasActiveSubscription(result.subscription.status)
-      ) {
+      if (!result.confirmed) {
+        membershipConfirmed = false;
+      } else if (hasActiveSubscription(result.subscription.status)) {
         viewerState = "pro";
       }
     }
   }
 
   return NextResponse.json(
-    { viewerState, account },
+    { viewerState, account, membershipConfirmed },
     { headers: PRIVATE_NO_STORE_HEADERS },
   );
 }

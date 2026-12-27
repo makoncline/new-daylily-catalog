@@ -73,13 +73,17 @@ import {
   type TempPreviewRow,
 } from "../_lib/temp-list";
 import styles from "../playground.module.css";
-import { PlaygroundImport } from "./playground-import";
+import {
+  PlaygroundImport,
+  type usePlaygroundViewer,
+} from "./playground-import";
 import { TempCatalogPrint } from "./temp-catalog-print";
 
 export function TempListPreview({
+  viewer,
   rows,
   showCards,
-  busy,
+  busy: catalogBusy,
   storageError,
   loadError,
   review,
@@ -91,6 +95,7 @@ export function TempListPreview({
   onReset,
   onAnotherSheet,
 }: {
+  viewer: ReturnType<typeof usePlaygroundViewer>;
   rows: TempPreviewRow[];
   showCards: boolean;
   busy: boolean;
@@ -105,6 +110,8 @@ export function TempListPreview({
   onReset: () => void;
   onAnotherSheet?: () => void;
 }) {
+  const isMember = viewer.state === "pro";
+  const busy = catalogBusy || !!waitingForMatches;
   const listNames = JSON.stringify(
     [...new Set(rows.flatMap((row) => row.listing.lists ?? []))].sort(),
   );
@@ -114,6 +121,7 @@ export function TempListPreview({
     [listNames],
   );
   const [priceErrors, setPriceErrors] = useState(0);
+  const editDisabled = busy || priceErrors > 0;
   const priceErrorRef = useCallback((node: HTMLSpanElement | null) => {
     if (!node) return;
     setPriceErrors((count) => count + 1);
@@ -129,10 +137,10 @@ export function TempListPreview({
       getTempListActions(
         onUpdate,
         (id) => onRemove([id]),
-        busy ? undefined : onEdit,
+        editDisabled ? undefined : onEdit,
       ),
     ],
-    [fields, onUpdate, onRemove, onEdit, busy],
+    [fields, onUpdate, onRemove, onEdit, editDisabled],
   );
   const isMobile = useIsMobile();
   const [selection, setSelection] = useState<RowSelectionState>({});
@@ -226,8 +234,10 @@ export function TempListPreview({
 
   const offer = (
     <PlaygroundImport
+      viewer={viewer}
       rows={rows}
-      disabled={busy || !!storageError || !!loadError || !!waitingForMatches}
+      disabled={busy || !!storageError || !!loadError}
+      signInDisabled={catalogBusy || !!storageError}
       hasPriceError={priceErrors > 0}
       review={review}
     />
@@ -259,12 +269,14 @@ export function TempListPreview({
       <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
         <div>
           <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">
-            Your catalog ({rows.length})
+            {isMember ? "Temporary list" : "Your catalog"} ({rows.length})
           </h2>
           <p role="status" className="text-muted-foreground mt-1 text-sm">
             {storageError
               ? "Changes may be lost. Download a copy."
-              : "Temporary here. Download to keep a copy."}
+              : isMember
+                ? "Only in this browser. Your live catalog stays unchanged."
+                : "Temporary here. Download to keep a copy."}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -345,7 +357,7 @@ export function TempListPreview({
           This spreadsheet includes your private notes.
         </p>
       ) : null}
-      {rows.length > 1 && offer}
+      {rows.length > 1 && !isMember && offer}
       {selected.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
           <DropdownMenu>
@@ -553,7 +565,7 @@ export function TempListPreview({
                   <CatalogListingCard.Action
                     data-sentry-element="EditCatalogListing"
                     aria-label={`Edit ${listing.name}`}
-                    disabled={busy}
+                    disabled={editDisabled}
                     onClick={() => onEdit(listing)}
                   />
                   {image && (
@@ -628,7 +640,6 @@ export function TempListPreview({
           </TabsContent>
         ) : null}
       </Tabs>
-      {rows.length === 1 && offer}
       {view !== "spreadsheet" && visible.length < filtered.length ? (
         <Button
           variant="outline"
@@ -638,6 +649,7 @@ export function TempListPreview({
           Show more ({filtered.length - visible.length} remaining)
         </Button>
       ) : null}
+      {(rows.length === 1 || isMember) && offer}
     </section>
   );
 }

@@ -323,6 +323,48 @@ test("Try again protects listings recovered after an unreadable save", async ({
   expect(await savedListings(page)).toEqual(saved);
 });
 
+test("Get my catalog link keeps edits in this browser and leaves the prepared list unchanged", async ({
+  page,
+  browser,
+  preview,
+  baseURL,
+}) => {
+  await page.goto(preview.link);
+  await expectPlayground(page, 3);
+  const price = { name: "Price for " + flower };
+  await page.getByRole("button", price).click();
+  const input = page.getByRole("spinbutton", price);
+  await input.fill("21");
+  await input.press("Enter");
+  await expect(page.getByRole("button", price)).toHaveText("$21.00");
+  await playgroundOffer(page)
+    .getByRole("button", { name: "Get my catalog link" })
+    .click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Share your catalog" })
+      .getByRole("button", { name: "Publish with Pro" }),
+  ).toBeVisible();
+  await expect(page).toHaveURL("/playground");
+  const visitor = await browser.newPage({ baseURL });
+  try {
+    await visitor
+      .context()
+      .addCookies([
+        { name: "integration-auth", value: "anonymous", url: baseURL! },
+      ]);
+    await visitor.goto(page.url());
+    await expect(visitor.getByLabel("Search cultivars")).toBeVisible();
+    await expect(visitor.getByRole("button", price)).toHaveCount(0);
+    expect(await savedListings(visitor)).toEqual([]);
+    await visitor.goto(preview.link);
+    await expectPlayground(visitor, 3);
+    await expect(visitor.getByRole("button", price)).toHaveText("$17.50");
+  } finally {
+    await visitor.close();
+  }
+});
+
 test("a phone opens the native editor directly and keeps edits across reload, re-entry and Back", async ({
   page,
   preview,
@@ -361,7 +403,7 @@ test("a phone opens the native editor directly and keeps edits across reload, re
   await expect(page.getByRole("button", { name: "Print cards" })).toBeEnabled();
   const offer = playgroundOffer(page);
   await expect(
-    offer.getByRole("button", { name: "Publish with Pro", exact: true }),
+    offer.getByRole("button", { name: "Get my catalog link", exact: true }),
   ).toBeEnabled();
   await expect(
     offer.getByRole("button", { name: "Sign in", exact: true }),
@@ -407,6 +449,10 @@ test("a phone opens the native editor directly and keeps edits across reload, re
   const edited = page.getByRole("button", { name: "Edit My saved flower" });
   await expect(edited).toBeVisible();
   const before = await savedListings(page);
+  await offer.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL("/sign-in?returnTo=%2Fplayground");
+  await page.goBack();
+  await expect(edited).toBeVisible();
   await page.reload();
   await expect(edited).toBeVisible();
   await page.goto(preview.link, { waitUntil: "commit" });
@@ -529,7 +575,7 @@ test("unfinished review survives an incoming shared link", async ({
   expect(await savedListings(page)).toEqual([]);
 });
 
-test("Cancel returns to the editor that opened checkout, even when both use the same draft", async ({
+test("Cancel returns to the correct editor for separate Playground and spreadsheet checkouts", async ({
   baseURL,
   page,
   request,
@@ -548,10 +594,12 @@ test("Cancel returns to the editor that opened checkout, even when both use the 
   await page.goto(preview.link, { waitUntil: "commit" });
   await expectPlayground(page, 3);
   const before = await savedListings(page);
-  const publish = playgroundOffer(page).getByRole("button", {
-    name: "Publish with Pro",
-    exact: true,
-  });
+  await playgroundOffer(page)
+    .getByRole("button", { name: "Get my catalog link", exact: true })
+    .click();
+  const publish = page
+    .getByRole("dialog", { name: "Share your catalog" })
+    .getByRole("button", { name: "Publish with Pro", exact: true });
   await expect(publish).toBeEnabled();
   expect((await request.get(provider + "/checkout")).status()).toBe(404);
   await publish.click();
@@ -583,29 +631,40 @@ test("Cancel returns to the editor that opened checkout, even when both use the 
   await expectPlayground(page, 3);
   expect(await savedListings(page)).toEqual(before);
 
-  // Editing in the importer keeps the original Playground project ID.
   await page.goto("/catalog-importer");
+  await expect(
+    page.getByRole("button", { name: "Use sample catalog" }),
+  ).toBeVisible();
   const prepare = page.getByRole("button", { name: "Prepare", exact: true });
+  await expect(prepare).toBeDisabled();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "grower.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(`name,price\n${flower},9.50`),
+  });
   const price = page.getByRole("combobox", { name: "Price", exact: true });
-  await prepare.click();
   await price.click();
   await page.getByRole("option", { name: "Do not include" }).click();
   await page.getByRole("button", { name: "Build catalog preview" }).click();
-  await page
-    .getByRole("button", { name: "Continue to secure checkout" })
-    .click();
+  const checkoutButton = page.getByRole("button", {
+    name: "Continue to secure checkout",
+  });
+  await expect(checkoutButton).toBeEnabled();
+  const workbench = page.locator("#catalog-importer-workbench");
+  const importAttribute = "data-ph-capture-attribute-import_id";
+  const spreadsheetId = await workbench.getAttribute(importAttribute);
+  if (!spreadsheetId) throw new Error("Missing spreadsheet import ID.");
+  expect(spreadsheetId).not.toBe(project);
+  await checkoutButton.click();
   await expect(page).toHaveURL(provider + "/checkout", { timeout: 15000 });
   const cancel = page.getByRole("link", { name: "Cancel" });
   await expect(cancel).toHaveAttribute(
     "href",
-    `${baseURL}/catalog-importer?checkout=canceled&import_id=${project}`,
+    `${baseURL}/catalog-importer?checkout=canceled&import_id=${spreadsheetId}`,
   );
   await cancel.click();
   await expect(page).toHaveURL("/catalog-importer");
-  await expect(page.locator("#catalog-importer-workbench")).toHaveAttribute(
-    "data-ph-capture-attribute-import_id",
-    project!,
-  );
+  await expect(workbench).toHaveAttribute(importAttribute, spreadsheetId);
   await prepare.click();
   await expect(price).toHaveText("Do not include");
   expect(await savedListings(page)).toEqual(before);
@@ -624,7 +683,7 @@ test.describe("large shared Playground", () => {
     },
   });
 
-  test("Pro members review all 274 listings without checkout or automatic publication", async ({
+  test("Pro members can publish all 274 listings in one step after review", async ({
     context,
     page,
     request,
@@ -642,6 +701,7 @@ test.describe("large shared Playground", () => {
       update: { stripeCustomerId },
       create: { ...where, stripeCustomerId },
     });
+    let project: string | null = null;
     try {
       await context.addCookies([
         { name: "integration-auth", value: "importer", url: baseURL! },
@@ -650,24 +710,84 @@ test.describe("large shared Playground", () => {
       const listings = { where: { userId: member.id } };
       const count = await db.listing.count(listings);
       await page.goto(preview.link, { waitUntil: "commit" });
-      await expectPlayground(page, 274);
+      await expect(page).toHaveURL(/\/playground$/, { timeout: 45000 });
+      await expect(
+        page.getByRole("heading", { name: "Temporary list (274)" }),
+      ).toBeVisible({ timeout: 15000 });
       const offer = playgroundOffer(page);
       const review = offer.getByRole("button", {
-        name: "Review listings",
+        name: "Review for my catalog",
         exact: true,
       });
       await expect(review).toBeEnabled();
-      await expect(offer).toContainText(
-        "Choose which of your 274 listings to import.",
-      );
+      await expect(offer).not.toContainText(/publish|checkout|month|year/i);
       await expect(offer.getByRole("button")).toHaveCount(1);
       await review.click();
       await expect(
-        page.getByRole("heading", { name: "274 listings are ready to import" }),
+        page.getByRole("heading", { name: "Publish your catalog" }),
       ).toBeVisible({ timeout: 15_000 });
-      expect((await request.get(provider + "/checkout")).status()).toBe(404);
+      const previousReview = page.url();
+      await page.getByRole("button", { name: "Choose listings" }).click();
+      const first = page.getByRole("checkbox", { name: /^Include / }).first();
+      await first.uncheck();
+      await expect(first).not.toBeChecked();
+      await page.getByRole("link", { name: "Edit in Playground" }).click();
+      await page
+        .getByRole("button", { name: "Reset catalog", exact: true })
+        .click();
+      await page
+        .getByRole("button", { name: "Reset to empty", exact: true })
+        .click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await page.goto(preview.link, { waitUntil: "commit" });
+      await expect(review).toBeEnabled({ timeout: 15000 });
+      await page.goto(previousReview);
+      await expect(
+        page.getByRole("heading", { name: "Find your Playground list" }),
+      ).toBeVisible();
+      await page.getByRole("link", { name: "Open Playground" }).click();
+      await review.click();
+      await expect(
+        page.getByRole("heading", { name: "Publish your catalog" }),
+      ).toBeVisible({ timeout: 15000 });
+      project = new URL(page.url()).searchParams.get("import_id");
+      expect(project).toMatch(/^playground-/);
+      expect(project).not.toBe(
+        new URL(previousReview).searchParams.get("import_id"),
+      );
+      await expect(
+        page
+          .getByRole("list", { name: "Listing preview" })
+          .getByRole("listitem"),
+      ).toHaveCount(3);
+      await expect(page.getByText("+271 more", { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("checkbox", { name: /^Include / }),
+      ).toHaveCount(0);
       expect(await db.listing.count(listings)).toBe(count);
+      await page
+        .getByRole("button", { name: "Publish 274 listings", exact: true })
+        .click();
+      await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(
+        page.getByRole("heading", { name: "Your catalog is live" }),
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(
+        page.getByRole("link", { name: "View public catalog" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: "Edit listings and photos" }),
+      ).toHaveAttribute("href", "/dashboard/listings");
+      expect(await db.listing.count(listings)).toBe(count + 274);
+      expect((await request.get(provider + "/checkout")).status()).toBe(404);
     } finally {
+      if (project)
+        await db.listing.deleteMany({
+          where: {
+            userId: member.id,
+            importKey: { startsWith: `${project}:` },
+          },
+        });
       await db.keyValue.deleteMany({
         where: { key: "stripe:customer:" + stripeCustomerId },
       });

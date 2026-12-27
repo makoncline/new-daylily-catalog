@@ -85,7 +85,7 @@ for (const viewport of [
       });
       await expect(listing).toBeVisible();
       await expect(
-        page.getByRole("button", { name: "Publish with Pro", exact: true }),
+        page.getByRole("button", { name: "Get my catalog link", exact: true }),
       ).toBeVisible();
       await page.goBack();
       await expect(page).toHaveURL("/");

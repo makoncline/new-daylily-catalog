@@ -460,11 +460,23 @@ export const ATLAS_FLOWS = [
           path: "src/app/(public)/playground/_components/playground-buyer-preview.tsx",
         },
         {
-          label: "Pro pricing and when the grower chooses listings",
-          path: "src/app/(public)/playground/_components/playground-pro-price.tsx",
+          label: "Offer a catalog link on request",
+          path: "src/app/(public)/playground/_components/playground-share-dialog.tsx",
         },
         {
-          label: "Prepare Playground listings for the catalog importer",
+          label: "Shared Pro benefits and pricing",
+          path: "src/components/pro-upgrade.tsx",
+        },
+        {
+          label: "Identify the current Playground catalog during checkout",
+          path: "src/app/(public)/playground/_lib/playground-publication.ts",
+        },
+        {
+          label: "Review the current Playground catalog before publication",
+          path: "src/app/dashboard/imports/_components/playground-publish-review.tsx",
+        },
+        {
+          label: "Prepare Playground listings without a spreadsheet",
           path: "src/app/(public)/playground/_lib/playground-import.ts",
         },
         {
@@ -571,11 +583,13 @@ export const ATLAS_FLOWS = [
         "Download the full catalog, including private notes, with the original importer’s first six columns. Print only the filtered rows. Downloads and printing never start checkout.",
         "Confirm the account before updating a saved or paid draft. Keep the same project, list, unchecked choices, and stable row IDs during column review. Edit existing listings in the dashboard.",
         "Keep both fan sizes when only the price changes. Review that offer again before including it.",
-        "Keep the Playground copy. Resume the same draft on retry. Ask before replacing a changed import. Preserve row IDs, cultivar links, sale names, prices, notes and a shared list title. Never send Playground cells to upload sampling.",
+        "Sign in returns to Playground even if cultivar details fail to load. Sign in, checkout and Reset must leave a separate spreadsheet draft untouched. Reset ends the review even when the grower opens the same shared link again.",
+        "Let Pro members open Playground from Imports to make temporary lists. Offer Import from Playground only if this browser has listings. Use the same listing IDs and recheck links. Never send Playground cells to upload sampling.",
+        "After payment show a short catalog review with Edit in Playground and Publish. Do not ask the grower to choose a source again. Check ownership, membership, duplicates and changed rows before writing each batch.",
         "Keep the free editor and downloads available while cultivar details load. Wait for those details before import.",
-        "Show Publish with Pro and the configured prices to guests and signed-in growers without Pro. Explain that they choose what to publish after checkout. Offer Sign in only to guests. Show active members Review listings without a sales pitch or prices.",
-        "Publish with Pro verifies guests and takes free members directly to plan selection. Cancel returns to the editable Playground. Keep the same draft on retry.",
-        "Recheck membership before import. Sign in and Review listings must never start checkout, even after a change of account. Never start checkout on arrival. Create listings only after confirmation.",
+        "Show Preview as buyer and Get my catalog link from the first listing. Only show the Pro offer and configured prices when growers ask for a link or their own photos. Upload photos on saved listings in Dashboard. Keep editor changes if the grower dismisses the offer. Save edits before leaving for checkout. Closing the offer keeps their preview and request. Offer Sign in only to guests. Keep Pro lists temporary. Put Review for my catalog after the list. Keep filtering, downloads and printing available without upgrade offers during membership checks or on a failed check.",
+        "Publish with Pro verifies guests and takes free members directly to plan selection. Cancel returns to the editable Playground. Reuse the project ID on retry.",
+        "Recheck membership before import. Review for my catalog must never start checkout, even after a change of account. When the membership check fails, offer to check again or return to Playground. Never start checkout on arrival. Create listings only after confirmation.",
       ],
     },
     tests: {
@@ -694,7 +708,7 @@ export const ATLAS_FLOWS = [
         },
       ],
       invariants: [
-        "Check the saved draft before saving, clearing, or opening Imports. Keep unsaved edits visible if another tab changed the draft.",
+        "Check the saved draft before saving, clearing, or opening Imports. Keep unsaved edits visible if another tab changed the draft. Reset in Playground never clears a spreadsheet draft.",
         "Keep manual row IDs when rows move. Distinguish worksheets and name columns when rebuilding a saved preview.",
         "Reject invalid CSV quotes before replacing a draft, matching names or sampling an upload.",
         "Keep Daylily names separate from private notes. Require review for ambiguous prices and use the corrected price in the preview and both downloads.",
@@ -1151,6 +1165,7 @@ export const ATLAS_FLOWS = [
         "Use the active PostHog API survey and existing SDK identity. Keep support available when feedback is unavailable.",
         "Keep previews and downloads public. Start account verification only after the paid checkout action. Continue directly to account-bound Stripe checkout or skip payment for active members.",
         "Use the saved import ID for a prepared catalog upgrade. Preserve ordinary dashboard checkout and billing recovery. Recheck membership before charging again if another tab completed checkout.",
+        "Protect the Playground copy before opening payment. If Reset already removed it, stop. Cancel in one tab must not discard another tab’s checkout.",
         "Return to /catalog-importer unless checkout explicitly came from /playground. Use the saved spreadsheet source for dashboard upgrades. Never infer the editor from the import ID. Record each cancellation once and remove the checkout parameters.",
         "Refresh the member's dashboard cache on return. Send members who need a billing update to the saved import with Update billing available.",
         "After checkout, open only the matching import. Keep that destination if the member must sign in again after subscription sync. If the draft changed or is missing, offer the original tool. Let growers recheck pending memberships without another payment.",

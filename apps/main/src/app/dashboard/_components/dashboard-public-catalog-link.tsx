@@ -13,10 +13,12 @@ export function DashboardPublicCatalogLink({
   projectId,
   inProgress = false,
   directPlayground = false,
+  showPublishedHeading = false,
 }: {
   projectId?: string;
   inProgress?: boolean;
   directPlayground?: boolean;
+  showPublishedHeading?: boolean;
 }) {
   const { userId } = useDashboardDb();
   const publication = api.dashboardV2.listing.publicCatalogLink.useQuery(
@@ -97,6 +99,14 @@ export function DashboardPublicCatalogLink({
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {showPublishedHeading && (
+        <h1
+          className="w-full text-2xl font-semibold tracking-tight"
+          aria-live="polite"
+        >
+          Your catalog is live
+        </h1>
+      )}
       {name ? (
         <p className="w-full font-medium wrap-anywhere">{name}</p>
       ) : (

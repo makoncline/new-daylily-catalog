@@ -17,6 +17,8 @@ import {
   parseCatalogImporterReturnPath,
 } from "@/lib/catalog-importer-membership";
 import { readCatalogImporterDraft } from "@/lib/catalog-importer-draft";
+import { canOpenPlaygroundCheckout } from "@/app/(public)/playground/_lib/playground-import";
+import { currentPlaygroundPublication } from "@/app/(public)/playground/_lib/playground-publication";
 import { api } from "@/trpc/react";
 import { CheckoutSignIn } from "./checkout-sign-in";
 import { CheckoutStatusPage } from "./checkout-status-page";
@@ -43,40 +45,65 @@ export default function ImporterCheckoutPage({
   useEffect(() => {
     if (!isLoaded || !userId || !importId || started.current) return;
     let canceled = false;
-    void readCatalogImporterDraft().then((draft) => {
-      if (canceled || started.current) return;
-      started.current = true;
-      const resume =
-        draft?.projectId === importId
+    const fromPlayground =
+      importId.startsWith("playground-") &&
+      currentPlaygroundPublication() === importId;
+    const source = fromPlayground
+      ? canOpenPlaygroundCheckout(importId, userId)
+      : readCatalogImporterDraft().then(
+          (draft) => draft?.projectId === importId,
+        );
+    void source.then(
+      (available) => {
+        if (canceled || started.current) return;
+        started.current = true;
+        const resume = available
           ? importCheckoutResumePath(importId, userId)
           : getCatalogImporterMembershipPath(importId);
-      if (resume) {
-        window.location.replace(resume);
-        return;
-      }
-      const input = createCatalogImporterCheckoutSource(importId, returnPath);
-      const properties = {
-        source: input.entrySource,
-        import_id: input.importId,
-        entry_source: input.entrySource,
-      };
-      mutate(input, {
-        onSuccess: ({ url }) => {
-          if (!url.startsWith("/")) {
-            try {
-              rememberImportCheckout(importId, userId);
-            } catch {
-              setSaveFailed(true);
-              return;
-            }
-            capturePosthogEvent("checkout_started", properties);
-            capturePosthogEvent("checkout_redirect_ready", properties);
+        if (resume) {
+          window.location.replace(resume);
+          return;
+        }
+        const input = createCatalogImporterCheckoutSource(importId, returnPath);
+        const properties = {
+          source: input.entrySource,
+          import_id: input.importId,
+          entry_source: input.entrySource,
+        };
+        const redirect = (url: string) => {
+          if (canceled) return;
+          if (fromPlayground && currentPlaygroundPublication() !== importId) {
+            window.location.replace(getCatalogImporterMembershipPath(importId));
+            return;
           }
+          if (url.startsWith("/")) {
+            window.location.replace(url);
+            return;
+          }
+          const pending = importCheckoutResumePath(importId, userId);
+          if (pending) {
+            window.location.replace(pending);
+            return;
+          }
+          try {
+            rememberImportCheckout(importId, userId);
+          } catch {
+            setSaveFailed(true);
+            return;
+          }
+          capturePosthogEvent("checkout_started", properties);
+          capturePosthogEvent("checkout_redirect_ready", properties);
           window.location.replace(url);
-        },
-        onError: () => capturePosthogEvent("checkout_failed", properties),
-      });
-    });
+        };
+        mutate(input, {
+          onSuccess: ({ url }) => redirect(url),
+          onError: () => capturePosthogEvent("checkout_failed", properties),
+        });
+      },
+      () => {
+        if (!canceled) setSaveFailed(true);
+      },
+    );
     return () => {
       canceled = true;
     };

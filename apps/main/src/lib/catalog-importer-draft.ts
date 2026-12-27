@@ -18,6 +18,7 @@ interface ImportSource {
 }
 
 export interface CatalogImporterDraft {
+  source?: "playground";
   activeReviewRowId: string | null;
   headerRowIndex: number | null;
   initialIssueCount?: number;
@@ -41,6 +42,7 @@ export interface CatalogImporterDraft {
 }
 
 export interface CatalogImporterSession {
+  source?: "playground";
   activeReviewRowId: string | null;
   headerRowIndex: number | null;
   initialIssueCount: number;
@@ -453,18 +455,47 @@ export async function writeCatalogImporterDraft(
   }
 }
 
+function playgroundReviewKey(projectId: string) {
+  return `playground-review:${projectId}`;
+}
+
+export async function deletePlaygroundReview(projectId: string) {
+  return del(playgroundReviewKey(projectId));
+}
+
+export async function readPlaygroundReview(projectId: string) {
+  const saved = await get<unknown>(playgroundReviewKey(projectId));
+  if (saved === undefined) return null;
+  if (
+    !isCatalogImporterDraft(saved) ||
+    saved.source !== "playground" ||
+    saved.projectId !== projectId
+  ) {
+    throw new Error("Could not read your saved review.");
+  }
+  return normalizeCatalogImporterDraft(saved);
+}
+
 export async function replaceCatalogImporterDraft(
   draft: CatalogImporterDraft | undefined,
   expectedDraft: CatalogImporterDraft | null,
 ): Promise<"saved" | "changed" | "unavailable"> {
   if (!getStorage()) return "unavailable";
+  const active = draft ?? expectedDraft;
+  const spreadsheet = active?.source !== "playground";
+  const key = spreadsheet
+    ? CATALOG_IMPORT_DRAFT_STORAGE_KEY
+    : playgroundReviewKey(active.projectId!);
   const changed = new Error("The saved import changed.");
   try {
-    await update<unknown>(CATALOG_IMPORT_DRAFT_STORAGE_KEY, (current) => {
+    await update<unknown>(key, (current) => {
       if (current === undefined) {
         if (
           expectedDraft !== null ||
-          window.localStorage.getItem(CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY)
+          (spreadsheet &&
+            window.localStorage.getItem(
+              CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY,
+            ))
         ) {
           throw changed;
         }
@@ -479,7 +510,7 @@ export async function replaceCatalogImporterDraft(
       }
       return draft;
     });
-    if (!draft) {
+    if (spreadsheet && !draft) {
       window.localStorage.removeItem(CATALOG_IMPORT_DRAFT_STORAGE_KEY);
       window.localStorage.removeItem(CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY);
     }

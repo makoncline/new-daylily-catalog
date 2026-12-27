@@ -1,23 +1,11 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight } from "lucide-react";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { PlaygroundProPrice } from "./playground-pro-price";
+import { PlaygroundShareDialog } from "./playground-share-dialog";
 import { FirstPrice } from "./first-playground-price";
 import {
   trackPlaygroundStage,
@@ -25,10 +13,10 @@ import {
 } from "@/app/catalog-importer/preview/events";
 import { capturePosthogEvent } from "@/lib/analytics/posthog";
 import { getCatalogImportTelemetryCounts } from "@/lib/catalog-importer";
-import type { CatalogImporterDraft } from "@/lib/catalog-importer-draft";
 import { getQueryClient } from "@/trpc/query-client";
 import {
   fetchPlaygroundViewerState,
+  PLAYGROUND_SIGN_IN_PATH,
   PLAYGROUND_VIEWER_QUERY_KEY,
   PLAYGROUND_VIEWER_TIMEOUT_MS,
   preparePlaygroundHandoff,
@@ -38,37 +26,10 @@ import {
 import { PlaygroundBuyerPreview } from "./playground-buyer-preview";
 import type { TempPreviewRow } from "../_lib/temp-list";
 
-// eslint-disable-next-line shadcn/no-unknown-classes, shadcn/no-restyle -- PostHog uses this marker to exclude private text from recordings.
-const privateLabel = "ph-no-capture wrap-anywhere";
-
-export function PlaygroundImport({
-  rows,
-  disabled,
-  hasPriceError = false,
-  review,
-}: {
-  rows: TempPreviewRow[];
-  disabled: boolean;
-  hasPriceError?: boolean;
-  review?: {
-    count: number;
-    ready: number;
-    saved: boolean;
-    onReview: () => void;
-  };
-}) {
-  const router = useRouter();
-  const [continuing, setContinuing] = useState(false);
-  const busy = useRef(false);
-  const [error, setError] = useState<string | null>(null);
-  const [prompt, setPrompt] = useState<{
-    intent: PlaygroundHandoffIntent;
-    draft: CatalogImporterDraft;
-    update: boolean;
-  } | null>(null);
-
+export function usePlaygroundViewer(enabled = true) {
   const viewer = useQuery(
     {
+      enabled,
       queryKey: PLAYGROUND_VIEWER_QUERY_KEY,
       queryFn: async () => {
         const viewerState = await fetchPlaygroundViewerState(
@@ -88,6 +49,12 @@ export function PlaygroundImport({
     getQueryClient(),
   );
 
+  const router = useRouter();
+  const [continuing, setContinuing] = useState(false);
+  const busy = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!enabled && error !== null) setError(null);
+
   function reset() {
     busy.current = false;
     setContinuing(false);
@@ -95,6 +62,7 @@ export function PlaygroundImport({
 
   const refetchViewer = viewer.refetch;
   useEffect(() => {
+    if (!enabled) return;
     function onPageShow(event: PageTransitionEvent) {
       reset();
       if (event.persisted) void refetchViewer({ cancelRefetch: true });
@@ -110,8 +78,88 @@ export function PlaygroundImport({
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [refetchViewer]);
+  }, [enabled, refetchViewer]);
 
+  const state =
+    viewer.data === "pro"
+      ? ("pro" as const)
+      : viewer.isFetching || viewer.isError
+        ? null
+        : (viewer.data ?? null);
+
+  function isOrganicGuest(rows: TempPreviewRow[]) {
+    return (
+      state === "anonymous" &&
+      !rows.some(({ listing }) => listing.id.startsWith("preview-"))
+    );
+  }
+
+  async function runHandoff(
+    selection: ReturnType<typeof selectPlaygroundListingsForImport>,
+    intent: PlaygroundHandoffIntent,
+  ) {
+    if (busy.current || !state || !enabled) return;
+    const guest = isOrganicGuest(selection.rows);
+    if (guest && intent === "continue")
+      trackPlaygroundStage("playground_pro_clicked");
+    busy.current = true;
+    setContinuing(true);
+    setError(null);
+    try {
+      const result = await preparePlaygroundHandoff(selection, intent);
+      capturePosthogEvent("catalog_import_previewed", {
+        source: "playground",
+        import_id: result.draft.projectId,
+        ...getCatalogImportTelemetryCounts(result.draft.matchedRows ?? []),
+      });
+      if (!result.destination.startsWith("/sign-in"))
+        trackPlaygroundReady(result.draft, selection.rows.length);
+      router.push(result.destination);
+    } catch (cause) {
+      if (guest && intent === "continue")
+        trackPlaygroundStage("playground_handoff_failed");
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not open the review. Try again.",
+      );
+      reset();
+    }
+  }
+
+  return {
+    state,
+    signIn: () => router.push(PLAYGROUND_SIGN_IN_PATH),
+    isOrganicGuest,
+    runHandoff,
+    error,
+    continuing,
+    checking: viewer.isFetching,
+    refetch: viewer.refetch,
+  };
+}
+
+export function PlaygroundImport({
+  viewer,
+  rows,
+  disabled,
+  signInDisabled = disabled,
+  hasPriceError = false,
+  review,
+}: {
+  viewer: ReturnType<typeof usePlaygroundViewer>;
+  rows: TempPreviewRow[];
+  disabled: boolean;
+  signInDisabled?: boolean;
+  hasPriceError?: boolean;
+  review?: {
+    count: number;
+    ready: number;
+    saved: boolean;
+    onReview: () => void;
+  };
+}) {
+  const { signIn, continuing, error } = viewer;
   const selection = useMemo(
     () => selectPlaygroundListingsForImport(rows),
     [rows],
@@ -120,27 +168,15 @@ export function PlaygroundImport({
   const priced = selection.previewRows.filter(
     ({ listing }) => listing.price !== null,
   ).length;
-  const displayOnly = count > 0 && !priced;
-  const benefit = displayOnly
-    ? "Add prices so buyers can put flowers in their cart and email you their list."
-    : priced < selection.previewRows.length
-      ? "Buyers can pick priced flowers and email you their list."
-      : "Buyers pick daylilies from your catalog and email you their list.";
+  const cannotLeave = hasPriceError || continuing || review?.saved === false;
   const cannotContinue =
-    disabled ||
-    hasPriceError ||
-    !count ||
-    continuing ||
-    review?.saved === false;
-  const checkingViewer = viewer.isPending;
-  const viewerState = viewer.data ?? null;
+    disabled || cannotLeave || !count || selection.skipped > 0;
+  const viewerState = viewer.state;
   const isPro = viewerState === "pro";
-  const showSignIn = viewerState === null || viewerState === "anonymous";
+  const showSignIn = viewerState === "anonymous";
 
   const price = useContext(FirstPrice);
-  const guest =
-    viewerState === "anonymous" &&
-    !rows.some(({ listing }) => listing.id.startsWith("preview-"));
+  const guest = viewer.isOrganicGuest(rows);
   useEffect(() => {
     if (
       guest &&
@@ -154,239 +190,138 @@ export function PlaygroundImport({
       trackPlaygroundStage("playground_price_visible");
   }, [guest, cannotContinue, price?.seenId, selection.valid]);
 
-  async function runHandoff(
-    intent: PlaygroundHandoffIntent,
-    approvedDraft?: CatalogImporterDraft,
-  ) {
-    if (busy.current || cannotContinue) return;
-    if (guest && intent === "continue" && !approvedDraft)
-      trackPlaygroundStage("playground_pro_clicked");
-    busy.current = true;
-    setContinuing(true);
-    setError(null);
-    try {
-      const result = await preparePlaygroundHandoff(
-        selection,
-        intent,
-        approvedDraft,
-      );
-      if (result.status === "recover-account") {
-        setPrompt(null);
-        router.push(result.destination);
-        return;
-      }
-      if (result.status !== "ready") {
-        setPrompt({
-          intent,
-          draft: result.draft,
-          update: result.status === "confirm-update",
-        });
-        reset();
-        return;
-      }
+  const alerts = (
+    <>
+      {review ? (
+        <div>
+          <button
+            type="button"
+            className="text-primary hover:text-primary/80 min-h-9 font-medium underline underline-offset-4"
+            onClick={review.onReview}
+          >
+            Review {review.count.toLocaleString()} more
+          </button>
+          {review.ready > 0 &&
+            ` · ${review.ready.toLocaleString()} ready to add`}
+          {!review.saved && (
+            <p role="alert" className="text-destructive">
+              This review is not saved. Finish it before you leave.
+            </p>
+          )}
+        </div>
+      ) : null}
+      {hasPriceError && (
+        <p role="alert" className="text-destructive">
+          Correct each invalid price or select Revert.
+        </p>
+      )}
+      {error ? (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </>
+  );
 
-      setPrompt(null);
-      capturePosthogEvent("catalog_import_previewed", {
-        source: "playground",
-        import_id: result.draft.projectId,
-        ...getCatalogImportTelemetryCounts(result.draft.matchedRows ?? []),
-      });
-      if (intent !== "sign-in" && !result.destination.startsWith("/sign-in"))
-        trackPlaygroundReady(result.draft, selection.rows.length);
-      router.push(result.destination);
-    } catch (cause) {
-      if (guest && intent === "continue")
-        trackPlaygroundStage("playground_handoff_failed");
-      setPrompt(null);
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not continue to import. Try again.",
-      );
-      reset();
-    }
+  if (!viewerState) {
+    return (
+      <div className="text-muted-foreground text-sm">
+        {alerts}
+        {viewer.checking ? (
+          <p
+            role="status"
+            className="flex items-center gap-2 py-2 max-sm:min-h-14"
+          >
+            <Spinner aria-hidden="true" />
+            Checking your account…
+          </p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="status">Could not check your account.</p>
+            <Button
+              type="button"
+              variant="link"
+              onClick={() => void viewer.refetch()}
+            >
+              Retry
+            </Button>
+          </div>
+        )}
+      </div>
+    );
   }
 
+  if (isPro) {
+    return (
+      <section
+        aria-label="Save to your account"
+        className="text-muted-foreground flex flex-wrap items-center gap-2 text-sm"
+      >
+        {alerts}
+        {selection.skipped > 0 && !disabled && (
+          <p>Check your cultivar links before you review this list.</p>
+        )}
+        <Button
+          type="button"
+          variant="link"
+          className="max-sm:h-11"
+          disabled={cannotContinue}
+          onClick={() => void viewer.runHandoff(selection, "review")}
+        >
+          {continuing && <Spinner data-icon="inline-start" />}
+          Review for my catalog
+        </Button>
+      </section>
+    );
+  }
+
+  const share = (
+    <PlaygroundShareDialog
+      selection={selection}
+      guest={guest}
+      hasPrices={priced > 0}
+      disabled={cannotContinue}
+      onPublish={() => void viewer.runHandoff(selection, "continue")}
+      onSignIn={
+        showSignIn && !signInDisabled && !cannotLeave ? signIn : undefined
+      }
+    />
+  );
   return (
     <section
       aria-label="Save to your account"
-      className="border-border flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-2.5 border-y py-3 sm:gap-y-3 sm:py-4"
+      className="text-muted-foreground sticky top-0 z-10 flex min-w-0 flex-wrap items-center gap-2 bg-[#f6f8f3] py-1 text-sm"
     >
-      {checkingViewer ? (
-        <p
-          role="status"
-          className="text-muted-foreground flex items-center gap-2 py-2 text-sm max-sm:min-h-36"
-        >
-          <Spinner aria-hidden="true" />
-          Checking your account…
-        </p>
-      ) : (
-        <>
-          <div className="text-muted-foreground min-w-0 flex-1 basis-64 space-y-1 text-sm">
-            <h3 className="text-foreground text-base font-semibold tracking-tight sm:text-lg">
-              {isPro
-                ? "Add to your catalog"
-                : displayOnly
-                  ? "Share your daylilies with one link"
-                  : "Sell your daylilies with one link"}
-            </h3>
-            <p className="max-w-md text-pretty">
-              {isPro
-                ? disabled || !count
-                  ? "Choose which listings to import."
-                  : count === 1
-                    ? "Review your listing before you import it."
-                    : `Choose which of your ${count.toLocaleString()} listings to import.`
-                : benefit}
-              {!isPro && !cannotContinue && (
-                <>
-                  {" "}
-                  <PlaygroundBuyerPreview
-                    rows={selection.previewRows}
-                    duplicates={selection.duplicates}
-                    priced={priced}
-                    guest={guest}
-                    onPublish={() => void runHandoff("continue")}
-                  />
-                </>
-              )}
-            </p>
-            {!isPro && <PlaygroundProPrice />}
-            {selection.sharedListTitle ? (
-              <p className={privateLabel} data-sentry-mask>
-                The import page will prefill the list “
-                {selection.sharedListTitle}”.
-              </p>
-            ) : selection.hasLists ? (
-              <p>
-                Import into one optional list. Your spreadsheet keeps all
-                per-flower lists.
-              </p>
-            ) : null}
-            {!disabled && selection.skipped > 0 ? (
-              <p>
-                {selection.skipped.toLocaleString()}{" "}
-                {selection.skipped === 1 ? "listing has" : "listings have"} an
-                issue and will stay in Playground.
-              </p>
-            ) : null}
-            {selection.duplicates > 0 ? (
-              <p>
-                {selection.duplicates.toLocaleString()}{" "}
-                {selection.duplicates === 1
-                  ? "possible duplicate needs"
-                  : "possible duplicates need"}{" "}
-                review before import.
-              </p>
-            ) : null}
-            {review ? (
-              <div>
-                <button
-                  type="button"
-                  className="text-primary hover:text-primary/80 min-h-9 font-medium underline underline-offset-4"
-                  onClick={review.onReview}
-                >
-                  Review {review.count.toLocaleString()} more
-                </button>
-                {review.ready > 0 &&
-                  ` · ${review.ready.toLocaleString()} ready to add`}
-                {!review.saved && (
-                  <p role="alert" className="text-destructive">
-                    This review is not saved. Finish it before you leave.
-                  </p>
-                )}
-              </div>
-            ) : null}
-            {hasPriceError && (
-              <p role="alert" className="text-destructive">
-                Correct each invalid price or select Revert.
-              </p>
-            )}
-            {error ? (
-              <p role="alert" className="text-destructive">
-                {error}
-              </p>
-            ) : null}
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:w-full">
-            <Button
-              type="button"
-              className="max-sm:h-11 max-sm:flex-1"
-              disabled={cannotContinue}
-              onClick={() => void runHandoff(isPro ? "review" : "continue")}
-            >
-              {continuing ? <Spinner data-icon="inline-start" /> : null}
-              {isPro ? "Review listings" : "Publish with Pro"}
-              {!continuing ? (
-                <ArrowRight aria-hidden="true" data-icon="inline-end" />
-              ) : null}
-            </Button>
-            {showSignIn ? (
-              <Button
-                type="button"
-                variant="link"
-                className="max-sm:h-11"
-                disabled={cannotContinue}
-                onClick={() => void runHandoff("sign-in")}
-              >
-                Sign in
-              </Button>
-            ) : null}
-          </div>
-        </>
+      {!cannotContinue && (
+        <PlaygroundBuyerPreview
+          rows={selection.previewRows}
+          duplicates={selection.duplicates}
+          priced={priced}
+          guest={guest}
+          share={share}
+        />
       )}
-      <AlertDialog
-        open={!!prompt}
-        onOpenChange={(open) => {
-          if (!open && !continuing) setPrompt(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {prompt?.update
-                ? "Review your Playground changes?"
-                : "Replace your saved import draft?"}
-            </AlertDialogTitle>
-            <AlertDialogDescription className={privateLabel} data-sentry-mask>
-              {prompt?.update ? (
-                <>
-                  Use your current flowers in this import. Saved listings won’t
-                  change. Open a saved listing to edit it.
-                </>
-              ) : (
-                <>
-                  Continuing replaces{" "}
-                  {prompt?.draft.parsedSpreadsheet?.fileName ??
-                    "the saved import"}{" "}
-                  and its changes in this browser. Your Playground catalog stays
-                  saved.
-                </>
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="sm:flex-wrap">
-            <AlertDialogCancel disabled={continuing}>
-              {prompt?.update ? "Cancel" : "Keep existing draft"}
-            </AlertDialogCancel>
-            {!prompt?.update && (
-              <Button asChild variant="outline">
-                <Link href="/catalog-importer">Open existing import</Link>
-              </Button>
-            )}
-            <AlertDialogAction
-              disabled={cannotContinue}
-              onClick={(event) => {
-                event.preventDefault();
-                if (prompt) void runHandoff(prompt.intent, prompt.draft);
-              }}
-            >
-              {continuing ? <Spinner data-icon="inline-start" /> : null}
-              {prompt?.update ? "Review changes" : "Replace draft and continue"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {share}
+      {showSignIn && (
+        <Button
+          type="button"
+          variant="link"
+          className="px-1 max-sm:h-11 sm:px-4"
+          disabled={signInDisabled || cannotLeave}
+          onClick={signIn}
+        >
+          Sign in
+        </Button>
+      )}
+      {continuing && <Spinner aria-label="Opening your catalog" />}
+      {!disabled && selection.skipped > 0 && (
+        <p>
+          {selection.skipped.toLocaleString()}{" "}
+          {selection.skipped === 1 ? "listing needs" : "listings need"} a check
+          before you publish.
+        </p>
+      )}
+      {alerts}
     </section>
   );
 }

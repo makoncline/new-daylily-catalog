@@ -974,7 +974,7 @@ describe("catalog importer normalization", () => {
       expect(selection.duplicates).toBe(1);
       const pair =
         createPlaygroundImportDraft(selection).matchedRows!.slice(-2);
-      expect(duplicateSources(pair)).toEqual([null, 101]);
+      expect(duplicateSources(pair)).toEqual([null, 100]);
       expect(pair.map(getCatalogImportRowDisposition)).toEqual([
         "ready",
         "issue",
@@ -999,11 +999,11 @@ describe("catalog importer normalization", () => {
       playgroundRow("Sale"),
     ]);
     const rows = createPlaygroundImportDraft(selection).matchedRows!;
-    expect(duplicateSources(rows)).toEqual([null, 2, 2, 2]);
+    expect(duplicateSources(rows)).toEqual([null, 1, 1, 1]);
     const removed = assignCatalogImportDuplicateGroups(
       rows.map((row) => (row.match ? row : { ...row, outputState: "removed" })),
     );
-    expect(duplicateSources(removed)).toEqual([null, 2, null, null]);
+    expect(duplicateSources(removed)).toEqual([null, 1, null, null]);
   });
 
   it("checks the prepared name of a linked spreadsheet row", () => {

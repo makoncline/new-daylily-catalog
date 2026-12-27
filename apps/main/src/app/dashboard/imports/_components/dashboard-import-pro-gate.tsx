@@ -34,10 +34,13 @@ export function DashboardImportProGate({
       (row) => row.rowKind === "listing" && row.outputState === "included",
     ).length ?? 0;
   const checkoutPath =
-    initialDraft?.parsedSpreadsheet && preparedListingCount > 0
+    (initialDraft?.parsedSpreadsheet ||
+      initialDraft?.source === "playground") &&
+    preparedListingCount > 0
       ? getCatalogImporterCheckoutPath(
           initialDraft.projectId,
-          initialDraft.parsedSpreadsheet.source === "playground"
+          (initialDraft.source ?? initialDraft.parsedSpreadsheet?.source) ===
+            "playground"
             ? PLAYGROUND_RETURN_PATH
             : CATALOG_IMPORTER_RETURN_PATH,
         )
@@ -101,7 +104,11 @@ export function DashboardImportProGate({
         </div>
       </section>
 
-      {session.matchedRows ? (
+      {session.source === "playground" ? (
+        <Button asChild variant="outline">
+          <Link href="/playground">Edit in Playground</Link>
+        </Button>
+      ) : session.matchedRows ? (
         <section
           aria-labelledby="dashboard-import-download-heading"
           className="flex flex-col gap-6"

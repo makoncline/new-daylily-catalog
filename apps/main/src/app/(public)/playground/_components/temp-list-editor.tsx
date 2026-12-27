@@ -1,10 +1,12 @@
 "use client";
 
 import { useState, useLayoutEffect, useRef } from "react";
+import { PlaygroundShareDialog } from "./playground-share-dialog";
+import type { usePlaygroundViewer } from "./playground-import";
 import { AhsListingLinkPanel } from "./ahs-listing-link-panel";
 import { Button } from "@/components/ui/button";
 import { useForm, useWatch } from "react-hook-form";
-import { ArrowLeft, ChevronsUpDown, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronsUpDown, ExternalLink, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { ListingNameField } from "@/components/forms/listing-details-fields";
 import { Textarea } from "@/components/ui/textarea";
@@ -55,6 +57,10 @@ export function TempListEditor({
   listOptions,
   storageError,
   onClose,
+  viewerState,
+  guest,
+  onSignIn,
+  checkoutDisabled,
   onSave,
   onRemove,
 }: {
@@ -63,7 +69,15 @@ export function TempListEditor({
   listOptions: string[];
   storageError: string | null;
   onClose: () => void;
-  onSave: (listing: TempListing, match: CultivarMatchCandidate | null) => void;
+  viewerState: ReturnType<typeof usePlaygroundViewer>["state"];
+  guest: boolean;
+  checkoutDisabled: boolean;
+  onSignIn: () => void;
+  onSave: (
+    listing: TempListing,
+    match: CultivarMatchCandidate | null,
+    publish: boolean,
+  ) => void;
   onRemove?: () => void;
 }) {
   const [draft, setDraft] = useState(listing);
@@ -97,18 +111,35 @@ export function TempListEditor({
     backRef.current?.focus({ preventScroll: true });
     return () => window.scrollTo(0, previousScroll);
   }, []);
-  const { confirmDiscard } = useUnsavedChangesGuard(
-    () =>
-      form.formState.isDirty ||
-      draft.cultivarReferenceId !== listing.cultivarReferenceId ||
-      JSON.stringify(draft.lists ?? []) !== JSON.stringify(listing.lists ?? []),
-  );
+  const dirty =
+    form.formState.isDirty ||
+    draft.cultivarReferenceId !== listing.cultivarReferenceId ||
+    JSON.stringify(draft.lists ?? []) !== JSON.stringify(listing.lists ?? []);
+  const { confirmDiscard } = useUnsavedChangesGuard(() => dirty);
   function closeEditor() {
     if (confirmDiscard()) onClose();
   }
 
   const [match, setMatch] = useState(initialMatch);
   const [selectingCultivar, setSelectingCultivar] = useState(false);
+
+  const saveChanges = (publish: boolean) =>
+    form.handleSubmit((values) => {
+      if (!values.title?.trim()) return;
+      onSave(
+        {
+          ...draft,
+          name: values.title.trim(),
+          price: values.price ?? null,
+          description: values.description ?? "",
+          privateNote: values.privateNote ?? "",
+          cultivarReferenceId:
+            match?.cultivarReferenceId ?? draft.cultivarReferenceId,
+        },
+        match,
+        publish,
+      );
+    });
 
   return (
     <section
@@ -126,24 +157,7 @@ export function TempListEditor({
           Back to catalog
         </Button>
       </PageHeader>
-      <form
-        className="flex flex-col gap-6"
-        onSubmit={form.handleSubmit((values) => {
-          if (!values.title?.trim()) return;
-          onSave(
-            {
-              ...draft,
-              name: values.title.trim(),
-              price: values.price ?? null,
-              description: values.description ?? "",
-              privateNote: values.privateNote ?? "",
-              cultivarReferenceId:
-                match?.cultivarReferenceId ?? draft.cultivarReferenceId,
-            },
-            match,
-          );
-        })}
-      >
+      <form className="flex flex-col gap-6" onSubmit={saveChanges(false)}>
         <FieldGroup>
           <ListingNameField form={form} disabled={false} />
           <Field data-invalid={Boolean(form.formState.errors.price)}>
@@ -230,6 +244,37 @@ export function TempListEditor({
               onChange={(lists) => setDraft({ ...draft, lists })}
             />
           </Field>
+          {viewerState && (
+            <Field>
+              <FieldTitle>Your photos</FieldTitle>
+              {viewerState === "pro" ? (
+                <div className="text-muted-foreground text-sm">
+                  Upload photos to saved listings in your catalog.{" "}
+                  <a
+                    className="text-primary inline-flex items-center gap-1 underline underline-offset-4"
+                    href="/dashboard/listings"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Manage photos in Dashboard{" "}
+                    <ExternalLink className="size-3.5" aria-hidden="true" />
+                  </a>
+                </div>
+              ) : (
+                <PlaygroundShareDialog
+                  photos
+                  dirty={dirty}
+                  disabled={checkoutDisabled || !name?.trim()}
+                  hasPrices={price != null}
+                  guest={guest}
+                  onSignIn={
+                    viewerState === "anonymous" && !dirty ? onSignIn : undefined
+                  }
+                  onPublish={() => void saveChanges(true)()}
+                />
+              )}
+            </Field>
+          )}
           <Field>
             <FieldTitle>Link to Daylily Database Listing</FieldTitle>
             <AhsListingLinkPanel
@@ -270,8 +315,8 @@ export function TempListEditor({
                   <DialogHeader>
                     <DialogTitle>Select Daylily Database Listing</DialogTitle>
                     <DialogDescription className="sr-only">
-                      Search by cultivar name to link database details and a
-                      photo.
+                      Search by cultivar name to link the cultivar image and
+                      details.
                     </DialogDescription>
                   </DialogHeader>
                   <div className="max-h-96 overflow-y-auto">

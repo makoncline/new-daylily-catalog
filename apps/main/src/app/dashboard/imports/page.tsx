@@ -12,10 +12,12 @@ export default async function DashboardImportsPage({
   ).data;
   return (
     <div className="min-w-0">
-      <PageHeader
-        heading="Import catalog"
-        text="Select and create listings from a prepared import."
-      />
+      {!expectedImportId?.startsWith("playground-") && (
+        <PageHeader
+          heading="Import catalog"
+          text="Choose listings to add to your catalog."
+        />
+      )}
       <DashboardCatalogImporterClient
         key={expectedImportId}
         expectedImportId={expectedImportId}

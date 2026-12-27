@@ -142,9 +142,9 @@ test("the first search on a small phone shows the flower and price before the ne
   const price = catalog.getByRole("button", {
     name: "Price for Playground Rose",
   });
-  const publish = catalog.getByRole("button", { name: "Publish with Pro" });
+  const getLink = catalog.getByRole("button", { name: "Get my catalog link" });
   await expect(price).toBeVisible();
-  await expect(publish).toBeEnabled();
+  await expect(getLink).toBeEnabled();
   await expect(catalog).toBeFocused();
   const image = catalog.getByRole("img", { name: "Playground Rose" });
   await expect(image).toBeInViewport({ ratio: 1 });
@@ -166,7 +166,8 @@ test("the first search on a small phone shows the flower and price before the ne
   for (const element of [
     catalog.getByText("5.25″ bloom · 28″ tall"),
     price,
-    publish,
+    catalog.getByRole("button", { name: "Preview as buyer" }),
+    getLink,
   ]) {
     await expect(element).toBeInViewport({ ratio: 1 });
   }
@@ -182,13 +183,19 @@ test("the first search on a small phone shows the flower and price before the ne
   await editor.pressSequentially("-");
   await editor.press("Tab");
   await expect(editor).toHaveAccessibleDescription("Enter a number.");
-  await expect(publish).toBeDisabled();
+  await expect(getLink).toBeDisabled();
   await expect(
     catalog.getByRole("button", { name: "Sign in", exact: true }),
   ).toBeDisabled();
+  const edit = catalog.getByRole("button", {
+    name: "Edit Playground Rose",
+    exact: true,
+  });
+  await expect(edit).toBeDisabled();
   await catalog.getByRole("button", { name: "Revert", exact: true }).click();
+  await expect(edit).toBeEnabled();
   await expect(price).toHaveText("$12.50");
-  await expect(publish).toBeEnabled();
+  await expect(getLink).toBeEnabled();
   await search.fill("Happy Returns");
   await page
     .getByRole("button", { name: "Add Happy Returns", exact: true })
@@ -1096,7 +1103,7 @@ test("a grower can see the catalog and return to finish a large review", async (
     catalog.getByRole("heading", { name: "Your catalog (2)" }),
   ).toBeInViewport();
   await expect(
-    catalog.getByRole("button", { name: "Publish with Pro" }),
+    catalog.getByRole("button", { name: "Get my catalog link" }),
   ).toBeInViewport();
   await catalog.getByRole("button", { name: "Review 62 more" }).click();
   await expect(review).toBeFocused();
@@ -1577,9 +1584,20 @@ test("a first matched flower stays editable and downloadable when storage is ful
   });
   await add.click();
   const warning = page.getByText(/Download it before you leave this page/);
-  const publish = page.getByRole("button", { name: "Publish with Pro" });
+  const getLink = page.getByRole("button", { name: "Get my catalog link" });
   await expect(warning).toBeVisible();
-  await expect(publish).toBeDisabled();
+  await expect(getLink).toBeDisabled();
+  await page
+    .getByRole("button", { name: "Edit Integration Bloom", exact: true })
+    .click();
+  const editor = page.getByRole("region", { name: "Edit listing" });
+  await expect(
+    editor.getByRole("button", { name: "Add photos" }),
+  ).toBeDisabled();
+  await expect(
+    editor.getByRole("button", { name: "Sign in", exact: true }),
+  ).toHaveCount(0);
+  await editor.getByRole("button", { name: "Back to catalog" }).click();
 
   const price = { name: "Price for Integration Bloom" };
   await page.getByRole("button", price).click();
@@ -1603,14 +1621,14 @@ test("a first matched flower stays editable and downloadable when storage is ful
     expect.any(String),
   ]);
   expect(await savedListings(page)).toEqual([]);
-  await expect(publish).toBeDisabled();
+  await expect(getLink).toBeDisabled();
 
   await restore.evaluate((resume) => resume());
   await page.getByRole("button", price).click();
   await page.getByRole("spinbutton", price).fill("15");
   await page.getByRole("spinbutton", price).blur();
   await expect(warning).toHaveCount(0);
-  await expect(publish).toBeEnabled();
+  await expect(getLink).toBeEnabled();
   expect(await savedListings(page)).toMatchObject([
     { name: "Integration Bloom", price: 15, privateNote: "Bed 3" },
   ]);

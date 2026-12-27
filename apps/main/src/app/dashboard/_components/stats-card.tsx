@@ -5,21 +5,14 @@ import { Button } from "@/components/ui/button";
 import { Plus, Package, ListChecks, ImageIcon } from "lucide-react";
 import Link from "next/link";
 import { H3, P, Muted } from "@/components/typography";
-import { PRO_FEATURES } from "@/config/constants";
 import { usePro } from "@/hooks/use-pro";
 import type { DashboardStats } from "@/types/dashboard-stats-types";
 import { ProMembershipAction } from "@/components/pro-membership-action";
 import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
 import {
   ProUpgrade,
-  ProUpgradeActions,
-  ProUpgradeContent,
-  ProUpgradeDescription,
-  ProUpgradeDetails,
-  ProUpgradeFeature,
-  ProUpgradeFeatures,
+  ProUpgradeOffer,
   ProUpgradeHeader,
-  ProUpgradeSubtitle,
   ProUpgradeTitle,
 } from "@/components/pro-upgrade";
 
@@ -154,34 +147,10 @@ export function ProMembershipCard() {
         <ProUpgradeTitle>
           Become a {SUBSCRIPTION_CONFIG.OFFER.PRODUCT_NAME}
         </ProUpgradeTitle>
-        <ProUpgradeDescription>
-          Take your daylily business to the next level with advanced features
-          and premium support.
-        </ProUpgradeDescription>
       </ProUpgradeHeader>
-      <ProUpgradeContent>
-        <ProUpgradeDetails>
-          <ProUpgradeSubtitle>Why upgrade to Pro?</ProUpgradeSubtitle>
-          <P className="text-muted-foreground text-sm leading-7">
-            Get access to premium features that help you grow your daylily
-            business.
-          </P>
-          <ProUpgradeFeatures>
-            {PRO_FEATURES.map((feature) => {
-              const Icon = feature.icon;
-              return (
-                <ProUpgradeFeature key={feature.id}>
-                  <Icon className="text-muted-foreground size-4 shrink-0" />
-                  {feature.text}
-                </ProUpgradeFeature>
-              );
-            })}
-          </ProUpgradeFeatures>
-        </ProUpgradeDetails>
-        <ProUpgradeActions>
-          <ProMembershipAction className="w-full" />
-        </ProUpgradeActions>
-      </ProUpgradeContent>
+      <ProUpgradeOffer>
+        <ProMembershipAction className="w-full" />
+      </ProUpgradeOffer>
     </ProUpgrade>
   );
 }

@@ -1,5 +1,11 @@
 "use client";
 
+import { useState } from "react";
+import type { PlaygroundReviewState } from "@/hooks/use-catalog-importer-session";
+import {
+  CatalogGardenNameField,
+  PlaygroundPublishReview,
+} from "./playground-publish-review";
 import { AlertCircle } from "lucide-react";
 import Link from "next/link";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -24,6 +30,7 @@ import type { CatalogImporterDraft } from "@/lib/catalog-importer-draft";
 import { DashboardImportExcludedRows } from "./dashboard-import-excluded-rows";
 import { DashboardImportAlreadyExistingRows } from "./dashboard-import-existing-listings";
 import { DashboardPublicCatalogLink } from "@/app/dashboard/_components/dashboard-public-catalog-link";
+import { PlaygroundSource } from "./playground-source";
 import { DashboardImportStartOver } from "./dashboard-import-start-over";
 import { DashboardImportTable } from "./dashboard-import-table";
 import {
@@ -62,9 +69,13 @@ const CHECK_FAILURE_COPY = {
 
 export function DashboardCatalogImporter({
   initialDraft,
+  playground,
 }: {
   initialDraft: CatalogImporterDraft | null;
+  playground?: PlaygroundReviewState;
 }) {
+  const review = useDashboardCatalogImport(initialDraft, playground);
+  const [step, setStep] = useState<"review" | "choose" | "publish">("review");
   const {
     additionalCount,
     selectRemaining,
@@ -110,15 +121,12 @@ export function DashboardCatalogImporter({
     publicName,
     checkingGardenName,
     retryGardenNameCheck,
-    canNameGarden,
-    gardenName,
-    setGardenName,
     selectedReadyRows,
     selectedRowIds,
     setRowSelected,
     setRowsSelected,
     startOver,
-  } = useDashboardCatalogImport(initialDraft);
+  } = review;
   if (!hasPreparedRows) {
     return (
       <section
@@ -132,12 +140,12 @@ export function DashboardCatalogImporter({
           >
             {hasSpreadsheet
               ? "Finish building your import"
-              : "No import in this browser"}
+              : "Import a spreadsheet"}
           </h2>
           <p className="text-muted-foreground text-sm leading-6">
             {hasSpreadsheet
               ? "Map the spreadsheet, review cultivar matches, and fix data in the shared import builder."
-              : "Have a Playground list? Open it in the original browser and choose “Review listings”."}
+              : "Upload a file to check your listings before you publish."}
           </p>
         </div>
         <div>
@@ -174,7 +182,10 @@ export function DashboardCatalogImporter({
           <Button type="button" variant="outline" onClick={retryCheck}>
             Retry check
           </Button>
-          {checkFailure !== "catalog" ? (
+          {playground &&
+            (checkFailure === "list-missing" ||
+              checkFailure === "list-renamed") && <PlaygroundSource restart />}
+          {!playground && checkFailure !== "catalog" ? (
             <DashboardImportStartOver onStartOver={startOver} />
           ) : null}
         </div>
@@ -182,8 +193,68 @@ export function DashboardCatalogImporter({
     );
   }
 
+  if (
+    playground &&
+    step !== "choose" &&
+    !importError &&
+    !storageWarning &&
+    !refreshWarning
+  ) {
+    if (
+      step === "publish" &&
+      canShareCatalog &&
+      !readyRows.length &&
+      batchResult?.totalCreatedCount
+    ) {
+      return (
+        <section className="mx-auto flex max-w-lg flex-col gap-4 py-4">
+          <DashboardPublicCatalogLink
+            projectId={projectId}
+            directPlayground={directPlayground}
+            showPublishedHeading
+          />
+          <Link
+            className="text-primary w-fit text-sm font-medium underline underline-offset-4"
+            href={
+              review.singleListingId
+                ? "/dashboard/listings?editing=" +
+                  encodeURIComponent(review.singleListingId) +
+                  "#listing-images"
+                : "/dashboard/listings"
+            }
+          >
+            {review.singleListingId ? "Add photos" : "Edit listings and photos"}
+          </Link>
+          {listId && (
+            <Link className="underline" href={`/dashboard/lists/${listId}`}>
+              View saved list
+            </Link>
+          )}
+        </section>
+      );
+    }
+    if (
+      (step === "publish" && isImporting) ||
+      (selectedReadyRows.length > 0 &&
+        selectedReadyRows.length === initialDraft?.matchedRows?.length &&
+        !existingMatchRows.length &&
+        !reviewWarning)
+    ) {
+      return (
+        <PlaygroundPublishReview
+          review={review}
+          onCustomize={() => setStep("choose")}
+          onPublish={() => {
+            setStep("publish");
+            void runImport();
+          }}
+        />
+      );
+    }
+  }
+
   const changedListings =
-    initialDraft?.parsedSpreadsheet?.source === "playground"
+    playground || initialDraft?.parsedSpreadsheet?.source === "playground"
       ? existingMatchRows.flatMap(({ comparable, match }) => {
           const saved = match.listings[0];
           return saved &&
@@ -320,7 +391,8 @@ export function DashboardCatalogImporter({
                           ? `Select all ${readyRows.length.toLocaleString()}`
                           : `Select ${additionalCount.toLocaleString()} more`}
                       </Button>
-                    ) : selectedReadyRows.length > IMPORT_BATCH_SIZE ? (
+                    ) : !playground &&
+                      selectedReadyRows.length > IMPORT_BATCH_SIZE ? (
                       <Button
                         type="button"
                         variant="link"
@@ -518,7 +590,13 @@ export function DashboardCatalogImporter({
                 <Link href={`/dashboard/lists/${listId}`}>View saved list</Link>
               </Button>
             ) : null}
-            {isImporting ? (
+            {playground ? (
+              !isImporting && (
+                <Button variant="outline" asChild>
+                  <Link href="/playground">Edit in Playground</Link>
+                </Button>
+              )
+            ) : isImporting ? (
               <Button variant="outline" disabled>
                 Return to import builder
               </Button>
@@ -527,10 +605,12 @@ export function DashboardCatalogImporter({
                 <Link href={IMPORT_BUILDER_HREF}>Return to import builder</Link>
               </Button>
             )}
-            <DashboardImportStartOver
-              disabled={isImporting}
-              onStartOver={startOver}
-            />
+            {!playground && (
+              <DashboardImportStartOver
+                disabled={isImporting}
+                onStartOver={startOver}
+              />
+            )}
           </div>
 
           <DashboardImportAlreadyExistingRows
@@ -601,41 +681,7 @@ export function DashboardCatalogImporter({
                 : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {checkingGardenName ? (
-            <p role="status" className="text-muted-foreground text-sm">
-              Checking your garden name…
-            </p>
-          ) : retryGardenNameCheck ? (
-            <div className="flex items-center gap-3">
-              <p role="alert" className="text-sm">
-                We couldn’t check your garden name. Importing won’t change it.
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={retryGardenNameCheck}
-              >
-                Retry
-              </Button>
-            </div>
-          ) : canNameGarden ? (
-            <div className="grid gap-2">
-              <Label htmlFor="import-garden-name">Garden name (optional)</Label>
-              <Input
-                id="import-garden-name"
-                value={gardenName}
-                maxLength={200}
-                onChange={(event) => setGardenName(event.target.value)}
-                aria-describedby="import-garden-help"
-              />
-              <p
-                id="import-garden-help"
-                className="text-muted-foreground text-sm"
-              >
-                Buyers see this name on your catalog.
-              </p>
-            </div>
-          ) : null}
+          <CatalogGardenNameField review={review} />
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction

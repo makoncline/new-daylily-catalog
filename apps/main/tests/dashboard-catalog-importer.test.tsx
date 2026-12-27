@@ -238,9 +238,9 @@ describe("DashboardCatalogImporter", () => {
     };
   });
 
-  it("points to the original Playground browser only when there is no draft", () => {
+  it("offers a new spreadsheet only when there is no saved draft", () => {
     const empty = render(<DashboardCatalogImporter initialDraft={null} />);
-    const hint = /Open it in the original browser and choose “Review listings”/;
+    const hint = /Upload a file to check your listings before you publish/;
     expect(screen.getByText(hint)).toBeVisible();
     expect(screen.getByRole("link", { name: "Build import" })).toHaveAttribute(
       "href",

@@ -20,6 +20,8 @@ const playgroundStageSchema = z.enum([
   "playground_price_visible",
   "playground_buyer_preview",
   "playground_request_viewed",
+  "playground_photos_clicked",
+  "playground_offer_viewed",
   "playground_pro_clicked",
   "playground_handoff_failed",
   "playground_link_ready",

@@ -1,0 +1,160 @@
+import { ArrowRight, ImagePlus, Link2, LockKeyhole } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import {
+  ProUpgrade,
+  ProUpgradeOffer,
+  ProUpgradeTitle,
+} from "@/components/pro-upgrade";
+import { cn } from "@/lib/utils";
+import { trackPlaygroundStage } from "@/app/catalog-importer/preview/events";
+import type { selectPlaygroundListingsForImport } from "../_lib/playground-import";
+import styles from "../playground.module.css";
+
+export function PlaygroundShareDialog({
+  selection,
+  photos,
+  dirty,
+  guest,
+  hasPrices,
+  disabled,
+  onPublish,
+  onSignIn,
+}: {
+  selection?: ReturnType<typeof selectPlaygroundListingsForImport>;
+  photos?: boolean;
+  dirty?: boolean;
+  guest: boolean;
+  hasPrices: boolean;
+  disabled: boolean;
+  onPublish: () => void;
+  onSignIn?: () => void;
+}) {
+  const { sharedListTitle, hasLists, duplicates = 0 } = selection ?? {};
+  return (
+    <Dialog
+      onOpenChange={(open) => {
+        if (open && guest) {
+          if (photos) trackPlaygroundStage("playground_photos_clicked");
+          trackPlaygroundStage("playground_offer_viewed");
+        }
+      }}
+    >
+      <DialogTrigger asChild>
+        {photos ? (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={disabled}
+            onClick={(event) => {
+              if (event.currentTarget.form?.reportValidity() === false)
+                event.preventDefault();
+            }}
+            className="self-start max-sm:h-11"
+          >
+            <ImagePlus aria-hidden="true" />
+            Add photos
+            <LockKeyhole aria-hidden="true" className="text-muted-foreground" />
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            className="px-2 max-sm:h-11 max-sm:grow sm:px-4"
+            disabled={disabled}
+          >
+            <Link2 aria-hidden="true" className="max-sm:hidden" />
+            Get my catalog link
+          </Button>
+        )}
+      </DialogTrigger>
+      <DialogContent
+        className={cn(
+          styles.dialog,
+          "text-foreground h-auto max-h-[92dvh] max-w-md gap-0 rounded-xl border-0 max-sm:w-[calc(100%-1.5rem)] max-sm:p-5",
+        )}
+      >
+        <ProUpgrade className="gap-5">
+          <div className="space-y-2">
+            <DialogTitle asChild>
+              <ProUpgradeTitle className="pr-6">
+                {photos ? "Add your own photos" : "Share your catalog"}
+              </ProUpgradeTitle>
+            </DialogTitle>
+            {photos && (
+              <p className="text-muted-foreground text-sm text-pretty">
+                Upload your photos to saved listings in your Pro catalog.
+              </p>
+            )}
+          </div>
+          <ProUpgradeOffer
+            stacked
+            hasPrices={hasPrices}
+            details={
+              <div className="text-muted-foreground space-y-1">
+                <DialogDescription>
+                  After checkout, choose what to publish.
+                </DialogDescription>
+                {sharedListTitle ? (
+                  <p className="wrap-anywhere" data-sentry-mask>
+                    We’ll group these listings in “{sharedListTitle}”.
+                  </p>
+                ) : hasLists ? (
+                  <p>
+                    Choose one list when you publish. Your download keeps all
+                    your lists.
+                  </p>
+                ) : null}
+                {duplicates > 0 && (
+                  <p>
+                    {duplicates.toLocaleString()}{" "}
+                    {duplicates === 1
+                      ? "possible duplicate needs"
+                      : "possible duplicates need"}{" "}
+                    review before publishing.
+                  </p>
+                )}
+              </div>
+            }
+          >
+            <div className="flex items-center gap-2">
+              <DialogClose asChild>
+                <Button
+                  type="button"
+                  className="h-11 flex-1"
+                  disabled={disabled}
+                  onClick={onPublish}
+                >
+                  {dirty
+                    ? "Save edits and continue"
+                    : photos
+                      ? "Continue with Pro"
+                      : "Publish with Pro"}{" "}
+                  <ArrowRight aria-hidden="true" />
+                </Button>
+              </DialogClose>
+              {onSignIn && !disabled && (
+                <DialogClose asChild>
+                  <Button
+                    type="button"
+                    variant="link"
+                    className="h-11 px-2"
+                    onClick={onSignIn}
+                  >
+                    Sign in
+                  </Button>
+                </DialogClose>
+              )}
+            </div>
+          </ProUpgradeOffer>
+        </ProUpgrade>
+      </DialogContent>
+    </Dialog>
+  );
+}

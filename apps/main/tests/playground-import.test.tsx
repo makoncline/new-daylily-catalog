@@ -11,13 +11,19 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PrivateCatalog } from "@/components/private-catalog";
+import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
 import { TempListClient } from "@/app/(public)/playground/_components/temp-list-client";
 import { useCheckoutCanceledAnalytics } from "@/hooks/use-checkout-canceled-analytics";
-import { PlaygroundImport } from "@/app/(public)/playground/_components/playground-import";
+import {
+  PlaygroundImport as ListingActions,
+  usePlaygroundViewer,
+} from "@/app/(public)/playground/_components/playground-import";
 import { del, get, set } from "idb-keyval";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  canOpenPlaygroundCheckout,
   createPlaygroundImportDraft,
+  loadPlaygroundReview,
   PLAYGROUND_VIEWER_TIMEOUT_MS,
   preparePlaygroundHandoff,
   selectPlaygroundListingsForImport,
@@ -26,16 +32,41 @@ import {
   toTempPreviewRow,
   type TempListing,
 } from "@/app/(public)/playground/_lib/temp-list";
-import { rememberImportCheckout } from "@/lib/catalog-import-checkout-attempt";
-import { writeTempList } from "@/app/(public)/playground/_lib/temp-list-store";
-import { CATALOG_IMPORT_DRAFT_STORAGE_KEY } from "@/config/catalog-importer";
+import {
+  readImportCheckout,
+  rememberImportCheckout,
+  updateImportCheckout,
+  importCheckoutResumePath,
+} from "@/lib/catalog-import-checkout-attempt";
+import {
+  getTempListSnapshot,
+  writeTempList,
+} from "@/app/(public)/playground/_lib/temp-list-store";
+import {
+  CATALOG_IMPORT_DRAFT_STORAGE_KEY,
+  CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY,
+} from "@/config/catalog-importer";
 import {
   getCatalogImportRowDisposition,
   type CultivarMatchCandidate,
 } from "@/lib/catalog-importer";
-import { readCatalogImporterDraft } from "@/lib/catalog-importer-draft";
-import { getCatalogImporterSubmissionSample } from "@/lib/catalog-importer-submission-sample";
+import {
+  replaceCatalogImporterDraft,
+  readPlaygroundReview,
+  readCatalogImporterDraft,
+} from "@/lib/catalog-importer-draft";
+import {
+  currentPlaygroundPublication,
+  startPlaygroundPublication,
+} from "@/app/(public)/playground/_lib/playground-publication";
 import { resetQueryClient } from "@/trpc/query-client";
+
+function PlaygroundImport(
+  props: Omit<React.ComponentProps<typeof ListingActions>, "viewer">,
+) {
+  const viewer = usePlaygroundViewer();
+  return <ListingActions {...props} viewer={viewer} />;
+}
 
 const push = vi.fn();
 const capture = vi.hoisted(() => vi.fn());
@@ -121,26 +152,17 @@ describe("Playground import draft preparation", () => {
       select(linkedListing, unmatchedListing),
     );
     expect(draft.projectId).toMatch(/^playground-/);
-    expect(draft.parsedSpreadsheet?.source).toBe("playground");
+    expect(draft.parsedSpreadsheet).toBeNull();
+    expect(draft.source).toBe("playground");
     expect(draft.importListTitle).toBe("Spring Sale");
     expect(draft.matchedRows).toHaveLength(2);
 
-    const sample = getCatalogImporterSubmissionSample({
-      headerRowIndex: draft.headerRowIndex,
-      importId: draft.projectId!,
-      mapping: draft.mapping,
-      parsedSpreadsheet: draft.parsedSpreadsheet!,
-      resultCounts: {
-        issueCount: 0,
-        matchedCount: 1,
-        readyCount: 2,
-        reviewCount: 0,
-        rowCount: 2,
-        warningCount: 0,
-      },
-      selectedSheetIndex: draft.selectedSheetIndex,
+    expect(draft.matchedRows?.[0]).toMatchObject({
+      title: linkedListing.name,
+      privateNote: linkedListing.privateNote,
+      price: 15.5,
+      match: happyReturnsMatch,
     });
-    expect(sample).toBeNull();
   });
 
   it("omits importListTitle when rows have partial or multiple lists", () => {
@@ -187,7 +209,7 @@ describe("Playground import draft preparation", () => {
     expect(getCatalogImportRowDisposition(draft.matchedRows![1]!)).toBe(
       "issue",
     );
-    expect(draft.matchedRows![1]!.duplicateOfSourceRow).toBe(2);
+    expect(draft.matchedRows![1]!.duplicateOfSourceRow).toBe(1);
   });
 });
 
@@ -201,279 +223,112 @@ function asMember(id = "grower") {
 }
 
 describe("Playground handoff safety", () => {
-  it("keeps the import ID if a cultivar lookup adds details on reload", async () => {
-    writeTempList([linkedListing]);
-    const initial = createPlaygroundImportDraft(select(linkedListing));
-    await set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, initial);
-    const updated = toTempPreviewRow(linkedListing, {
-      ...happyReturnsMatch,
-      color: "yellow",
-      awardNames: "Award",
-    });
-    const resumed = await preparePlaygroundHandoff(
-      selectPlaygroundListingsForImport([updated]),
-      "sign-in",
-    );
-    expect(resumed.status).toBe("ready");
-    expect(resumed.draft.projectId).toEqual(initial.projectId);
-  });
-
-  it("resumes an unchanged draft and asks before replacing an unbound draft", async () => {
+  it("keeps an unrelated import untouched through checkout, review, edits, and reset", async () => {
+    const other = { projectId: "my-sheet", raw: "unreadable" };
+    await set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, other);
+    localStorage.setItem(CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY, "legacy");
     writeTempList([unmatchedListing]);
-    const selection = select(unmatchedListing);
-    const original = createPlaygroundImportDraft(selection);
-    const edit = {
-      ...original,
-      importListTitle: "Edited list",
-    };
-    await set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, edit);
-    const retry = await preparePlaygroundHandoff(selection, "sign-in");
-    expect(retry.draft).toMatchObject(edit);
-
-    const renamed = { ...unmatchedListing, name: "Seedling B" };
-    writeTempList([renamed]);
-    const next = select(renamed);
-    const prompt = await preparePlaygroundHandoff(next, "sign-in");
-    expect(prompt.status).toBe("confirm-overwrite");
-    expect(await readCatalogImporterDraft()).toMatchObject(edit);
-
-    const result = await preparePlaygroundHandoff(
-      next,
-      "sign-in",
-      prompt.draft,
-    );
-    expect(result.status).toBe("ready");
-    expect(result.draft.projectId).not.toBe(original.projectId);
-    expect(result.draft.importListId).toBeUndefined();
-    expect(result.draft.matchedRows?.[0]?.title).toBe("Seedling B");
-  });
-
-  it("carries a bound list, member, and row choices through a rename, reorder and addition", async () => {
     asMember();
-    const old = createPlaygroundImportDraft(
-      select(linkedListing, unmatchedListing),
+    const { draft } = await preparePlaygroundHandoff(
+      select(unmatchedListing),
+      "continue",
     );
-    const draft = {
-      ...old,
-      importListTitle: "Spring Sale",
-      importListId: "saved-list",
-      importOwnerId: "grower",
-      importUncheckedRowIds: [linkedListing.id],
-      importReviewRowIds: [unmatchedListing.id],
-      importSource: {
-        sheetIndex: 0,
-        titleColumn: 0,
-        rowIds: ["", linkedListing.id, unmatchedListing.id],
-      },
-    };
-    draft.matchedRows![0]!.description = "Saved review decision";
-    await set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, draft);
-    const renamed = { ...unmatchedListing, name: "Seedling B", price: 12 };
-    const added = {
-      ...unmatchedListing,
-      id: "new-id",
-      name: "New seedling",
-      lists: [],
-    };
-    writeTempList([renamed, added, linkedListing]);
-    const next = select(renamed, added, linkedListing);
-    const prompt = await preparePlaygroundHandoff(next, "sign-in");
-    expect(prompt.status).toBe("confirm-update");
-    expect(await readCatalogImporterDraft()).toMatchObject(draft);
-    const result = await preparePlaygroundHandoff(
-      next,
-      "sign-in",
-      prompt.draft,
+    const id = draft.projectId!;
+    expect(currentPlaygroundPublication()).toBe(id);
+    expect(await readPlaygroundReview(id)).toBeNull();
+    const review = await loadPlaygroundReview(id);
+    expect(review?.draft.matchedRows?.[0]?.privateNote).toBe(
+      unmatchedListing.privateNote,
     );
-    expect(result.status).toBe("ready");
-    expect(result.draft).toMatchObject({
-      projectId: draft.projectId,
-      importListTitle: "Spring Sale",
-      importListId: "saved-list",
+    expect(await readPlaygroundReview(id)).toBeNull();
+    const chosen = {
+      ...draft,
       importOwnerId: "grower",
-      importUncheckedRowIds: [linkedListing.id],
-      importReviewRowIds: [unmatchedListing.id],
+      importListId: "list",
+      importUncheckedRowIds: [unmatchedListing.id],
+    };
+    expect(await replaceCatalogImporterDraft(chosen, null)).toBe("saved");
+    expect(await replaceCatalogImporterDraft(draft, null)).toBe("changed");
+    expect(await canOpenPlaygroundCheckout(id, "clerk-grower")).toBe(true);
+    asMember("other");
+    expect(await canOpenPlaygroundCheckout(id, "clerk-other")).toBe(false);
+    asMember();
+    const renamed = { ...unmatchedListing, name: "New name", price: 15 };
+    writeTempList([
+      { ...unmatchedListing, id: "new", name: "Seedling 3" },
+      renamed,
+    ]);
+    expect(review?.isCurrent()).toBe(false);
+    expect(await loadPlaygroundReview(id)).toBeNull();
+    expect(startPlaygroundPublication()).toBe(id);
+    const next = await loadPlaygroundReview(id);
+    expect(next?.draft).toMatchObject({
+      importOwnerId: "grower",
+      importListId: "list",
+      importReviewRowIds: [renamed.id],
+      importUncheckedRowIds: [renamed.id],
       matchedRows: [
-        { id: renamed.id, title: "Seedling B", price: 12, sourceRow: 2 },
-        { id: added.id, title: "New seedling", sourceRow: 3 },
-        {
-          id: linkedListing.id,
-          description: "Saved review decision",
-          sourceRow: 4,
-        },
+        { id: "new" },
+        { id: renamed.id, title: "New name", price: 15 },
       ],
     });
-    expect(result.draft.importSource).toBeUndefined();
-    expect(await readCatalogImporterDraft()).toMatchObject(result.draft);
+    writeTempList([]);
+    expect(currentPlaygroundPublication()).toBeUndefined();
+    expect(await loadPlaygroundReview(id)).toBeNull();
+    writeTempList([{ ...renamed, id: "unrelated" }]);
+    expect(startPlaygroundPublication()).not.toBe(id);
+    expect(await get(CATALOG_IMPORT_DRAFT_STORAGE_KEY)).toEqual(other);
+    expect(localStorage.getItem(CATALOG_IMPORT_LEGACY_DRAFT_STORAGE_KEY)).toBe(
+      "legacy",
+    );
   });
 
-  it("keeps the owner’s unchecked flowers when another member opens the edited Playground", async () => {
-    const draft = {
-      ...createPlaygroundImportDraft(select(linkedListing, unmatchedListing)),
-      importOwnerId: "grower",
-      importUncheckedRowIds: [linkedListing.id],
-    };
-    await set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, draft);
-    const changed = { ...unmatchedListing, price: 25 };
-    writeTempList([changed]);
-    const selection = select(changed);
-    asMember("another-member");
-    const prompt = await preparePlaygroundHandoff(selection, "review");
-    const result = await preparePlaygroundHandoff(
-      selection,
-      "review",
-      prompt.draft,
+  it("keeps each checkout with its own account while a payment is pending", () => {
+    const id = "playground-first";
+    rememberImportCheckout(id, "grower");
+    rememberImportCheckout(id, "grower");
+    rememberImportCheckout("spreadsheet", "someone-else");
+    updateImportCheckout(id, "canceled");
+    expect(importCheckoutResumePath(id, "someone-else")).toBe(
+      "/dashboard/imports?import_id=" + id,
     );
-    expect(result.status).toBe("recover-account");
-    expect(await get(CATALOG_IMPORT_DRAFT_STORAGE_KEY)).toEqual(draft);
-  });
-
-  it("protects the paid draft while a signed-out grower signs back in after changes", async () => {
-    const draft = createPlaygroundImportDraft(select(unmatchedListing));
-    await set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, draft);
-    rememberImportCheckout(draft.projectId!, "clerk-grower");
-    const edited = { ...unmatchedListing, price: 24 };
-    writeTempList([edited]);
-    const selection = select(edited);
-    vi.stubGlobal("fetch", async () =>
-      Response.json({ viewerState: "anonymous" }),
-    );
-    const { draft: previous } = await preparePlaygroundHandoff(
-      selection,
-      "sign-in",
-    );
-    await expect(
-      preparePlaygroundHandoff(selection, "sign-in", previous),
-    ).resolves.toMatchObject({
-      status: "recover-account",
-      destination: "/sign-in?returnTo=%2Fplayground",
+    updateImportCheckout(id, "confirming");
+    updateImportCheckout(id, "canceled");
+    expect(readImportCheckout(id)).toMatchObject({
+      clerkUserId: "grower",
+      confirming: true,
     });
-    asMember("someone-else");
-    await expect(
-      preparePlaygroundHandoff(selection, "review", previous),
-    ).resolves.toMatchObject({
-      status: "recover-account",
-      destination: "/dashboard/imports?import_id=" + draft.projectId,
-    });
-    expect(await get(CATALOG_IMPORT_DRAFT_STORAGE_KEY)).toEqual(draft);
-    asMember();
-    const result = await preparePlaygroundHandoff(
-      selection,
-      "review",
-      previous,
+    expect(readImportCheckout("spreadsheet")?.clerkUserId).toBe("someone-else");
+    expect(importCheckoutResumePath(id, "grower")).toContain(
+      "/subscribe/success",
     );
-    expect(result.status).toBe("ready");
-    expect(result.draft.matchedRows?.[0]?.price).toBe(24);
-    expect(result.draft.projectId).toBe(draft.projectId);
   });
 
-  it("reuses stable flower IDs if the grower left column setup before rematching", async () => {
-    const existing = createPlaygroundImportDraft(select(unmatchedListing));
-    const draft = {
-      ...existing,
-      importOwnerId: "grower",
-      importSource: {
-        sheetIndex: 0,
-        titleColumn: 0,
-        rowIds: ["", unmatchedListing.id],
-      },
-      matchedRows: null,
-      mapping: { ...existing.mapping, price: null },
-    };
-    await set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, draft);
-    const changed = { ...unmatchedListing, name: "New seedling" };
-    writeTempList([changed]);
-    asMember();
-    const selection = select(changed);
-    const prompt = await preparePlaygroundHandoff(selection, "review");
-    expect(prompt.status).toBe("confirm-update");
-    const result = await preparePlaygroundHandoff(
-      selection,
-      "review",
-      prompt.draft,
-    );
-    expect(result.draft.projectId).toBe(draft.projectId);
-    expect(result.draft.importReviewRowIds).toContain(changed.id);
-  });
-
-  it("keeps the grower’s decision to sell two fan sizes after a price change", async () => {
-    const first = { ...linkedListing, description: "Single fan" };
+  it("keeps two approved fan sizes but requires a new decision about an edited price", async () => {
     const second = {
-      ...linkedListing,
-      id: "double",
+      ...unmatchedListing,
+      id: "two",
       description: "Double fan",
-      price: 26,
+      price: 20,
     };
-    const draft = {
-      ...createPlaygroundImportDraft(select(first, second)),
-      importOwnerId: "grower",
-      importUncheckedRowIds: [second.id],
-    };
-    for (const row of draft.matchedRows!) {
+    writeTempList([unmatchedListing, second]);
+    const id = startPlaygroundPublication();
+    const original = createPlaygroundImportDraft(
+      select(unmatchedListing, second),
+      id,
+    );
+    for (const row of original.matchedRows!) {
       row.duplicateAccepted = true;
       row.duplicateOfSourceRow = null;
     }
-    await set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, draft);
-    const edited = { ...second, price: 23 };
-    writeTempList([first, edited]);
-    asMember();
-    const selection = select(first, edited);
-    const prompt = await preparePlaygroundHandoff(selection, "review");
-    const result = await preparePlaygroundHandoff(
-      selection,
-      "review",
-      prompt.draft,
-    );
+    expect(await replaceCatalogImporterDraft(original, null)).toBe("saved");
+    writeTempList([unmatchedListing, { ...second, price: 25 }]);
+    const review = await loadPlaygroundReview(id);
     expect(
-      result.draft.matchedRows?.map(getCatalogImportRowDisposition),
+      review?.draft.matchedRows?.map(getCatalogImportRowDisposition),
     ).toEqual(["ready", "ready"]);
-    expect(result.draft.importUncheckedRowIds).toContain(second.id);
-    expect(result.draft.importReviewRowIds).toContain(second.id);
-    expect(result.draft.matchedRows?.[1]).toMatchObject({
-      price: 23,
-      sourcePrice: "23",
-    });
-  });
-
-  it("does not bind a fresh Playground to another import by name", async () => {
-    const original = {
-      ...createPlaygroundImportDraft(select(unmatchedListing)),
-      importOwnerId: "former-account",
-    };
-    await set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, original);
-    const other = { ...unmatchedListing, id: "another-listing" };
-    writeTempList([other]);
-    const prompt = await preparePlaygroundHandoff(select(other), "sign-in");
-    expect(prompt.status).toBe("confirm-overwrite");
-    const result = await preparePlaygroundHandoff(
-      select(other),
-      "sign-in",
-      prompt.draft,
-    );
-    expect(result.draft.projectId).not.toBe(original.projectId);
-    expect(result.draft.importOwnerId).toBeUndefined();
-  });
-
-  it("keeps an unreadable import and a draft saved in a second tab during account lookup", async () => {
-    const old = { version: 99, rows: ["unrecognized"] };
-    await set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, old);
-    writeTempList([linkedListing]);
-    const selection = select(linkedListing);
-    await expect(
-      preparePlaygroundHandoff(selection, "sign-in"),
-    ).rejects.toThrow(/saved import changed/);
-    expect(await get(CATALOG_IMPORT_DRAFT_STORAGE_KEY)).toEqual(old);
-
-    await del(CATALOG_IMPORT_DRAFT_STORAGE_KEY);
-    const other = createPlaygroundImportDraft(select(unmatchedListing));
-    vi.stubGlobal("fetch", async () => {
-      await set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, other);
-      return Response.json({ viewerState: "anonymous" });
-    });
-    await expect(
-      preparePlaygroundHandoff(selection, "continue"),
-    ).rejects.toThrow(/saved import changed/);
-    expect(await readCatalogImporterDraft()).toMatchObject(other);
+    expect(review?.draft.importReviewRowIds).toEqual([second.id]);
+    expect(review?.draft.matchedRows?.[1]?.price).toBe(25);
   });
 
   it("stops before saving if Playground changes while checking the account", async () => {
@@ -490,6 +345,21 @@ describe("Playground handoff safety", () => {
 });
 
 describe("Continuing from Playground", () => {
+  const getLink = { name: "Get my catalog link" };
+  const shareDialog = { name: "Share your catalog" };
+  const publish = { name: "Publish with Pro" };
+  const { MONTHLY_USD, ANNUAL_USD } = SUBSCRIPTION_CONFIG.OFFER;
+
+  async function openShareDialog() {
+    fireEvent.click(await screen.findByRole("button", getLink));
+    return screen.findByRole("dialog", shareDialog);
+  }
+
+  async function publishWithPro() {
+    const dialog = await openShareDialog();
+    fireEvent.click(within(dialog).getByRole("button", publish));
+  }
+
   function mockViewerResponses(
     ...responses: Array<() => Promise<Response> | Response>
   ) {
@@ -560,6 +430,10 @@ describe("Continuing from Playground", () => {
     expect(dialog).not.toHaveTextContent(
       /North bed|Hold for club|Keep for club|B2|Spring Sale|Other label/,
     );
+    expect(dialog).not.toHaveTextContent(
+      /checkout|Publish with Pro|\/month|\/year/,
+    );
+    expect(within(dialog).getByRole("button", getLink)).toBeEnabled();
     expect(within(dialog).queryByRole("searchbox")).toBeNull();
     expect(dialog).toHaveTextContent("Single fan · April");
     expect(dialog).toHaveTextContent(/1 .*review/i);
@@ -617,8 +491,70 @@ describe("Continuing from Playground", () => {
     expect(trackPlaygroundReady).not.toHaveBeenCalled();
   });
 
+  it("opens the share offer from a buyer request without starting checkout", async () => {
+    const user = userEvent.setup();
+    const duplicate = { ...linkedListing, id: "duplicate" };
+    mockViewerResponses(() => Response.json({ viewerState: "anonymous" }));
+    render(
+      <PrivateCatalog>
+        <PlaygroundImport
+          rows={select(linkedListing, duplicate).rows}
+          disabled={false}
+        />
+      </PrivateCatalog>,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Preview as buyer" }),
+    );
+    const preview = screen.getByRole("dialog", { name: "Buyer preview" });
+    const inside = within(preview);
+    await user.click(
+      inside.getByRole("button", { name: `Add ${linkedListing.name} to cart` }),
+    );
+    await user.click(inside.getByRole("button", { name: "View request (1)" }));
+    expect(preview).not.toHaveTextContent(
+      /checkout|Publish with Pro|\/month|\/year/,
+    );
+    await user.click(inside.getByRole("button", getLink));
+    const dialog = await screen.findByRole("dialog", shareDialog);
+    expect(dialog.closest(".ph-no-capture.sentry-block")).not.toBeNull();
+    expect(dialog).toHaveTextContent(/1 possible duplicate/i);
+    expect(dialog).toHaveTextContent("Spring Sale");
+    expect(within(dialog).getByRole("button", publish)).toBeEnabled();
+    expect(push).not.toHaveBeenCalled();
+    expect(trackPlaygroundStage.mock.calls).toEqual([
+      ["playground_buyer_preview"],
+      ["playground_request_viewed"],
+      ["playground_offer_viewed"],
+    ]);
+    await user.click(within(dialog).getByRole("button", { name: "Sign in" }));
+    expect(push).toHaveBeenCalledWith("/sign-in?returnTo=%2Fplayground");
+    expect(currentPlaygroundPublication()).toBeUndefined();
+  });
+
   const priced = { ...unmatchedListing, price: 12.39 };
   const priceLabel = { name: `Price for ${priced.name}` };
+
+  it("measures photo interest without sending listing data or starting an import on sign-in", async () => {
+    vi.stubGlobal("scrollTo", vi.fn());
+    const user = renderPlayground([priced]);
+    await screen.findByRole("button", getLink);
+    await user.click(
+      screen.getByRole("button", { name: `Edit ${priced.name}` }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Add photos" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Add your own photos",
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Sign in" }));
+    expect(trackPlaygroundStage.mock.calls).toEqual([
+      ["playground_photos_clicked"],
+      ["playground_offer_viewed"],
+    ]);
+    expect(push).toHaveBeenCalledWith("/sign-in?returnTo=%2Fplayground");
+    expect(currentPlaygroundPublication()).toBeUndefined();
+    expect(await readCatalogImporterDraft()).toBeNull();
+  });
 
   it("finds the last flower in a large catalog without searching notes or losing the first pick", async () => {
     mockViewerResponses(() => Response.json({ viewerState: "anonymous" }));
@@ -677,7 +613,9 @@ describe("Continuing from Playground", () => {
   });
 
   it("keeps sold and unpriced flowers out of a preview request, including after another tab clears a price", async () => {
-    mockViewerResponses(() => Response.json({ viewerState: "anonymous" }));
+    mockViewerResponses(() =>
+      Response.json({ viewerState: "signed_in_nonpro" }),
+    );
     const other = {
       ...unmatchedListing,
       id: "nfs",
@@ -689,8 +627,6 @@ describe("Continuing from Playground", () => {
     );
     const user = userEvent.setup();
     const { rerender } = render(offer(priced));
-    const publication = "After checkout, choose what to publish.";
-    expect(await screen.findByText(publication)).toBeVisible();
     await user.click(
       await screen.findByRole("button", { name: "Preview as buyer" }),
     );
@@ -705,20 +641,15 @@ describe("Continuing from Playground", () => {
       inside.getByRole("button", { name: "Add Seedling - 2 to cart" }),
     );
     await user.click(inside.getByRole("button", { name: "View request (1)" }));
-    expect(
-      inside.getByRole("button", { name: "Publish with Pro" }),
-    ).toBeVisible();
-    expect(inside.getByText(publication)).toBeVisible();
+    expect(inside.getByRole("button", getLink)).toBeEnabled();
     rerender(offer({ ...priced, price: null }));
-    expect(
-      inside.queryByRole("button", { name: "Publish with Pro" }),
-    ).toBeNull();
+    expect(inside.getByRole("button", getLink)).toBeEnabled();
+    expect(inside.queryByRole("button", publish)).toBeNull();
     expect(inside.queryByRole("button", { name: /cart/ })).toBeNull();
     expect(inside.getByText(/add a price/i)).toBeVisible();
     await user.click(inside.getByRole("button", { name: "Back to catalog" }));
-    expect(
-      screen.getByRole("button", { name: "Publish with Pro" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", getLink)).toBeEnabled();
+    expect(trackPlaygroundStage).not.toHaveBeenCalled();
   });
 
   it("counts a first price only after a guest's own saved price is in view", async () => {
@@ -765,7 +696,7 @@ describe("Continuing from Playground", () => {
         name: "Add without a cultivar link",
       }),
     );
-    await screen.findByRole("button", { name: "Publish with Pro" });
+    await screen.findByRole("button", getLink);
     const label = { name: "Price for My seedling" };
     await user.click(screen.getByRole("button", label));
     const input = screen.getByRole("spinbutton", label);
@@ -795,36 +726,37 @@ describe("Continuing from Playground", () => {
       () => Response.json({ viewerState: "anonymous" }),
     );
     render(<PlaygroundImport rows={select(priced).rows} disabled={false} />);
-    const publish = await screen.findByRole("button", {
-      name: "Publish with Pro",
-    });
-    fireEvent.click(publish);
+    await publishWithPro();
     await screen.findByRole("alert");
+    expect(screen.queryByRole("dialog", shareDialog)).toBeNull();
     expect(trackPlaygroundStage.mock.calls).toEqual([
+      ["playground_offer_viewed"],
       ["playground_pro_clicked"],
       ["playground_handoff_failed"],
     ]);
     expect(await readCatalogImporterDraft()).toBeNull();
-    fireEvent.click(publish);
+    await publishWithPro();
     await waitFor(() => expect(push).toHaveBeenCalledOnce());
-    expect(trackPlaygroundStage.mock.calls).toHaveLength(3);
-    expect(trackPlaygroundStage).toHaveBeenLastCalledWith(
-      "playground_pro_clicked",
-    );
+    expect(trackPlaygroundStage.mock.calls.slice(3)).toEqual([
+      ["playground_offer_viewed"],
+      ["playground_pro_clicked"],
+    ]);
   });
 
-  it("blocks Publish from a card with an invalid price and uses the corrected cents on the first click", async () => {
+  it("blocks sharing from a card with an invalid price and uses the corrected cents on the first click", async () => {
     const user = renderPlayground([priced]);
-    const publish = await screen.findByRole("button", {
-      name: "Publish with Pro",
-    });
+    const share = await screen.findByRole("button", getLink);
     await user.click(screen.getByRole("tab", { name: "Cards" }));
     await user.click(screen.getByRole("button", priceLabel));
     const price = screen.getByRole("spinbutton", priceLabel);
     fireEvent.change(price, { target: { value: "-0.01" } });
-    await user.click(publish);
+    await user.click(share);
     expect(price).toHaveAccessibleDescription("Use 0 or more.");
-    expect(publish).toBeDisabled();
+    expect(share).toBeDisabled();
+    expect(screen.queryByRole("dialog", shareDialog)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Preview as buyer" }),
+    ).toBeNull();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
     expect(await readCatalogImporterDraft()).toBeNull();
     expect(push).not.toHaveBeenCalled();
@@ -832,15 +764,15 @@ describe("Continuing from Playground", () => {
 
     await user.click(price);
     fireEvent.change(price, { target: { value: "16.57" } });
-    await user.click(publish);
+    await user.click(share);
+    await user.click(await screen.findByRole("button", publish));
     await waitFor(() =>
       expect(push).toHaveBeenCalledWith(
         expect.stringContaining("/catalog-importer/checkout?"),
       ),
     );
-    expect((await readCatalogImporterDraft())?.matchedRows?.[0]?.price).toBe(
-      16.57,
-    );
+    expect(getTempListSnapshot().listings[0]?.price).toBe(16.57);
+    expect(await readCatalogImporterDraft()).toBeNull();
   });
 
   it("blocks Sign in from the table until Escape restores the saved price", async () => {
@@ -860,21 +792,21 @@ describe("Continuing from Playground", () => {
     expect(screen.getByRole("button", priceLabel)).toHaveTextContent("$12.39");
     await user.click(signIn);
     await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
-    const draft = await readCatalogImporterDraft();
-    expect(draft?.projectId).toMatch(/^playground-/);
-    expect(push).toHaveBeenCalledWith(
-      `/sign-in?returnTo=%2Fdashboard%2Fimports%3Fimport_id%3D${draft?.projectId}`,
+    expect(push).toHaveBeenCalledWith("/sign-in?returnTo=%2Fplayground");
+    expect(getTempListSnapshot().listings).toEqual([priced]);
+    expect(await readCatalogImporterDraft()).toBeNull();
+    expect(capture).not.toHaveBeenCalledWith(
+      "catalog_import_previewed",
+      expect.anything(),
     );
-    expect((await readCatalogImporterDraft())?.matchedRows?.[0]?.price).toBe(
-      12.39,
-    );
+    expect(trackPlaygroundReady).not.toHaveBeenCalled();
   });
 
   it("blocks Pro review until all invalid price fields are corrected or closed", async () => {
     const second = { ...priced, name: "Seedling B", id: "second", price: 0 };
     const user = renderPlayground([priced, second], "pro");
     const review = await screen.findByRole("button", {
-      name: "Review listings",
+      name: "Review for my catalog",
     });
     for (const listing of [priced, second]) {
       const label = { name: `Price for ${listing.name}` };
@@ -894,7 +826,7 @@ describe("Continuing from Playground", () => {
     ).toHaveTextContent("$0.00");
   });
 
-  it("keeps the previous draft on cancel and sends only aggregate counts after confirmation", async () => {
+  it("keeps the spreadsheet draft and sends only aggregate counts without replacement prompts", async () => {
     const listings = [linkedListing, unmatchedListing];
     writeTempList(listings);
     const previous = createPlaygroundImportDraft(select(unmatchedListing));
@@ -909,37 +841,45 @@ describe("Continuing from Playground", () => {
       />,
     );
 
-    const proceed = await screen.findByRole("button", {
-      name: "Publish with Pro",
+    const panel = await screen.findByRole("region", {
+      name: "Save to your account",
     });
-    const panel = screen.getByRole("region", { name: "Save to your account" });
-    expect(panel).toHaveTextContent("Sell your daylilies with one link");
-    expect(panel).toHaveTextContent("$12.99/month or $79.99/year");
+    expect(within(panel).getByRole("button", getLink)).toBeEnabled();
+    expect(
+      within(panel).getByRole("button", { name: "Preview as buyer" }),
+    ).toBeEnabled();
+    expect(
+      within(panel).getByRole("button", { name: "Sign in" }),
+    ).toBeEnabled();
+    expect(panel).not.toHaveTextContent(
+      /one link|email you|checkout|Publish with Pro|Spring Sale/,
+    );
+    expect(panel).not.toHaveTextContent(MONTHLY_USD);
+    expect(panel).not.toHaveTextContent(ANNUAL_USD);
     fireEvent.click(screen.getByRole("button", { name: "Review 5 more" }));
     expect(viewReview).toHaveBeenCalledOnce();
     expect(panel).toHaveTextContent("3 ready to add");
     expect(push).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
-
-    fireEvent.click(proceed);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Keep existing draft" }),
+    const dialog = await openShareDialog();
+    expect(dialog).toHaveTextContent(
+      `${MONTHLY_USD}/month or ${ANNUAL_USD}/year`,
     );
-    await waitFor(() => expect(proceed).toBeEnabled());
-    expect(await readCatalogImporterDraft()).toMatchObject(previous);
-    expect(capture).not.toHaveBeenCalled();
-    expect(push).not.toHaveBeenCalled();
-
-    fireEvent.click(proceed);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Replace draft and continue" }),
-    );
+    expect(dialog).toHaveTextContent("After checkout, choose what to publish.");
+    expect(dialog).toHaveTextContent("Spring Sale");
+    expect(trackPlaygroundStage.mock.calls).toEqual([
+      ["playground_offer_viewed"],
+    ]);
+    expect(currentPlaygroundPublication()).toBeUndefined();
+    fireEvent.click(within(dialog).getByRole("button", publish));
     await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
-    const draft = await readCatalogImporterDraft();
-    expect(draft?.projectId).toMatch(/^playground-/);
+    expect(screen.queryByRole("dialog", shareDialog)).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(await get(CATALOG_IMPORT_DRAFT_STORAGE_KEY)).toEqual(previous);
+    const projectId = currentPlaygroundPublication();
+    expect(projectId).toMatch(/^playground-/);
     expect(push).toHaveBeenCalledWith(
       "/catalog-importer/checkout?import_id=" +
-        draft!.projectId! +
+        projectId! +
         "&return_to=%2Fplayground",
     );
     expect(capture.mock.calls).toEqual([
@@ -947,7 +887,7 @@ describe("Continuing from Playground", () => {
         "catalog_import_previewed",
         {
           source: "playground",
-          import_id: draft?.projectId,
+          import_id: projectId,
           ready_count: 2,
           row_count: 2,
           matched_count: 1,
@@ -959,7 +899,7 @@ describe("Continuing from Playground", () => {
     ]);
   });
 
-  it("avoids a pitch flash for confirmed Pro growers and uses the real valid count", async () => {
+  it("keeps Pro work temporary and blocks review until every row is valid", async () => {
     const invalid: TempListing = {
       ...unmatchedListing,
       id: "blank",
@@ -989,20 +929,25 @@ describe("Continuing from Playground", () => {
       expect(screen.getByRole("status")).toHaveTextContent(
         "Checking your account",
       );
-      expect(screen.queryByText(/Sell your daylilies/)).not.toBeInTheDocument();
-      expect(screen.queryByText(/\$12\.99/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", getLink)).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Preview as buyer" }),
+      ).toBeNull();
 
       resolveInitial(Response.json({ viewerState: "pro" }));
-      await screen.findByRole("button", { name: "Review listings" });
+      await screen.findByRole("button", { name: "Review for my catalog" });
 
       const panel = screen.getByRole("region", {
         name: "Save to your account",
       });
-      expect(panel).toHaveTextContent("Add to your catalog");
-      expect(panel).toHaveTextContent(
-        "Review your listing before you import it.",
+      expect(panel).not.toHaveTextContent(
+        /publish|upgrade|checkout|Add to your catalog/i,
       );
-      expect(panel).not.toHaveTextContent("$12.99");
+      expect(
+        within(panel).getByRole("button", { name: "Review for my catalog" }),
+      ).toBeDisabled();
+      expect(panel).not.toHaveTextContent(MONTHLY_USD);
+      expect(within(panel).queryByRole("button", getLink)).toBeNull();
       expect(
         screen.queryByRole("button", { name: "Sign in" }),
       ).not.toBeInTheDocument();
@@ -1012,16 +957,17 @@ describe("Continuing from Playground", () => {
       rerender(
         <PlaygroundImport rows={select(...twoValid).rows} disabled={false} />,
       );
-      expect(panel).toHaveTextContent(
-        "Choose which of your 2 listings to import.",
-      );
+      expect(
+        within(panel).getByRole("button", { name: "Review for my catalog" }),
+      ).toBeEnabled();
+      expect(within(panel).queryByRole("button", getLink)).toBeNull();
     } finally {
       if (anyDescriptor)
         Object.defineProperty(AbortSignal, "any", anyDescriptor);
     }
   });
 
-  it("routes signed-in free Publish with Pro directly to Playground checkout and skips checkout if upgraded before click", async () => {
+  it("opens checkout for a free member and skips it if they upgraded before publishing", async () => {
     const listings = [linkedListing];
     writeTempList(listings);
     const fetchMock = mockViewerResponses(
@@ -1033,36 +979,39 @@ describe("Continuing from Playground", () => {
     render(
       <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
     );
-    const publish = await screen.findByRole("button", {
-      name: "Publish with Pro",
-    });
+    const share = await screen.findByRole("button", getLink);
     expect(
       screen.queryByRole("button", { name: "Sign in" }),
     ).not.toBeInTheDocument();
 
-    fireEvent.click(publish);
+    const dialog = await openShareDialog();
+    expect(
+      within(dialog).queryByRole("button", { name: "Sign in" }),
+    ).toBeNull();
+    expect(trackPlaygroundStage).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", publish));
     await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
-    const draft = await readCatalogImporterDraft();
-    expect(draft?.projectId).toMatch(/^playground-/);
+    const projectId = currentPlaygroundPublication();
+    expect(projectId).toMatch(/^playground-/);
     expect(push).toHaveBeenNthCalledWith(
       1,
       "/catalog-importer/checkout?import_id=" +
-        draft!.projectId! +
+        projectId! +
         "&return_to=%2Fplayground",
     );
 
     fireEvent(window, new PageTransitionEvent("pageshow"));
-    await waitFor(() => expect(publish).toBeEnabled());
-    fireEvent.click(publish);
+    await waitFor(() => expect(share).toBeEnabled());
+    await publishWithPro();
     await waitFor(() => expect(push).toHaveBeenCalledTimes(2));
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(push).toHaveBeenNthCalledWith(
       2,
-      `/dashboard/imports?import_id=${draft?.projectId}&subscriptionSynced=1`,
+      `/dashboard/imports?import_id=${projectId}&subscriptionSynced=1`,
     );
   });
 
-  it("never starts checkout from a stale Pro Review listings click when auth is lost or downgraded", async () => {
+  it("never starts checkout from a stale Pro Review for my catalog click when auth is lost or downgraded", async () => {
     const listings = [linkedListing];
     writeTempList(listings);
 
@@ -1074,16 +1023,16 @@ describe("Continuing from Playground", () => {
       <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
     );
     fireEvent.click(
-      await screen.findByRole("button", { name: "Review listings" }),
+      await screen.findByRole("button", { name: "Review for my catalog" }),
     );
     await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
-    const draft = await readCatalogImporterDraft();
-    expect(draft?.projectId).toMatch(/^playground-/);
+    const projectId = currentPlaygroundPublication();
+    expect(projectId).toMatch(/^playground-/);
     expect(push).toHaveBeenLastCalledWith(
-      `/sign-in?returnTo=%2Fdashboard%2Fimports%3Fimport_id%3D${draft?.projectId}`,
+      `/sign-in?returnTo=%2Fdashboard%2Fimports%3Fimport_id%3D${projectId}`,
     );
     expect(trackPlaygroundReady).not.toHaveBeenCalled();
-    expect(await readCatalogImporterDraft()).not.toBeNull();
+    expect(await readCatalogImporterDraft()).toBeNull();
     first.unmount();
     push.mockClear();
 
@@ -1095,11 +1044,11 @@ describe("Continuing from Playground", () => {
       <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
     );
     fireEvent.click(
-      await screen.findByRole("button", { name: "Review listings" }),
+      await screen.findByRole("button", { name: "Review for my catalog" }),
     );
     await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
     expect(push).toHaveBeenLastCalledWith(
-      `/dashboard/imports?import_id=${draft?.projectId}&subscriptionSynced=1`,
+      `/dashboard/imports?import_id=${projectId}&subscriptionSynced=1`,
     );
     expect(trackPlaygroundReady).toHaveBeenCalledTimes(1);
   });
@@ -1138,11 +1087,9 @@ describe("Continuing from Playground", () => {
     render(
       <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
     );
-    const publish = await screen.findByRole("button", {
-      name: "Publish with Pro",
-    });
+    const dialog = await openShareDialog();
     timeoutSpy.mockClear();
-    fireEvent.click(publish);
+    fireEvent.click(within(dialog).getByRole("button", publish));
     await waitFor(() => expect(calls).toBe(2));
     expect(timeoutSpy).toHaveBeenCalledWith(PLAYGROUND_VIEWER_TIMEOUT_MS);
     timeoutController.abort();
@@ -1152,14 +1099,14 @@ describe("Continuing from Playground", () => {
     );
     expect(await readCatalogImporterDraft()).toBeNull();
     expect(push).not.toHaveBeenCalled();
-    expect(publish).toBeEnabled();
+    expect(screen.getByRole("button", getLink)).toBeEnabled();
 
-    fireEvent.click(publish);
+    await publishWithPro();
     await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
-    const draft = await readCatalogImporterDraft();
+    const projectId = currentPlaygroundPublication();
     expect(push).toHaveBeenCalledWith(
       "/catalog-importer/checkout?import_id=" +
-        draft!.projectId! +
+        projectId! +
         "&return_to=%2Fplayground",
     );
   });
@@ -1218,10 +1165,9 @@ describe("Continuing from Playground", () => {
     expect(timeoutSpy).toHaveBeenCalledWith(PLAYGROUND_VIEWER_TIMEOUT_MS);
 
     timeoutController.abort();
-    expect(
-      await screen.findByRole("button", { name: "Publish with Pro" }),
-    ).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.queryByRole("button", getLink)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
 
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
@@ -1230,7 +1176,7 @@ describe("Continuing from Playground", () => {
     document.dispatchEvent(new Event("visibilitychange"));
 
     expect(
-      await screen.findByRole("button", { name: "Review listings" }),
+      await screen.findByRole("button", { name: "Review for my catalog" }),
     ).toBeEnabled();
   });
 
@@ -1245,9 +1191,10 @@ describe("Continuing from Playground", () => {
         review={{ count: 1, ready: 0, saved: false, onReview }}
       />,
     );
+    expect(await screen.findByRole("button", getLink)).toBeDisabled();
     expect(
-      await screen.findByRole("button", { name: "Publish with Pro" }),
-    ).toBeDisabled();
+      screen.queryByRole("button", { name: "Preview as buyer" }),
+    ).toBeNull();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "This review is not saved",
@@ -1258,6 +1205,46 @@ describe("Continuing from Playground", () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it("hides stale guest pricing while membership refreshes and retries an unconfirmed subscription", async () => {
+    writeTempList([linkedListing]);
+    let finish!: (value: Response) => void;
+    mockViewerResponses(
+      () => Response.json({ viewerState: "anonymous" }),
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+      () => Response.json({ viewerState: "pro" }),
+    );
+    render(
+      <PlaygroundImport rows={select(linkedListing).rows} disabled={false} />,
+    );
+    const dialog = await openShareDialog();
+    expect(dialog).toHaveTextContent(MONTHLY_USD);
+    act(() => {
+      window.dispatchEvent(
+        new PageTransitionEvent("pageshow", { persisted: true }),
+      );
+    });
+    expect(await screen.findByText("Checking your account…")).toBeVisible();
+    expect(screen.queryByText(/month|checkout/i)).toBeNull();
+    expect(screen.queryByRole("dialog", shareDialog)).toBeNull();
+    expect(screen.queryByRole("button", getLink)).toBeNull();
+    finish(
+      Response.json({
+        viewerState: "signed_in_nonpro",
+        membershipConfirmed: false,
+      }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByRole("button", { name: "Review for my catalog" }),
+    ).toBeEnabled();
+    expect(screen.queryByText(/month|checkout/i)).toBeNull();
+    expect(push).not.toHaveBeenCalled();
+    expect(currentPlaygroundPublication()).toBeUndefined();
+  });
+
   it("keeps the free catalog and sends no preview when membership cannot be checked", async () => {
     const listings = [linkedListing, unmatchedListing];
     writeTempList(listings);
@@ -1266,12 +1253,11 @@ describe("Continuing from Playground", () => {
       <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
     );
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Publish with Pro" }),
-    );
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not check your account",
-    );
+    expect(
+      await screen.findByText("Could not check your account."),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", getLink)).toBeNull();
+    expect(screen.queryByText(/month|checkout/i)).toBeNull();
     expect(await readCatalogImporterDraft()).toBeNull();
     expect(push).not.toHaveBeenCalled();
     expect(capture).not.toHaveBeenCalled();

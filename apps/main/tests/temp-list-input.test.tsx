@@ -46,6 +46,9 @@ it("defaults to single search, adds a selected result without another lookup, an
   const fetchMock = vi
     .fn<typeof fetch>()
     .mockImplementation(async (url, init) => {
+      if (url === "/api/catalog-importer/viewer-state") {
+        return Response.json({ viewerState: "anonymous" });
+      }
       if (
         typeof url === "string" &&
         url.startsWith("/api/v1/cultivars/search?")
@@ -98,7 +101,10 @@ it("defaults to single search, adds a selected result without another lookup, an
   expect(screen.getByRole("list", { name: "Saved flowers" })).toHaveTextContent(
     "Millions of Peaches",
   );
-  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock.mock.calls[1]?.[0]).toBe(
+    "/api/catalog-importer/viewer-state",
+  );
   const url = fetchMock.mock.calls[0]?.[0];
   expect(url).toContain("cultivarName=millions");
   expect(url).toContain("mode=summary&limit=8");
@@ -124,8 +130,8 @@ it("defaults to single search, adds a selected result without another lookup, an
       screen.getByRole("list", { name: "Saved flowers" }),
     ).toHaveTextContent("Deep Impact"),
   );
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-  expect(fetchMock.mock.calls[1]?.[1]?.body).toBe(
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(fetchMock.mock.calls[2]?.[1]?.body).toBe(
     JSON.stringify({
       cultivarReferenceIds: [null, null],
       includeCandidates: true,

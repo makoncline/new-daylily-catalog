@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TempListClient } from "@/app/(public)/playground/_components/temp-list-client";
@@ -23,6 +29,9 @@ vi.mock("next/navigation", () => ({
 
 const requests: unknown[] = [];
 const matchNames: typeof fetch = async (url, init) => {
+  if (url === "/api/catalog-importer/viewer-state") {
+    return Response.json({ viewerState: "anonymous" });
+  }
   if (url !== "/api/v1/cultivars/match" || typeof init?.body !== "string")
     throw new Error("Expected a cultivar lookup.");
   const body = JSON.parse(init.body) as { names: string[] };
@@ -554,9 +563,22 @@ it("lets a grower keep a pasted wholesale price off buyer cards", async () => {
   );
   await user.click(button("Add ready"));
   await user.click(button("Preview as buyer"));
+  const preview = screen.getByRole("dialog", { name: "Buyer preview" });
+  expect(preview).toHaveTextContent(
+    "Add a price in Playground to try the cart.",
+  );
+  expect(preview).not.toHaveTextContent(
+    /Wholesale|Cost|\$8|\$4|Publish with Pro/,
+  );
+  await user.click(
+    within(preview).getByRole("button", { name: "Get my catalog link" }),
+  );
+  const offer = await screen.findByRole("dialog", {
+    name: "Share your catalog",
+  });
   expect(
-    screen.getByRole("dialog", { name: "Buyer preview" }),
-  ).toHaveTextContent("Add a price in Playground to try the cart.");
+    within(offer).getByRole("button", { name: "Publish with Pro" }),
+  ).toBeEnabled();
 });
 
 it("requires a name choice for ambiguous text and limits the mapping size", () => {

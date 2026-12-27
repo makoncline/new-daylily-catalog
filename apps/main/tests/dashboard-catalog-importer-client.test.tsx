@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/app/dashboard/_components/dashboard-db-provider", () => ({
   useDashboardDb: () => ({ userId: "member-1" }),
 }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@clerk/nextjs", () => ({
   useAuth: () => ({ userId: "clerk-1" }),
   SignOutButton: ({ children }: { children: React.ReactNode }) => children,
@@ -73,13 +74,7 @@ describe("DashboardCatalogImporterClient", () => {
       const back = await screen.findByRole("link", { name: "Open Playground" });
       expect(back).toHaveAttribute("href", "/playground");
       expect(back.closest(".ph-no-capture.sentry-block")).not.toBeNull();
-      expect(
-        screen.getByText(
-          draft
-            ? "This browser has a different draft"
-            : "Find your Playground list",
-        ),
-      ).toBeVisible();
+      expect(screen.getByText("Find your Playground list")).toBeVisible();
       expect(screen.queryByText("Review columns")).not.toBeInTheDocument();
       expect(
         screen.queryByText("Catalog import workflow"),
