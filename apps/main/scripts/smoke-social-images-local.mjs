@@ -219,9 +219,10 @@ try {
   );
 
   const share = results[0].value;
-  const photo = await sharp(share)
+  const crop = await sharp(share)
     .extract({ left: 750, top: 100, width: 300, height: 300 })
-    .stats();
+    .toBuffer();
+  const photo = await sharp(crop).stats();
   assert.ok(photo.channels[0].stdev > 20, "The source photo must render.");
   for (const [body, light] of [
     [print, true],

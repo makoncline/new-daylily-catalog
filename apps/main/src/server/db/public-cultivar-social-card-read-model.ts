@@ -37,6 +37,12 @@ export async function getPublicCultivarSocialCardData(segment: string) {
     fallbackImageUrl: reference.ahsListing?.ahsImageUrl,
     imageAssets: reference.imageAssets,
   });
+  const imageUrls = image ? [image.url] : [];
+  if (image?.imageAsset) {
+    const fallback =
+      reference.ahsListing?.ahsImageUrl ?? image.imageAsset.originalUrl;
+    if (fallback && fallback !== image.url) imageUrls.push(fallback);
+  }
 
   return {
     title:
@@ -52,6 +58,6 @@ export async function getPublicCultivarSocialCardData(segment: string) {
             : "No",
       awards: formatAwards(reference.v2AhsCultivar?.awards_json),
     },
-    imageUrls: image ? [image.url] : [],
+    imageUrls,
   };
 }

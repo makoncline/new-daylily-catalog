@@ -18,7 +18,7 @@ import {
 import { getPublicCloudflareCacheHeaders } from "@/lib/public-cache-policy";
 import { getPublicCultivarSocialCardData } from "@/server/db/public-cultivar-social-card-read-model";
 import { getErrorCode } from "@/lib/utils";
-import { getOptimizedMetaImageUrl } from "@/lib/utils/cloudflareLoader";
+import { getSocialCardPhotoUrl } from "@/lib/utils/cloudflareLoader";
 import { getPublicSocialCardData } from "@/server/db/public-social-card-read-model";
 import { loadSocialCardAsset } from "@/server/social-card-assets";
 
@@ -94,9 +94,11 @@ async function renderSocialCard(
 }
 
 async function prepareImageForSatori(source: string, requestUrl: string) {
-  const safeSource = getOptimizedMetaImageUrl(source);
+  const safeSource = getSocialCardPhotoUrl(source);
+  if (!safeSource) throw new Error("Unsupported social card photo source");
   const absoluteSource = new URL(safeSource, requestUrl).toString();
   const response = await fetch(absoluteSource, {
+    redirect: "error",
     signal: AbortSignal.timeout(5_000),
   });
 
@@ -182,10 +184,13 @@ async function generateSocialCard(
       const cultivar = await getPublicCultivarSocialCardData(id);
       if (!cultivar) return errorResponse(404, "Social image not found");
 
-      const [imageUrl] = await prepareSocialCardImages(
-        cultivar.imageUrls,
-        request.url,
-      );
+      let imageUrl: string | undefined;
+      for (const source of cultivar.imageUrls) {
+        imageUrl = await prepareImageForSatori(source, request.url).catch(
+          () => undefined,
+        );
+        if (imageUrl) break;
+      }
       const { searchParams } = new URL(request.url);
       const sheet = searchParams.get("layout") === "sheet";
 
@@ -198,9 +203,11 @@ async function generateSocialCard(
           variant={searchParams.get("variant") === "print" ? "print" : "share"}
           sheet={sheet}
         />,
-        getPublicCloudflareCacheHeaders({
-          "Cache-Control": "public, max-age=300",
-        }),
+        !imageUrl && cultivar.imageUrls.length > 0
+          ? { "Cache-Control": "no-store" }
+          : getPublicCloudflareCacheHeaders({
+              "Cache-Control": "public, max-age=300",
+            }),
         await getFonts(),
         sheet,
       );
