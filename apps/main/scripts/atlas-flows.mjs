@@ -134,6 +134,22 @@ export const ATLAS_FLOWS = [
           path: "src/components/catalog-contact.tsx",
         },
         {
+          label: "Terms for public data and images",
+          path: "src/lib/public-use-policy.ts",
+        },
+        {
+          label: "Public terms",
+          path: "src/app/(public)/terms/page.tsx",
+        },
+        {
+          label: "Crawler access",
+          path: "src/app/robots.txt/route.ts",
+        },
+        {
+          label: "Agent guides and API discovery",
+          path: "src/lib/agent-readiness.ts",
+        },
+        {
           label: "Social image rendering",
           path: "src/app/api/og/[kind]/[id]/route.tsx",
         },
@@ -150,6 +166,7 @@ export const ATLAS_FLOWS = [
       ],
       invariants: [
         "Read public data through the replica and apply published-listing filters.",
+        "Allow public crawling. Keep the rules for competing services and image reuse consistent across Terms, agent guides and the API.",
         "Keep profile data and listing cards in the first HTML response.",
         "Show the grower's description on listing cards. If it is blank, show the linked cultivar summary without repeating the name, hybridizer or year.",
         "Show the public garden name on buyer pages. For a blank name, use Daylily Catalog. Never substitute an account ID, URL slug or private name.",
@@ -164,6 +181,8 @@ export const ATLAS_FLOWS = [
       unit: [],
       integration: [
         testRef("integration", "tests/public-profile-route.test.ts"),
+        testRef("integration", "tests/sitemap-host-selection.test.ts"),
+        fullAppIntegrationRef("tests/integration/public-terms.integration.ts"),
         testRef("integration", "tests/catalog-nav.test.tsx"),
         testRef("integration", "tests/catalog-seo-listings.test.tsx"),
         testRef("integration", "tests/profile-content.test.tsx"),

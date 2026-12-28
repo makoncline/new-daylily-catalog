@@ -202,9 +202,9 @@ describe("sitemap and robots host selection", () => {
     expect(robotsText).toContain(
       "Sitemap: https://daylilycatalog.com/sitemap.xml",
     );
-    expect(robotsText).toContain(
-      "Content-Signal: ai-train=yes, search=yes, ai-input=yes",
-    );
+    expect(robotsText).toContain("# Terms: https://daylilycatalog.com/terms");
+    expect(robotsText).toMatch(/^Content-Signal: search=yes$/m);
+    expect(robotsText).toContain("User-Agent: *\nAllow: /");
     expect(robotsText).toContain("User-Agent: GPTBot");
     expect(robotsText).toContain("User-Agent: ClaudeBot");
     expect(robotsText).toContain("Disallow: /dashboard/");

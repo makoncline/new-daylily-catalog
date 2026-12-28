@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { buildPublicPageMetadata } from "@/app/(public)/_seo/public-seo";
 import { IMAGES } from "@/lib/constants/images";
+import { PUBLIC_USE_POLICY } from "@/lib/public-use-policy";
 import { getCanonicalBaseUrl } from "@/lib/utils/getBaseUrl";
 
 const PAGE_PATH = "/terms";
@@ -18,7 +19,7 @@ export const metadata = buildPublicPageMetadata({
   title: PAGE_TITLE,
 });
 
-const updatedAt = "July 20, 2026";
+const updatedAt = "December 28, 2026";
 
 function Section({
   children,
@@ -53,6 +54,7 @@ export default function TermsPage() {
         </header>
 
         <Section title="Use The Site Respectfully">
+          <p>{PUBLIC_USE_POLICY}</p>
           <p>
             Do not use Daylily Catalog to spam people, break the law, attack the
             site, copy private data, impersonate someone else, or post content
