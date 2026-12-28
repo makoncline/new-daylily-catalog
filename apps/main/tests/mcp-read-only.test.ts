@@ -4,6 +4,7 @@ process.env.SKIP_ENV_VALIDATION = "1";
 process.env.DATABASE_URL ??= "file:./tests/.tmp/mcp-read-only.sqlite";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { PUBLIC_AGENT_RULES } from "@/lib/public-use-policy";
 
 const mocks = vi.hoisted(() => ({
   authenticateRequest: vi.fn(async () => ({
@@ -212,6 +213,9 @@ describe("read-only MCP server", () => {
     });
     for (const tool of body.result.tools) {
       expect(tool._meta?.securitySchemes).toEqual(tool.securitySchemes);
+      expect(tool.description.includes(PUBLIC_AGENT_RULES), tool.name).toBe(
+        tool.annotations?.readOnlyHint && tool.annotations?.openWorldHint,
+      );
       if (tool.annotations?.readOnlyHint) {
         expect(tool.annotations).toMatchObject({
           readOnlyHint: true,

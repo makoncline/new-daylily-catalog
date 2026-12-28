@@ -81,17 +81,27 @@ const config = {
   },
 
   async headers() {
+    const dataUseLinks =
+      '</terms>; rel="terms-of-service", </llms.txt>; rel="service-doc"';
     return [
       {
         source: "/",
         headers: [
           {
             key: "Link",
-            value:
-              '</.well-known/api-catalog>; rel="api-catalog", </openapi.json>; rel="service-desc", </llms.txt>; rel="service-doc", </llms-full.txt>; rel="describedby", </.well-known/agent-skills/index.json>; rel="describedby", </sitemap.xml>; rel="describedby"',
+            value: `${dataUseLinks}, </.well-known/api-catalog>; rel="api-catalog", </openapi.json>; rel="service-desc", </llms-full.txt>; rel="describedby", </.well-known/agent-skills/index.json>; rel="describedby", </sitemap.xml>; rel="describedby"`,
           },
         ],
       },
+      ...[
+        "/api/v1/public/:path*",
+        "/api/v1/cultivars/:path*",
+        "/api/v1/status",
+        "/api/mcp/server",
+      ].map((source) => ({
+        source,
+        headers: [{ key: "Link", value: dataUseLinks }],
+      })),
     ];
   },
 };

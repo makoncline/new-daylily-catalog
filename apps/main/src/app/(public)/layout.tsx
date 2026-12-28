@@ -11,5 +11,11 @@ export default async function PublicLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return <PublicShell>{children}</PublicShell>;
+  return (
+    <>
+      <link rel="terms-of-service" href="/terms" />
+      <link rel="describedby" href="/llms.txt" type="text/plain" />
+      <PublicShell>{children}</PublicShell>
+    </>
+  );
 }

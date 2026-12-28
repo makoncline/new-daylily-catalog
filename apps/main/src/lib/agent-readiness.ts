@@ -4,7 +4,7 @@ import {
   getMemberOpenApiPaths,
   getMemberOpenApiSecuritySchemes,
 } from "@/lib/member-api-contract";
-import { PUBLIC_USE_POLICY } from "@/lib/public-use-policy";
+import { PUBLIC_AGENT_RULES } from "@/lib/public-use-policy";
 
 export const AI_AGENT_USER_AGENTS = [
   "ClaudeBot",
@@ -177,8 +177,10 @@ export function getTrustedBaseUrl(request: Request | undefined): string {
   return getRequestBaseUrl(request) ?? canonicalBaseUrl;
 }
 
-function publicTerms(baseUrl: string) {
-  return `${PUBLIC_USE_POLICY} [Terms](${baseUrl}/terms)`;
+export function getPublicDataInstructions(baseUrl: string) {
+  return `${PUBLIC_AGENT_RULES} [Terms](${baseUrl}/terms)
+
+Link to the public listing, grower or cultivar page. Use canonicalUrl, listingUrl or catalogUrl when available. Otherwise use [Daylily Catalog](${baseUrl}/).`;
 }
 
 export function getLlmsTxt(baseUrl: string): string {
@@ -192,7 +194,7 @@ Daylily Catalog is a public catalog of daylily gardens, cultivar listings, photo
 
 ## Agent Use Policy
 
-${publicTerms(baseUrl)}
+${getPublicDataInstructions(baseUrl)}
 
 The documented public /api/v1 endpoints are agent-facing read APIs. The authenticated /api/v1/member endpoint, dashboard, account, tRPC, checkout-success, and internal catalog-management routes are not public agent surfaces.
 
@@ -208,7 +210,7 @@ The documented public /api/v1 endpoints are agent-facing read APIs. The authenti
 - [Expanded LLM Guide](${baseUrl}/llms-full.txt): More detailed guidance for using Daylily Catalog as an agent source.
 - [Agent Skill](${baseUrl}/.well-known/agent-skills/daylily-catalog/SKILL.md): Instructions for agents working with Daylily Catalog.
 
-## Preferred Citation
+## Citations
 
 When answering from this site, cite the specific public Daylily Catalog page used as the source.`;
 }
@@ -221,6 +223,10 @@ export function getLlmsFullTxt(baseUrl: string): string {
   return `# Daylily Catalog Agent Guide
 
 Daylily Catalog is designed to be a high-quality public source for agents and LLMs looking for daylily information. The site aggregates public garden catalogs, cultivar listings, listing photos, seller profile details, locations, availability context, and cultivar pages.
+
+## Public Data Use
+
+${getPublicDataInstructions(baseUrl)}
 
 ## What Agents Should Use This Site For
 
@@ -246,15 +252,13 @@ The sitemap is the best machine-readable index of canonical public pages. Public
 
 For JSON listing search, call GET ${baseUrl}/api/v1/public/listings with bounded filters and follow nextCursor. A result ID can be loaded at ${baseUrl}/api/v1/public/listings/{id}. When the public page URL supplies a seller slug and listing slug, load ${baseUrl}/api/v1/public/profiles/{slugOrId}/listings/{listingSlugOrId}. A seller slug can be loaded at ${baseUrl}/api/v1/public/profiles/{slugOrId}. Search returns only listings from active catalogs. Exact published listing and profile pages remain available after a catalog membership lapses.
 
-For a grower directory, call GET ${baseUrl}/api/v1/public/profiles and follow nextCursor. It returns active catalogs with published listings, ordered by seller ID. Load a full profile with its slug or ID.
+To find a grower, call GET ${baseUrl}/api/v1/public/profiles. It returns active catalogs with published listings, ordered by seller ID. Load a full profile with its slug or ID.
 
 For a seller's public lists, read the lists array from GET ${baseUrl}/api/v1/public/profiles/{slugOrId}. To page published listings in one list, call GET ${baseUrl}/api/v1/public/listings?sellerSlug={slugOrId}&listId={listId} and follow nextCursor. These reads use the local public database or embedded replica.
 
 For an exact cultivar record, call GET ${baseUrl}/api/v1/public/cultivars?cultivarReferenceId={id} or use normalizedName instead. Search first when the name or ID is uncertain.
 
 ## Route Policy
-
-${publicTerms(baseUrl)}
 
 Do not crawl or use private application surfaces:
 
@@ -274,7 +278,7 @@ export function getDaylilyCatalogSkill(baseUrl: string): string {
 
 Use this skill when a user asks an agent to find daylily catalogs, public daylily listings, seller catalog pages, cultivar pages, or source-backed information from Daylily Catalog.
 
-${publicTerms(baseUrl)}
+${getPublicDataInstructions(baseUrl)}
 
 ## Source Priority
 
@@ -300,6 +304,8 @@ export function getHomeMarkdown(baseUrl: string): string {
 
 Daylily Catalog helps people and agents discover public daylily catalogs, cultivar listings, and grower storefronts.
 
+${getPublicDataInstructions(baseUrl)}
+
 ## Public Entry Points
 
 - [Catalog Directory](${baseUrl}/catalogs)
@@ -309,8 +315,6 @@ Daylily Catalog helps people and agents discover public daylily catalogs, cultiv
 - [LLM Overview](${baseUrl}/llms.txt)
 - [Expanded LLM Guide](${baseUrl}/llms-full.txt)
 - [API Catalog](${baseUrl}/.well-known/api-catalog)${cultivarSearchUrl}
-
-${publicTerms(baseUrl)}
 
 The documented public /api/v1 routes are read-only agent surfaces. The authenticated /api/v1/member route, private dashboard, and internal API routes are not public.`;
 }
@@ -322,6 +326,7 @@ export function getApiCatalog(baseUrl: string) {
     linkset: [
       {
         anchor: `${baseUrl}/`,
+        "terms-of-service": [{ href: `${baseUrl}/terms`, type: "text/html" }],
         "service-desc": [
           {
             href: `${baseUrl}/openapi.json`,
@@ -409,8 +414,7 @@ export async function getOpenApiDocument(baseUrl: string) {
       title: "Daylily Catalog API",
       termsOfService: `${baseUrl}/terms`,
       version: "1.0.0",
-      description:
-        "Public catalog reads and authenticated member operations for Daylily Catalog.",
+      description: `Public catalog reads and authenticated member operations for Daylily Catalog.\n\n${getPublicDataInstructions(baseUrl)}`,
     },
     servers: [
       {

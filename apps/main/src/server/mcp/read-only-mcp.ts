@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
+  getPublicDataInstructions,
   getTrustedBaseUrl,
   MCP_RESOURCE_METADATA_PATH,
   MCP_RESOURCE_PATH,
@@ -1008,6 +1009,7 @@ async function dispatchJsonRpcRequest(
 
       return {
         protocolVersion,
+        instructions: getPublicDataInstructions(context.baseUrl),
         capabilities: { tools: {} },
         serverInfo: {
           name: MCP_SERVER_NAME,
@@ -1115,8 +1117,7 @@ export function getMcpServerCard(baseUrl: string) {
       name: MCP_SERVER_NAME,
       title: "Daylily Catalog",
       version: MCP_SERVER_VERSION,
-      description:
-        "Public catalog reads and scoped member dashboard management tools.",
+      description: `Public catalog reads and scoped member dashboard management tools.\n\n${getPublicDataInstructions(baseUrl)}`,
     },
     transports: [
       {

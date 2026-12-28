@@ -8,6 +8,7 @@ import { hasPublicReadDb } from "@/server/db";
 
 const responseHeaders = {
   "Access-Control-Allow-Origin": "*",
+  "Access-Control-Expose-Headers": "Link",
   "Cache-Control": "no-store",
 };
 
