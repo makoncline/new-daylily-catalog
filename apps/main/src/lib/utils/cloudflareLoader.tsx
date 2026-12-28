@@ -71,9 +71,8 @@ export function getDaylilyS3ImageTransformSource(src: string) {
   return shouldUseExistingImageTransform(source) ? source : null;
 }
 
-// Helper function for metadata image optimization that handles both public and external images
-export const getOptimizedMetaImageUrl = (src: string) => {
-  if (src.startsWith("/assets")) {
+function getTrustedMetaImageUrl(src: string) {
+  if (src.startsWith("/assets/")) {
     return src;
   }
 
@@ -92,10 +91,27 @@ export const getOptimizedMetaImageUrl = (src: string) => {
     return src;
   }
 
-  // Avoid creating paid Cloudflare transform variants for untrusted external OG
-  // sources. Use a stable local image instead of risking broken social previews.
-  return IMAGES.DEFAULT_META;
-};
+  return null;
+}
+
+export function getOptimizedMetaImageUrl(src: string) {
+  return getTrustedMetaImageUrl(src) ?? IMAGES.DEFAULT_META;
+}
+
+export function getSocialCardPhotoUrl(src: string) {
+  const url = URL.parse(src);
+  if (
+    url?.origin ===
+      "https://daylily-wordpress-dev.s3.us-east-2.amazonaws.com" &&
+    url.pathname.startsWith("/wp-content/uploads/") &&
+    !url.username &&
+    !url.password
+  ) {
+    return url.href;
+  }
+
+  return getTrustedMetaImageUrl(src);
+}
 
 export const getCloudflareUrlForDaylilyS3Image = (src: string) => {
   const transformSource = getDaylilyS3ImageTransformSource(src);

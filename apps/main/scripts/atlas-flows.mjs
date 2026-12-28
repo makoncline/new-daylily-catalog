@@ -158,6 +158,22 @@ export const ATLAS_FLOWS = [
           path: "src/app/api/og/[kind]/[id]/route.tsx",
         },
         {
+          label: "Cultivar share and print photos",
+          path: "src/server/db/public-cultivar-social-card-read-model.ts",
+        },
+        {
+          label: "Cultivar share and print layout",
+          path: "src/components/cultivar-social-card.tsx",
+        },
+        {
+          label: "Social photo sources",
+          path: "src/lib/utils/cloudflareLoader.tsx",
+        },
+        {
+          label: "Versioned social image URLs",
+          path: "src/lib/social-card.ts",
+        },
+        {
           label: "Social image font and emoji assets",
           path: "src/server/social-card-assets.ts",
         },
@@ -177,7 +193,7 @@ export const ATLAS_FLOWS = [
         "Follow the live buyer link through listing pages, lists, and pagination without reusing older public HTML. Keep public canonical URLs unchanged. Preserve the collection preview for live For Sale and list links.",
         "Link profile counts to their sections. Both Lists links must return to the first catalog page, where list summaries are available.",
         "Keep public page navigation responsive during social image generation. Check the built container with a warm Next image optimizer.",
-        "Fetch social-card source photos through their CDN without persisting copies in Next's fetch cache. Preserve generated-card cache headers.",
+        "Keep source photos out of Next's fetch cache. Cache completed cards. If a cultivar photo fails, try the current registry photo and do not cache an empty preview.",
         "Use separate share images for the grower directory and the cultivar search page. Keep the individual grower, listing and cultivar cards.",
       ],
     },
@@ -195,6 +211,11 @@ export const ATLAS_FLOWS = [
         testRef("integration", "tests/get-public-cultivars.test.ts"),
         testRef("integration", "tests/profile-json-ld.test.ts"),
         testRef("integration", "tests/social-sharing-metadata.test.ts"),
+        testRef(
+          "integration",
+          "tests/cultivar-social-card.integration.test.ts",
+        ),
+        testRef("integration", "tests/cloudflare-loader.test.ts"),
         testRef("integration", "tests/get-public-listings.test.ts"),
         testRef(
           "integration",

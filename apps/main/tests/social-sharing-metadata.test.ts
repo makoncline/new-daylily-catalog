@@ -127,7 +127,7 @@ describe("social sharing metadata", () => {
     const metadata = await getCultivarPageMetadata("millions-of-peaches");
 
     expect(getOpenGraphImageUrl(metadata)).toContain(
-      "/api/og/cultivar/millions-of-peaches?v=8",
+      "/api/og/cultivar/millions-of-peaches?v=9",
     );
     expect(metadata.twitter?.images).toEqual([getOpenGraphImageUrl(metadata)]);
   });

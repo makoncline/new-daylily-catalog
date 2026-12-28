@@ -5,6 +5,7 @@ import { IMAGES } from "@/lib/constants/images";
 import {
   getCloudflareUrlForDaylilyS3Image,
   getOptimizedMetaImageUrl,
+  getSocialCardPhotoUrl,
 } from "@/lib/utils/cloudflareLoader";
 
 const originalCloudflareUrl = process.env.NEXT_PUBLIC_CLOUDFLARE_URL;
@@ -51,5 +52,19 @@ describe("Cloudflare image URL helpers", () => {
     expect(getOptimizedMetaImageUrl("https://example.com/listing.jpg")).toBe(
       IMAGES.DEFAULT_META,
     );
+  });
+
+  it("keeps V2 photo downloads on the registry's HTTPS upload path", () => {
+    const bucket = "daylily-wordpress-dev.s3.us-east-2.amazonaws.com";
+    const photo = `https://${bucket}/wp-content/uploads/20260922163326/flower.jpeg`;
+    expect(getSocialCardPhotoUrl(photo)).toBe(photo);
+    expect(getOptimizedMetaImageUrl(photo)).toBe(IMAGES.DEFAULT_META);
+    expect(getSocialCardPhotoUrl(photo.replace("https:", "http:"))).toBeNull();
+    expect(
+      getSocialCardPhotoUrl(photo.replace(bucket, `${bucket}.example.com`)),
+    ).toBeNull();
+    expect(
+      getSocialCardPhotoUrl(photo.replace("/uploads/", "/uploads/../")),
+    ).toBeNull();
   });
 });

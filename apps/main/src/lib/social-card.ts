@@ -10,7 +10,7 @@ export const CULTIVAR_NOTE_TOP_HEADER = "X-Cultivar-Note-Top";
 export const CULTIVAR_TEXT_LEFT = 56;
 export const CULTIVAR_TEXT_WIDTH = 490;
 
-const CULTIVAR_SOCIAL_CARD_VERSION = "8";
+const CULTIVAR_SOCIAL_CARD_VERSION = "9";
 
 const SOCIAL_CARD_KINDS = [
   "catalog",

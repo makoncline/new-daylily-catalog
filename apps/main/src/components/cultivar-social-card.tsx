@@ -277,6 +277,18 @@ export function CultivarSocialCard({
             style={{ width: "100%", height: "100%", objectFit: "cover" }}
           />
         )}
+        <div
+          style={{
+            position: "absolute",
+            right: 0,
+            bottom: 0,
+            display: "flex",
+            width: "100%",
+            height: 140,
+            backgroundImage:
+              "linear-gradient(0deg, rgba(7,18,14,.72), rgba(7,18,14,0))",
+          }}
+        />
       </div>
       <div
         style={{
@@ -287,18 +299,6 @@ export function CultivarSocialCard({
           width,
           height,
           backgroundImage: `linear-gradient(90deg, ${fadeStops})`,
-        }}
-      />
-      <div
-        style={{
-          position: "absolute",
-          right: 0,
-          bottom: 0,
-          display: "flex",
-          width: 410,
-          height: 140,
-          backgroundImage:
-            "linear-gradient(0deg, rgba(7,18,14,.72), rgba(7,18,14,0))",
         }}
       />
       {!sheet && (
