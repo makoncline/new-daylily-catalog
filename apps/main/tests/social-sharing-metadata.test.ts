@@ -1,10 +1,13 @@
 // @vitest-environment node
 
 import type { Metadata } from "next";
+import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import { generateMetadata as generateCultivarSearchMetadata } from "@/app/(public)/cultivars/page";
 import { buildPublicPageMetadata } from "@/app/(public)/_seo/public-seo";
 import { generateHomePageJsonLd } from "@/app/(public)/_seo/json-ld";
+import { generateHomePageMetadata } from "@/app/(public)/_seo/metadata";
+import { metadata as membershipMetadata } from "@/app/start-membership/page";
 import {
   generateCollectionMetadata,
   generateProfileMetadata,
@@ -60,6 +63,24 @@ const profile = {
 };
 
 describe("social sharing metadata", () => {
+  it("shares the price list preview on Home and Start Membership", async () => {
+    const home = await generateHomePageMetadata("https://daylilycatalog.com");
+    const image = getOpenGraphImageUrl(home);
+    expect(image).toBe("/assets/share/price-list-to-catalog.png");
+    expect(home.imageUrl).not.toBe(image);
+    for (const page of [home, membershipMetadata]) {
+      expect(page.openGraph?.images).toMatchObject([
+        { url: image, type: "image/png", width: 1200, height: 630 },
+      ]);
+      expect(page.twitter?.images).toEqual([image]);
+    }
+    expect(await sharp(`public${image}`).metadata()).toMatchObject({
+      format: "png",
+      width: 1200,
+      height: 630,
+    });
+  });
+
   it("omits app rich results without verified reviews", async () => {
     const jsonLd = await generateHomePageJsonLd({
       description: "Daylily catalog software for growers.",

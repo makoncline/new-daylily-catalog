@@ -8,13 +8,12 @@ async function createHomePageMetadata(
 ): Promise<PublicPageMetadata> {
   const description =
     "Discover beautiful daylilies from growers across the country. Browse our collection of registered cultivars and connect with daylily enthusiasts.";
-  const imageUrl = IMAGES.DEFAULT_META;
-
   return buildPublicPageMetadata({
     canonicalPath: "/",
     description,
-    imageAlt: "Beautiful daylily garden at golden hour",
-    imageUrl,
+    imageAlt: "A spreadsheet of daylily prices and the catalog it creates.",
+    imageUrl: IMAGES.DEFAULT_META,
+    socialImageUrl: IMAGES.PRICE_LIST_PREVIEW,
     keywords: [
       "daylily catalog",
       "daylily database",

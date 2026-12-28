@@ -101,6 +101,12 @@ for (const viewport of [
       await expect(
         page.getByRole("link", { name: "See example catalog" }).first(),
       ).toHaveAttribute("href", "/rollingoaksdaylilies");
+      const example = page
+        .getByRole("article")
+        .filter({ hasText: "Willow Bend Daylilies" });
+      await expect(
+        example.getByRole("link", { name: "View a live catalog" }),
+      ).toHaveAttribute("href", "/rollingoaksdaylilies");
       await expect(page.locator("#how-it-works")).toContainText(
         "confirm the import",
       );

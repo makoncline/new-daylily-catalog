@@ -436,7 +436,7 @@ export const ATLAS_FLOWS = [
     implementation: {
       entryPoints: [
         {
-          label: "Home catalog creation and grower pricing",
+          label: "Home catalog creation, buyer examples and grower pricing",
           path: "src/app/(public)/_components/home-page-client.tsx",
         },
         {
@@ -1200,8 +1200,12 @@ export const ATLAS_FLOWS = [
     implementation: {
       entryPoints: [
         {
-          label: "Grower offer and Pro prices",
+          label: "Grower offer, example catalog and Pro prices",
           path: "src/app/start-membership/page.tsx",
+        },
+        {
+          label: "Home and membership share image",
+          path: "src/app/(public)/_seo/metadata.ts",
         },
         {
           label: "Grower actions and destination events",
@@ -1262,6 +1266,7 @@ export const ATLAS_FLOWS = [
       ],
       invariants: [
         "Show free Playground access and current Pro prices. Explain that the grower selects listings in the dashboard after checkout. Keep the direct importer, sign-in and saved return paths.",
+        "Use the price list preview for Home and Start Membership only. Keep example photos separate from live grower links and personal catalog share images.",
         "Offer feedback at the importer finish step, after the prepared catalog. Open it only on an explicit click. Keep downloads and checkout independent of the answer.",
         "Use the active PostHog API survey and existing SDK identity. Keep support available when feedback is unavailable.",
         "Keep previews and downloads public. Start account verification only after the paid checkout action. Continue directly to account-bound Stripe checkout or skip payment for active members.",
