@@ -63,20 +63,20 @@ const conceptCards = [
   {
     title: "Photos and details",
     body: "See photos and listing notes from growers.",
-    image: "/assets/home-redesign/listing-workspace.webp",
-    alt: "Daylily blooms arranged on a grower's work table",
+    image: "/assets/home-redesign/listing-gallery.webp",
+    alt: "A buyer selects a daylily photo in a listing.",
   },
   {
     title: "Prices and availability",
     body: "Check prices and availability when growers include them.",
-    image: "/assets/home-redesign/collection-planning.webp",
-    alt: "Printed daylily photos and garden planning materials",
+    image: "/assets/home-redesign/for-sale-filter.webp",
+    alt: "A $25 listing with the For Sale filter selected.",
   },
   {
     title: "Direct contact",
     body: "Ask the grower about buying, pickup, or shipping.",
-    image: "/assets/home-redesign/grower-garden.webp",
-    alt: "Daylily garden path with mature planting beds",
+    image: "/assets/home-redesign/shipping-question.webp",
+    alt: "A buyer asks about shipping to Ohio.",
   },
 ] as const;
 
@@ -84,20 +84,20 @@ const discoverySteps = [
   {
     title: "Research the cultivar",
     body: "Review photos and details when available.",
-    image: "/assets/home-redesign/cultivar-research-card.webp",
-    alt: "Daylily blooms with research notebook and reference cards",
+    image: "/assets/home-redesign/coffee-frenzy-details.webp",
+    alt: "Coffee Frenzy has a 42-inch scape and a 4-inch bloom.",
   },
   {
     title: "Find listings",
     body: "See listings growers have linked to that cultivar.",
-    image: "/assets/home-redesign/cultivar-listings-card.webp",
-    alt: "Printed daylily listing photo grid",
+    image: "/assets/home-redesign/coffee-frenzy-listing.webp",
+    alt: "Willow Bend Daylilies lists Coffee Frenzy for $12.",
   },
   {
     title: "Contact the grower",
     body: "Ask about buying, pickup, or shipping.",
-    image: "/assets/home-redesign/cultivar-contact-card.webp",
-    alt: "Phone and note card on a table in a daylily garden",
+    image: "/assets/home-redesign/coffee-frenzy-inquiry.webp",
+    alt: "A buyer asks to pick up Coffee Frenzy on Saturday.",
   },
 ] as const;
 
@@ -283,12 +283,12 @@ function HomeHeroSection() {
                 href="/catalogs"
                 className="grid grid-cols-[7rem_1fr] gap-4 py-4 transition-colors hover:bg-white/[0.04] lg:grid-cols-[8rem_1fr]"
               >
-                <div className="relative aspect-[4/3] overflow-hidden lg:aspect-auto">
+                <div className="relative aspect-[4/3] self-center overflow-hidden rounded-lg">
                   <Image
                     src={card.image}
                     alt={card.alt}
                     fill
-                    sizes="(min-width: 1024px) 160px, 112px"
+                    sizes="(min-width: 1024px) 128px, 112px"
                     className="object-cover"
                   />
                 </div>
@@ -324,29 +324,6 @@ function HomeHeroSection() {
 function BuyerTestimonialsSection() {
   return (
     <section className="relative isolate overflow-hidden bg-[#07120e] px-4 pt-12 pb-10 text-white lg:px-8 lg:pt-14 lg:pb-14">
-      <div className="absolute inset-0 -z-10 opacity-42" aria-hidden="true">
-        <div className="grid size-full grid-cols-3 gap-2 lg:grid-cols-6">
-          {[
-            "/assets/home-redesign/cultivar-research-card.webp",
-            "/assets/home-redesign/cultivar-listings-card.webp",
-            "/assets/home-redesign/cultivar-contact-card.webp",
-            "/assets/home-redesign/listing-workspace.webp",
-            "/assets/home-redesign/collection-planning.webp",
-            "/assets/home-redesign/garden-path-proof.webp",
-          ].map((src) => (
-            <div key={src} className="relative min-h-48">
-              <Image
-                src={src}
-                alt=""
-                fill
-                sizes="20vw"
-                className="object-cover"
-              />
-            </div>
-          ))}
-        </div>
-        <div className="absolute inset-0 bg-[#07120e]/82" />
-      </div>
       <div
         className="pointer-events-none absolute inset-x-0 top-0 z-0 h-16 bg-linear-to-b from-black via-black/75 to-transparent lg:h-20"
         aria-hidden="true"
@@ -499,14 +476,13 @@ function CultivarDiscoverySection() {
               key={step.title}
               className="overflow-hidden border border-[#d1dbc9] bg-[#fbfaf4] shadow-[0_18px_54px_-48px_rgba(24,50,32,0.75)]"
             >
-              <div className="relative aspect-[16/9] border-b border-[#d1dbc9] lg:aspect-[4/3]">
+              <div className="relative aspect-[16/9] border-b border-[#d1dbc9] bg-[#e6eee3] lg:aspect-[4/3]">
                 <Image
                   src={step.image}
                   alt={step.alt}
                   fill
                   sizes="(min-width: 1024px) 260px, 100vw"
-                  loading="eager"
-                  className="object-cover"
+                  className="object-contain"
                 />
               </div>
 

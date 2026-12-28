@@ -157,6 +157,7 @@ export const ATLAS_FLOWS = [
         "Link profile counts to their sections. Both Lists links must return to the first catalog page, where list summaries are available.",
         "Keep public page navigation responsive during social image generation. Check the built container with a warm Next image optimizer.",
         "Fetch social-card source photos through their CDN without persisting copies in Next's fetch cache. Preserve generated-card cache headers.",
+        "Use separate share images for the grower directory and the cultivar search page. Keep the individual grower, listing and cultivar cards.",
       ],
     },
     tests: {
@@ -278,7 +279,8 @@ export const ATLAS_FLOWS = [
           path: "src/app/(public)/cultivars/_lib/cultivar-search-url.ts",
         },
         {
-          label: "Server-rendered browser controls",
+          label:
+            "Server-rendered browser controls and cultivar search share image",
           path: "src/app/(public)/cultivars/page.tsx",
         },
         {
@@ -436,7 +438,7 @@ export const ATLAS_FLOWS = [
     implementation: {
       entryPoints: [
         {
-          label: "Home catalog creation and grower pricing",
+          label: "Home catalog creation, buyer examples and grower pricing",
           path: "src/app/(public)/_components/home-page-client.tsx",
         },
         {
@@ -447,6 +449,10 @@ export const ATLAS_FLOWS = [
         {
           label: "Catalog directory",
           path: "src/app/(public)/catalogs/_components/catalogs-page-client.tsx",
+        },
+        {
+          label: "Catalog directory share image",
+          path: "src/app/(public)/catalogs/_seo/metadata.ts",
         },
         {
           label: "Free catalog workspace",
@@ -1200,8 +1206,12 @@ export const ATLAS_FLOWS = [
     implementation: {
       entryPoints: [
         {
-          label: "Grower offer and Pro prices",
+          label: "Grower offer, example catalog and Pro prices",
           path: "src/app/start-membership/page.tsx",
+        },
+        {
+          label: "Home and membership share image",
+          path: "src/app/(public)/_seo/metadata.ts",
         },
         {
           label: "Grower actions and destination events",
@@ -1262,6 +1272,7 @@ export const ATLAS_FLOWS = [
       ],
       invariants: [
         "Show free Playground access and current Pro prices. Explain that the grower selects listings in the dashboard after checkout. Keep the direct importer, sign-in and saved return paths.",
+        "Use the price list preview for Home and Start Membership only. Keep example photos separate from live grower links and personal catalog share images.",
         "Offer feedback at the importer finish step, after the prepared catalog. Open it only on an explicit click. Keep downloads and checkout independent of the answer.",
         "Use the active PostHog API survey and existing SDK identity. Keep support available when feedback is unavailable.",
         "Keep previews and downloads public. Start account verification only after the paid checkout action. Continue directly to account-bound Stripe checkout or skip payment for active members.",

@@ -38,10 +38,11 @@ export const metadata: Metadata = {
     type: "website",
     images: [
       {
-        url: IMAGES.DEFAULT_META,
+        url: IMAGES.PRICE_LIST_PREVIEW,
+        type: "image/png",
         width: 1200,
         height: 630,
-        alt: "Daylily seller catalog showcase",
+        alt: "A spreadsheet of daylily prices and the catalog it creates.",
       },
     ],
   },
@@ -50,7 +51,7 @@ export const metadata: Metadata = {
     title: `Create Your Daylily Catalog | ${METADATA_CONFIG.SITE_NAME}`,
     description: "Create a public catalog for your daylilies.",
     site: METADATA_CONFIG.TWITTER_HANDLE,
-    images: [IMAGES.DEFAULT_META],
+    images: [IMAGES.PRICE_LIST_PREVIEW],
   },
 };
 
@@ -254,29 +255,6 @@ function StartMembershipHero() {
 function GrowerTestimonialsSection() {
   return (
     <section className="relative isolate overflow-hidden bg-[#07120e] px-4 pt-12 pb-12 text-white lg:px-8 lg:pt-14 lg:pb-16">
-      <div className="absolute inset-0 -z-10 opacity-40" aria-hidden="true">
-        <div className="grid size-full grid-cols-3 gap-2 lg:grid-cols-6">
-          {[
-            "/assets/home-redesign/listing-workspace.webp",
-            "/assets/home-redesign/collection-planning.webp",
-            "/assets/home-redesign/cultivar-research-card.webp",
-            "/assets/home-redesign/cultivar-listings-card.webp",
-            "/assets/home-redesign/grower-garden.webp",
-            "/assets/home-redesign/open-garden-path.webp",
-          ].map((src) => (
-            <div key={src} className="relative min-h-48">
-              <Image
-                src={src}
-                alt=""
-                fill
-                sizes="20vw"
-                className="object-cover"
-              />
-            </div>
-          ))}
-        </div>
-        <div className="absolute inset-0 bg-[#07120e]/84" />
-      </div>
       <div
         className="pointer-events-none absolute inset-x-0 top-0 z-0 h-16 bg-linear-to-b from-black via-black/75 to-transparent lg:h-20"
         aria-hidden="true"
@@ -405,10 +383,9 @@ function BuyerPreviewSection() {
           <article className="group overflow-hidden rounded-3xl border border-[#dbe3d5] bg-white shadow-[0_24px_80px_-64px_rgba(24,50,32,0.8)]">
             <div className="relative aspect-[16/9] overflow-hidden">
               <Image
-                src="/assets/home-redesign/garden-path-proof.webp"
-                alt="Example public catalog card"
+                src="/assets/home-redesign/catalog-on-phone.webp"
+                alt="A buyer checks the price of Absolute Ripper on a phone."
                 fill
-                priority
                 sizes="(min-width: 1024px) 560px, 100vw"
                 className="object-cover transition-transform duration-500 group-hover:scale-[1.02]"
               />
@@ -419,7 +396,7 @@ function BuyerPreviewSection() {
                 Example catalog
               </p>
               <p className="mt-3 text-3xl font-semibold">
-                Rolling Oaks Daylilies
+                Willow Bend Daylilies
               </p>
               <p className="mt-3 text-base leading-7 text-[#536357]">
                 See a public grower profile, catalog page, and listings.
@@ -427,11 +404,11 @@ function BuyerPreviewSection() {
 
               <SellerLandingExampleLink
                 ctaId="seller-landing-proof-catalog-example"
-                ctaLabel="View example catalog"
+                ctaLabel="View a live catalog"
                 href="/rollingoaksdaylilies"
                 className="mt-5 inline-flex items-center gap-2 text-sm font-bold text-[#142118] underline-offset-4 hover:underline"
               >
-                View example catalog
+                View a live catalog
                 <ArrowRight className="size-4" />
               </SellerLandingExampleLink>
             </div>
@@ -440,10 +417,9 @@ function BuyerPreviewSection() {
           <article className="group overflow-hidden rounded-3xl border border-[#dbe3d5] bg-white shadow-[0_24px_80px_-64px_rgba(24,50,32,0.8)]">
             <div className="relative aspect-[16/9] overflow-hidden">
               <Image
-                src="/assets/home-redesign/listing-workspace.webp"
-                alt="Daylily blooms and grower notes on a work table"
+                src="/assets/home-redesign/listing-on-tablet.webp"
+                alt="A buyer looks through the STARMAN photos and cultivar details."
                 fill
-                loading="eager"
                 sizes="(min-width: 1024px) 560px, 100vw"
                 className="object-cover transition-transform duration-500 group-hover:scale-[1.02]"
               />
@@ -453,7 +429,7 @@ function BuyerPreviewSection() {
               <p className="text-sm font-bold text-[#a94e38]">
                 Example listing
               </p>
-              <p className="mt-3 text-3xl font-semibold">Starman Spring Fan</p>
+              <p className="mt-3 text-3xl font-semibold">STARMAN</p>
               <p className="mt-3 text-base leading-7 text-[#536357]">
                 See how a listing can show photos, notes, price, availability,
                 and cultivar details.
@@ -507,28 +483,25 @@ function StartMembershipFaqSection() {
 
 function StartMembershipFinalCta() {
   return (
-    <section className="relative isolate overflow-hidden bg-[#07120e] px-4 py-16 text-white lg:px-8 lg:py-24">
-      <div className="absolute inset-0">
+    <section className="relative isolate overflow-hidden bg-[#07120e] text-white lg:mx-auto lg:grid lg:max-w-[1160px] lg:grid-cols-[0.86fr_1.14fr] lg:items-center lg:gap-9 lg:px-8 lg:py-20">
+      <div className="relative aspect-[16/9] lg:order-2 lg:overflow-hidden lg:rounded-2xl">
         <Image
-          src="/assets/home-redesign/open-garden-path.webp"
-          alt="Daylily garden at sunset"
+          src="/assets/home-redesign/playground-on-laptop.webp"
+          alt="A grower checks listings and prices in Playground."
           fill
-          sizes="100vw"
-          className="object-cover object-center"
-          priority
+          sizes="(min-width: 1024px) 600px, 100vw"
+          className="object-contain"
         />
-        <div className="absolute inset-0 bg-[#07120e]/58 lg:bg-[#07120e]/72" />
       </div>
-
-      <div className="relative z-20 mx-auto max-w-[1024px]">
-        <p className="max-w-4xl text-5xl leading-[0.96] font-semibold tracking-normal text-balance lg:text-8xl">
+      <div className="px-4 pt-10 pb-16 lg:order-1 lg:px-0 lg:py-0">
+        <p className="max-w-4xl text-[clamp(2.25rem,11vw,3rem)] leading-[0.99] font-semibold tracking-normal text-balance lg:text-6xl">
           Ready to create your daylily catalog?
         </p>
         <p className="mt-6 max-w-2xl text-lg leading-8 text-[#dfe9dc]">
           {SUBSCRIPTION_CONFIG.COPY.MARKETING.FINAL_CTA}
         </p>
 
-        <div className="mt-9 flex flex-col gap-3 lg:flex-row">
+        <div className="mt-8 flex flex-col gap-3 lg:items-start">
           <SellerLandingOnboardingCta
             ctaId="seller-landing-final-primary"
             ctaLabel="Create your catalog"

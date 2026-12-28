@@ -34,8 +34,9 @@ async function createCatalogsPageMetadata(url: string): Promise<Metadata> {
     return buildPublicPageMetadata({
       canonicalPath: "/catalogs",
       description: description.trim(),
-      imageAlt: "Collection of beautiful daylily catalogs",
+      imageAlt: "Find a daylily grower by location.",
       imageUrl,
+      socialImageUrl: IMAGES.CATALOGS_PREVIEW,
       metadataBase: new URL(url),
       pageUrl,
       title,
@@ -57,8 +58,9 @@ async function createCatalogsPageMetadata(url: string): Promise<Metadata> {
       canonicalPath: "/catalogs",
       description:
         "Discover beautiful daylilies from growers across the country. Browse our collection of premium daylily catalogs.",
-      imageAlt: "Collection of beautiful daylily catalogs",
+      imageAlt: "Find a daylily grower by location.",
       imageUrl: getOptimizedMetaImageUrl(IMAGES.DEFAULT_META),
+      socialImageUrl: IMAGES.CATALOGS_PREVIEW,
       metadataBase: new URL(url),
       pageUrl: `${url}/catalogs`,
       title: `Browse Daylily Catalogs | ${METADATA_CONFIG.SITE_NAME}`,
