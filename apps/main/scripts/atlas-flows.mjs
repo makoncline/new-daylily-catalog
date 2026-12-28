@@ -150,6 +150,10 @@ export const ATLAS_FLOWS = [
           path: "src/lib/agent-readiness.ts",
         },
         {
+          label: "Public MCP tool descriptions",
+          path: "src/server/mcp/read-only-mcp-tools.ts",
+        },
+        {
           label: "Social image rendering",
           path: "src/app/api/og/[kind]/[id]/route.tsx",
         },
@@ -166,7 +170,7 @@ export const ATLAS_FLOWS = [
       ],
       invariants: [
         "Read public data through the replica and apply published-listing filters.",
-        "Allow public crawling. Keep the rules for competing services and image reuse consistent across Terms, agent guides and the API.",
+        "Allow public crawling. Keep data and image limits and the per-page source link consistent across Terms, public pages, agent guides, API discovery and public MCP tools. Credit does not permit competing use.",
         "Keep profile data and listing cards in the first HTML response.",
         "Show the grower's description on listing cards. If it is blank, show the linked cultivar summary without repeating the name, hybridizer or year.",
         "Show the public garden name on buyer pages. For a blank name, use Daylily Catalog. Never substitute an account ID, URL slug or private name.",

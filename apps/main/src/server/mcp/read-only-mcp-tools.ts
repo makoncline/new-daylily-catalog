@@ -1,3 +1,4 @@
+import { PUBLIC_AGENT_RULES } from "@/lib/public-use-policy";
 import type { McpTool } from "@/server/mcp/read-only-mcp-types";
 import {
   cultivarOutputSchema,
@@ -45,12 +46,12 @@ export function buildReadOnlyMcpTools(privateScopes: string[]): McpTool[] {
     { type: "oauth2", scopes: privateScopes },
   ] satisfies McpTool["securitySchemes"];
 
-  const tools: McpTool[] = [
+  const publicDataTools: McpTool[] = [
     {
       name: "daylily.search_cultivars",
       title: "Search Cultivars",
       description:
-        "Use this when the user wants to find public daylily cultivar reference records by name, hybridizer, color, parentage, or general search text. Do not use it to answer questions about a signed-in user's own inventory; use daylily.list_listings for that. Prefer specific fields over q when the user asks for a known facet.",
+        "Find public cultivars. Prefer specific filters over q. For the member’s own inventory, use daylily.list_listings.",
       inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -98,7 +99,7 @@ export function buildReadOnlyMcpTools(privateScopes: string[]): McpTool[] {
       name: "daylily.get_cultivar",
       title: "Get Cultivar",
       description:
-        "Use this when the user has a Daylily Catalog cultivarReferenceId or normalizedName and needs the exact public cultivar record. Do not use it for fuzzy search; call daylily.search_cultivars first.",
+        "Get an exact cultivar by cultivarReferenceId or normalizedName. For partial names, use daylily.search_cultivars.",
       inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -120,7 +121,7 @@ export function buildReadOnlyMcpTools(privateScopes: string[]): McpTool[] {
       name: "daylily.search_public_listings",
       title: "Search Public Listings",
       description:
-        "Use this when a buyer asks for public Daylily Catalog inventory, growers, prices, photos, or availability-style searches. Returns only public listings from active catalogs and never includes private notes or hidden listings. Prefer specific filters over q and follow nextCursor until null for complete result sets.",
+        "Search public listings in active catalogs. Prefer specific filters over q. Use nextCursor for another page.",
       inputSchema: publicListingSearchInputSchema(),
       outputSchema: paginatedOutputSchema,
       securitySchemes: [...PUBLIC_SECURITY_SCHEMES],
@@ -134,7 +135,7 @@ export function buildReadOnlyMcpTools(privateScopes: string[]): McpTool[] {
       name: "daylily.get_public_listing",
       title: "Get Public Listing",
       description:
-        "Use this when a buyer asks for one public listing by listing id, or by sellerSlug plus listingSlug. Returns public listing details only; hidden listings and private notes are excluded.",
+        "Get one public listing by id or by sellerSlug and listingSlug. Excludes hidden listings and private notes.",
       inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -165,7 +166,7 @@ export function buildReadOnlyMcpTools(privateScopes: string[]): McpTool[] {
       name: "daylily.list_public_profiles",
       title: "List Public Profiles",
       description:
-        "Browse active public grower catalogs with listings. Returns a bounded page of seller summaries ordered by seller id; follow nextCursor for more. Use get_public_profile for one grower's full profile.",
+        "Find active growers with public listings. Use daylily.get_public_profile for one grower’s details.",
       inputSchema: paginatedInputSchema(),
       outputSchema: paginatedOutputSchema,
       securitySchemes: [...PUBLIC_SECURITY_SCHEMES],
@@ -176,7 +177,7 @@ export function buildReadOnlyMcpTools(privateScopes: string[]): McpTool[] {
       name: "daylily.get_public_profile",
       title: "Get Public Profile",
       description:
-        "Use this when a buyer asks about a public grower or catalog profile by seller slug. Returns public seller profile, public lists, profile images, and public listing/list counts.",
+        "Get a grower’s public profile, lists, images and listing count by sellerSlug.",
       inputSchema: publicProfileInputSchema(),
       outputSchema: profileOutputSchema,
       securitySchemes: [...PUBLIC_SECURITY_SCHEMES],
@@ -187,7 +188,7 @@ export function buildReadOnlyMcpTools(privateScopes: string[]): McpTool[] {
       name: "daylily.list_public_profile_lists",
       title: "List Public Profile Lists",
       description:
-        "Use this when a buyer asks what public lists or collections a seller has. Use the returned list ids with daylily.list_public_listings.",
+        "Find a grower’s public lists. Use the returned list IDs with daylily.list_public_listings.",
       inputSchema: publicProfileInputSchema(),
       outputSchema: paginatedOutputSchema,
       securitySchemes: [...PUBLIC_SECURITY_SCHEMES],
@@ -198,13 +199,20 @@ export function buildReadOnlyMcpTools(privateScopes: string[]): McpTool[] {
       name: "daylily.list_public_listings",
       title: "List Public Listings",
       description:
-        "Use this when a buyer asks to browse one seller's public catalog or one public list. Requires sellerSlug, and can filter by listId, listTitle, cultivar, color, price, photos, hybridizer, parentage, or year. Returns only public listings.",
+        "Browse one grower’s public catalog by sellerSlug. Filter by listId or listTitle for one list.",
       inputSchema: publicListingSearchInputSchema({ requireSellerSlug: true }),
       outputSchema: paginatedOutputSchema,
       securitySchemes: [...PUBLIC_SECURITY_SCHEMES],
       annotations: PUBLIC_READ_ONLY_TOOL_ANNOTATIONS,
       _meta: toolMeta("Loading public listings", "Public listings loaded"),
     },
+  ];
+
+  const tools: McpTool[] = [
+    ...publicDataTools.map((tool) => ({
+      ...tool,
+      description: `${tool.description} ${PUBLIC_AGENT_RULES}`,
+    })),
     {
       name: "daylily.search_help",
       title: "Search Daylily Help",

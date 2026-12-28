@@ -1,4 +1,5 @@
 import { getCanonicalBaseUrl } from "@/lib/utils/getBaseUrl";
+import { PUBLIC_DATA_RULES } from "@/lib/public-use-policy";
 import {
   AGENT_DISCOVERY_HEADERS,
   AI_AGENT_USER_AGENTS,
@@ -9,7 +10,9 @@ import {
 export function GET(request?: Request): Response {
   const baseUrl = getRequestBaseUrl(request) ?? getCanonicalBaseUrl();
   const lines = [
-    ...AI_AGENT_USER_AGENTS.flatMap((userAgent) => [`User-Agent: ${userAgent}`]),
+    ...AI_AGENT_USER_AGENTS.flatMap((userAgent) => [
+      `User-Agent: ${userAgent}`,
+    ]),
     "Allow: /",
     ...PRIVATE_AGENT_DISALLOWS.map((route) => `Disallow: ${route}`),
     "",
@@ -17,6 +20,7 @@ export function GET(request?: Request): Response {
     "Allow: /",
     ...PRIVATE_AGENT_DISALLOWS.map((route) => `Disallow: ${route}`),
     "",
+    `# ${PUBLIC_DATA_RULES}`,
     `# Terms: ${baseUrl}/terms`,
     "Content-Signal: search=yes",
     "",
