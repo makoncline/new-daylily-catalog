@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { PrismaLibSql } from "@prisma/adapter-libsql";
 import { PrismaClient } from "@prisma/client";
 import type { Page } from "@playwright/test";
+import { parse } from "node-html-parser";
 import readExcelFile from "read-excel-file/node";
 import { importerUser } from "./importer-user";
 import { expect, test as base } from "./fixtures";
@@ -152,6 +153,41 @@ async function expectPlayground(page: Page, count: number) {
   ).toBeVisible({ timeout: 15_000 });
 }
 
+test("Playground link previews show the price list image without catalog data", async ({
+  baseURL,
+  preview,
+  request,
+}) => {
+  const imageUrl = `${baseURL}/assets/share/price-list-to-catalog.png`;
+  for (const path of ["/playground", preview.link, route]) {
+    const response = await request.get(path, {
+      headers: { "user-agent": "Applebot" },
+      maxRedirects: 0,
+    });
+    expect(response.status()).toBe(200);
+    const html = await response.text();
+    expect(html.includes(preview.token)).toBe(false);
+    expect(html.includes(source.sourceName)).toBe(false);
+    const head = parse(html).querySelector("head")!;
+    const meta = (name: string) =>
+      head
+        .querySelector(
+          `meta[${name.startsWith("og:") ? "property" : "name"}="${name}"]`,
+        )
+        ?.getAttribute("content");
+    expect(meta("og:url")).toBe(`${baseURL}/playground`);
+    expect(meta("og:title")).toBe("Daylily Catalog Playground");
+    expect(meta("og:description")).toBeTruthy();
+    expect(meta("og:image")).toBe(imageUrl);
+    expect(meta("og:image:type")).toBe("image/png");
+    expect(meta("og:image:width")).toBe("1200");
+    expect(meta("og:image:height")).toBe("630");
+    expect(meta("og:image:alt")).toBeTruthy();
+    expect(meta("twitter:card")).toBe("summary_large_image");
+    expect(meta("twitter:image")).toBe(imageUrl);
+  }
+});
+
 test("only a same-origin POST can open a valid unexpired record", async ({
   preview,
   request,
@@ -169,13 +205,16 @@ test("only a same-origin POST can open a valid unexpired record", async ({
     "private, no-store, no-transform",
   );
   expect(entry.headers()["referrer-policy"]).toBe("no-referrer");
-  expect(entry.headers()["content-security-policy"]).toContain(
-    "script-src 'sha256-",
-  );
+  expect(entry.headers()["x-robots-tag"]).toBe("noindex, nofollow");
   expect(entry.headers()["cloudflare-cdn-cache-control"]).toBeUndefined();
   expect(JSON.stringify(entry.headers()).includes(preview.token)).toBe(false);
   const html = await entry.text();
   expect(html.includes(preview.token)).toBe(false);
+  const script = parse(html).querySelector("script")!.rawText;
+  const hash = createHash("sha256").update(script).digest("base64");
+  expect(entry.headers()["content-security-policy"]).toContain(
+    `script-src 'sha256-${hash}'`,
+  );
   expect(html).toBe(
     await (await request.get("/playground?catalog=invalid")).text(),
   );

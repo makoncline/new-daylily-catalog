@@ -2,6 +2,10 @@ import { createHash } from "node:crypto";
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import type { NextFetchEvent, NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import {
+  playgroundImageAlt,
+  playgroundMetadata as playground,
+} from "@/app/(public)/playground/_seo/metadata";
 import { getCanonicalBaseUrl } from "@/lib/utils/getBaseUrl";
 import { isReservedProfileSlug } from "@/lib/utils/slugify";
 import {
@@ -217,7 +221,23 @@ location.replace("/catalog-importer/preview" + (code ? "#" + code : ""));`;
 const scriptHash = createHash("sha256").update(openCatalog).digest("base64");
 const openingPage = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Opening catalog</title></head><body>
+<title>${playground.title}</title>
+<meta name="description" content="${playground.description}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="${playground.title}">
+<meta property="og:description" content="${playground.description}">
+<meta property="og:url" content="${playground.pageUrl}">
+<meta property="og:image" content="${playground.imageUrl}">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="${playgroundImageAlt}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${playground.title}">
+<meta name="twitter:description" content="${playground.description}">
+<meta name="twitter:image" content="${playground.imageUrl}">
+<meta name="twitter:image:alt" content="${playgroundImageAlt}">
+</head><body>
 <p>Opening catalog…</p><noscript>Enable JavaScript to open the catalog.</noscript>
 <script data-cfasync="false">${openCatalog}</script></body></html>`;
 

@@ -459,6 +459,18 @@ export const ATLAS_FLOWS = [
           path: "src/app/(public)/playground/page.tsx",
         },
         {
+          label: "Playground link preview image and text",
+          path: "src/app/(public)/playground/_seo/metadata.ts",
+        },
+        {
+          label: "Private catalog link preview and redirect",
+          path: "src/proxy.ts",
+        },
+        {
+          label: "Shared catalog preview page",
+          path: "src/app/catalog-importer/preview/page.tsx",
+        },
+        {
           label: "Open a shared catalog in Playground",
           path: "src/app/catalog-importer/preview/preview-screen.tsx",
         },
@@ -655,6 +667,7 @@ export const ATLAS_FLOWS = [
         "Every public Create your catalog link opens /playground directly. Keep buyer links, the example catalog and For growers. Track the destination without starting signup or payment.",
         "Only /temp-list redirects to /playground. Keep the workspace out of navigation and the sitemap. Mark it noindex. Editing the Playground never changes an account.",
         "Read shared links with a same-origin POST. Keep access codes out of telemetry and storage. Open directly in Playground, preserve edits on return and ask before replacing a different catalog.",
+        "Show the same price list image on every Playground link preview. Keep catalog data and access codes out of the HTML and response headers.",
         "Read the original browser list. Save edits and unfinished reviews locally. Keep failed additions available for retry. Block writes to unreadable storage until explicit reset. Never overwrite a different tab’s newer save.",
         "Ask before replacing a review. Show added flowers right away, keep unfinished rows separate and allow the next sheet without another upload. Block checkout if the review cannot be saved.",
         "Review pasted cells as a sheet. Undo restores the text. Check names with optional dollar amounts in one step or keep the full names. Keep missing prices blank and $0 distinct. Send only chosen names to the matcher. Keep commas in names. Tell growers when pasted fan sizes will become buyer descriptions. Ask about unsupported text after a price.",
