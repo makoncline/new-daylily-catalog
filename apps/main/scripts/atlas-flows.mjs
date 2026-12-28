@@ -157,6 +157,7 @@ export const ATLAS_FLOWS = [
         "Link profile counts to their sections. Both Lists links must return to the first catalog page, where list summaries are available.",
         "Keep public page navigation responsive during social image generation. Check the built container with a warm Next image optimizer.",
         "Fetch social-card source photos through their CDN without persisting copies in Next's fetch cache. Preserve generated-card cache headers.",
+        "Use separate share images for the grower directory and the cultivar search page. Keep the individual grower, listing and cultivar cards.",
       ],
     },
     tests: {
@@ -278,7 +279,8 @@ export const ATLAS_FLOWS = [
           path: "src/app/(public)/cultivars/_lib/cultivar-search-url.ts",
         },
         {
-          label: "Server-rendered browser controls",
+          label:
+            "Server-rendered browser controls and cultivar search share image",
           path: "src/app/(public)/cultivars/page.tsx",
         },
         {
@@ -447,6 +449,10 @@ export const ATLAS_FLOWS = [
         {
           label: "Catalog directory",
           path: "src/app/(public)/catalogs/_components/catalogs-page-client.tsx",
+        },
+        {
+          label: "Catalog directory share image",
+          path: "src/app/(public)/catalogs/_seo/metadata.ts",
         },
         {
           label: "Free catalog workspace",

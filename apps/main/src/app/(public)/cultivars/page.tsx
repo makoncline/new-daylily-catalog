@@ -123,8 +123,9 @@ export async function generateMetadata({
     ...buildPublicPageMetadata({
       canonicalPath: "/cultivars",
       description,
-      imageAlt: "Daylily cultivar search",
+      imageAlt: "Find daylily cultivars by year.",
       imageUrl: `${baseUrl}${IMAGES.DEFAULT_LISTING}`,
+      socialImageUrl: IMAGES.CULTIVARS_PREVIEW,
       pageUrl: `${baseUrl}/cultivars`,
       title,
     }),

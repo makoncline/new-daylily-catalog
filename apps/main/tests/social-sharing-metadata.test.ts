@@ -3,6 +3,7 @@
 import type { Metadata } from "next";
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
+import { generateCatalogsPageMetadata } from "@/app/(public)/catalogs/_seo/metadata";
 import { generateMetadata as generateCultivarSearchMetadata } from "@/app/(public)/cultivars/page";
 import { buildPublicPageMetadata } from "@/app/(public)/_seo/public-seo";
 import { generateHomePageJsonLd } from "@/app/(public)/_seo/json-ld";
@@ -62,23 +63,32 @@ const profile = {
   ],
 };
 
+async function expectShareImage(page: Metadata, image: string) {
+  expect(page.openGraph?.images).toMatchObject([
+    { url: image, type: "image/png", width: 1200, height: 630 },
+  ]);
+  expect(page.twitter?.images).toEqual([image]);
+  expect(await sharp(`public${image}`).metadata()).toMatchObject({
+    format: "png",
+    width: 1200,
+    height: 630,
+  });
+}
+
 describe("social sharing metadata", () => {
   it("shares the price list preview on Home and Start Membership", async () => {
     const home = await generateHomePageMetadata("https://daylilycatalog.com");
-    const image = getOpenGraphImageUrl(home);
-    expect(image).toBe("/assets/share/price-list-to-catalog.png");
+    const image = "/assets/share/price-list-to-catalog.png";
     expect(home.imageUrl).not.toBe(image);
-    for (const page of [home, membershipMetadata]) {
-      expect(page.openGraph?.images).toMatchObject([
-        { url: image, type: "image/png", width: 1200, height: 630 },
-      ]);
-      expect(page.twitter?.images).toEqual([image]);
-    }
-    expect(await sharp(`public${image}`).metadata()).toMatchObject({
-      format: "png",
-      width: 1200,
-      height: 630,
-    });
+    await expectShareImage(home, image);
+    await expectShareImage(membershipMetadata, image);
+  });
+
+  it("shares the grower search image for the catalog directory", async () => {
+    const catalogs = await generateCatalogsPageMetadata(
+      "https://daylilycatalog.com",
+    );
+    await expectShareImage(catalogs, "/assets/share/find-a-grower.png");
   });
 
   it("omits app rich results without verified reviews", async () => {
@@ -128,7 +138,7 @@ describe("social sharing metadata", () => {
     });
 
     expect(metadata.openGraph?.description).toBe(metadata.description);
-    expect(getOpenGraphImageUrl(metadata)).not.toBeNull();
+    await expectShareImage(metadata, "/assets/share/find-cultivars.png");
   });
 
   it("keeps fixed public pages social-complete", () => {
