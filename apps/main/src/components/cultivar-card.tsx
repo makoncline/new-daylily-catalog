@@ -5,7 +5,11 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { TruncatedText } from "@/components/truncated-text";
 import { H3 } from "@/components/typography";
-import { cn, formatAhsListingSummaryForCard } from "@/lib/utils";
+import {
+  cn,
+  formatAhsListingSummaryForCard,
+  formatHybridizerAndYear,
+} from "@/lib/utils";
 import { type RouterOutputs } from "@/trpc/react";
 import { OptimizedImage } from "./optimized-image";
 
@@ -26,9 +30,7 @@ export function CultivarCard({
   priority = false,
 }: CultivarCardProps) {
   const cultivarUrl = `/cultivar/${cultivar.segment}`;
-  const secondaryLine = [cultivar.hybridizer, cultivar.year]
-    .filter(Boolean)
-    .join(", ");
+  const secondaryLine = formatHybridizerAndYear(cultivar);
   const description = formatAhsListingSummaryForCard(cultivar.ahsListing);
 
   return (

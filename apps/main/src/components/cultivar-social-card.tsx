@@ -1,5 +1,11 @@
 /* eslint-disable @next/next/no-img-element -- Satori renders the image into a PNG. */
 import { Flower2 } from "lucide-react";
+import {
+  CULTIVAR_SHEET_SIZE,
+  CULTIVAR_TEXT_LEFT,
+  SOCIAL_CARD_SIZE,
+} from "@/lib/social-card";
+import { formatHybridizerAndYear } from "@/lib/utils";
 import type { AhsDisplayListing } from "@/lib/utils/ahs-display";
 
 const cream = "#f7f5ec";
@@ -170,17 +176,19 @@ export function CultivarSocialCard({
   extraDetails,
   imageUrl,
   variant = "share",
+  sheet = false,
 }: {
   title: string;
   ahsListing: AhsDisplayListing | null;
   extraDetails?: ExtraDetails;
   imageUrl?: string;
   variant?: CultivarSocialCardVariant;
+  sheet?: boolean;
 }) {
   const isPrint = variant === "print";
-  const attribution = [ahsListing?.hybridizer, ahsListing?.year]
-    .filter(Boolean)
-    .join(", ");
+  const { width, height } = sheet ? CULTIVAR_SHEET_SIZE : SOCIAL_CARD_SIZE;
+  const attribution = formatHybridizerAndYear(ahsListing);
+  const showsRebloom = /\breblooms\b/i.test(ahsListing?.bloomHabit ?? "");
   const titleSize = title.length > 34 ? 38 : title.length > 24 ? 43 : 48;
   const detailRows = ahsListing
     ? [
@@ -200,7 +208,10 @@ export function CultivarSocialCard({
             { label: "Fragrance", value: ahsListing.fragrance },
             { label: "Sculpting", value: ahsListing.sculpting },
             { label: "Flower Show", value: extraDetails?.flowerShow ?? null },
-            { label: "Rebloom", value: extraDetails?.rebloom ?? null },
+            {
+              label: "Rebloom",
+              value: showsRebloom ? null : (extraDetails?.rebloom ?? null),
+            },
           ],
           "Bloom Habit",
         ),
@@ -236,8 +247,8 @@ export function CultivarSocialCard({
       style={{
         position: "relative",
         display: "flex",
-        width: 1200,
-        height: 630,
+        width,
+        height,
         overflow: "hidden",
         backgroundColor: isPrint ? "#ffffff" : green,
         color: isPrint ? printInk : cream,
@@ -251,7 +262,7 @@ export function CultivarSocialCard({
           top: 0,
           display: "flex",
           width: 650,
-          height: 630,
+          height,
           backgroundImage: isPrint
             ? "radial-gradient(circle at 65% 40%, #f8e9d8, #f3d6bf 48%, #e8e9df)"
             : "radial-gradient(circle at 65% 40%, #e5b280, #9d533f 48%, #29482c)",
@@ -262,7 +273,7 @@ export function CultivarSocialCard({
             src={imageUrl}
             alt=""
             width={650}
-            height={630}
+            height={height}
             style={{ width: "100%", height: "100%", objectFit: "cover" }}
           />
         )}
@@ -273,8 +284,8 @@ export function CultivarSocialCard({
           top: 0,
           left: 0,
           display: "flex",
-          width: 1200,
-          height: 630,
+          width,
+          height,
           backgroundImage: `linear-gradient(90deg, ${fadeStops})`,
         }}
       />
@@ -290,34 +301,37 @@ export function CultivarSocialCard({
             "linear-gradient(0deg, rgba(7,18,14,.72), rgba(7,18,14,0))",
         }}
       />
-      <div
-        style={{
-          position: "absolute",
-          top: 20,
-          left: 20,
-          display: "flex",
-          width: 1160,
-          height: 590,
-          border: isPrint
-            ? "2px solid rgba(25,49,36,.55)"
-            : "2px solid rgba(247,245,236,.68)",
-          borderRadius: 22,
-        }}
-      />
+      {!sheet && (
+        <div
+          style={{
+            position: "absolute",
+            top: 20,
+            left: 20,
+            display: "flex",
+            width: 1160,
+            height: 590,
+            border: isPrint
+              ? "2px solid rgba(25,49,36,.55)"
+              : "2px solid rgba(247,245,236,.68)",
+            borderRadius: 22,
+          }}
+        />
+      )}
       <div
         style={{
           position: "relative",
           display: "flex",
           flexDirection: "column",
           width: 580,
-          padding: "48px 0 32px 56px",
-          overflow: "visible",
+          height: SOCIAL_CARD_SIZE.height,
+          padding: `48px 0 32px ${CULTIVAR_TEXT_LEFT}px`,
+          overflow: sheet ? "hidden" : "visible",
         }}
       >
         <div
           style={{
             display: "flex",
-            width: compact ? 670 : 580,
+            width: sheet ? 524 : compact ? 670 : 580,
             flexShrink: 0,
             fontSize: compact ? Math.min(titleSize, 42) : titleSize,
             fontWeight: 700,
@@ -350,7 +364,10 @@ export function CultivarSocialCard({
           }}
         />
         {ahsListing && (
-          <div style={{ display: "flex", flexDirection: "column" }}>
+          <div
+            data-cultivar-details={sheet || undefined}
+            style={{ display: "flex", flexDirection: "column", flexShrink: 0 }}
+          >
             {detailRows.map((fields, index) => (
               <DetailRow
                 key={`${index}-${fields[0]?.label}`}

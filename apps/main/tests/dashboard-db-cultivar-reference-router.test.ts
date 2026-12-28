@@ -61,6 +61,7 @@ function createRawV2CultivarReference(
     v2_bloom_season_names: null,
     v2_fragrance_names: null,
     v2_bloom_habit_names: null,
+    v2_rebloom: null,
     v2_foliage_names: null,
     v2_ploidy_names: null,
     v2_scape_height_in: null,
@@ -96,6 +97,7 @@ describe("dashboardV2.cultivarReference", () => {
         v2_bloom_season_names: "Late",
         v2_fragrance_names: "Heavy",
         v2_bloom_habit_names: "Extended",
+        v2_rebloom: 1,
         v2_foliage_names: "Evergreen",
         v2_ploidy_names: "Diploid",
         v2_scape_height_in: 42,
@@ -122,6 +124,7 @@ describe("dashboardV2.cultivarReference", () => {
       hybridizer: "V2 Hybridizer",
       year: "2024",
       bloomSeason: "Late",
+      bloomHabit: "Extended, Reblooms",
       color: null,
     });
     expect(result[0]).not.toHaveProperty("v2AhsCultivar");

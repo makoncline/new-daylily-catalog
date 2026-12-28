@@ -9,6 +9,7 @@ import {
   type PublicCatalogSearchFacetOption,
   type PublicCatalogSearchFacetOptions,
 } from "./public-catalog-search-types";
+import { splitTraitValue } from "@/lib/utils/ahs-display";
 import { normalizeSearchText } from "@/lib/search-normalization";
 
 type PublicCatalogSearchFilterKind = "text" | "range" | "facet" | "boolean";
@@ -417,7 +418,7 @@ interface CatalogSearchAhsFacetValues {
   foliageType?: string | null;
   fragrance?: string | null;
   hybridizer?: string | null;
-  sculptedTypes?: string | null;
+  sculpting?: string | null;
 }
 
 interface CatalogSearchFacetRow {
@@ -425,7 +426,7 @@ interface CatalogSearchFacetRow {
 }
 
 interface CatalogSearchListRow {
-  lists?: Array<{ id: string; title: string }>;
+  lists?: ReadonlyArray<{ id: string; title: string }>;
 }
 
 const FACET_VALUE_GETTERS: Record<
@@ -441,7 +442,7 @@ const FACET_VALUE_GETTERS: Record<
   foliageType: (listing) => listing.ahsListing?.foliageType,
   fragrance: (listing) => listing.ahsListing?.fragrance,
   hybridizer: (listing) => listing.ahsListing?.hybridizer,
-  sculptedType: (listing) => listing.ahsListing?.sculptedTypes,
+  sculptedType: (listing) => listing.ahsListing?.sculpting,
 };
 
 function formatRangeNumber(value: number) {
@@ -534,21 +535,28 @@ export function getPublicCatalogSearchFacetOptionsForDefinition(
 export function buildPublicCatalogSearchListOptions<
   TListing extends CatalogSearchListRow,
 >(
-  lists: readonly { id: string; title: string }[],
+  lists: CatalogSearchListRow["lists"],
   listings: TListing[],
 ): PublicCatalogSearchFacetOption[] {
-  const listCounts = new Map<string, number>();
+  const options = new Map<string, PublicCatalogSearchFacetOption>();
 
   listings.forEach((listing) => {
     listing.lists?.forEach((list) => {
-      listCounts.set(list.id, (listCounts.get(list.id) ?? 0) + 1);
+      const option = options.get(list.id);
+      if (option) {
+        option.count += 1;
+      } else {
+        options.set(list.id, { value: list.id, label: list.title, count: 1 });
+      }
     });
   });
+
+  if (!lists) return [...options.values()];
 
   return lists.map((list) => ({
     label: list.title,
     value: list.id,
-    count: listCounts.get(list.id) ?? 0,
+    count: options.get(list.id)?.count ?? 0,
   }));
 }
 
@@ -557,7 +565,7 @@ export function buildPublicCatalogSearchFacetOptions<
 >(listings: TListing[]): PublicCatalogSearchFacetOptions {
   const buildFacetOptions = (
     getValue: (listing: TListing) => string | null | undefined,
-    splitValue = splitFacetValue,
+    splitValue = splitTraitValue,
   ) => {
     const counts = new Map<string, { label: string; count: number }>();
 
@@ -588,7 +596,7 @@ export function buildPublicCatalogSearchFacetOptions<
   };
 
   return {
-    award: buildFacetOptions(FACET_VALUE_GETTERS.award),
+    award: buildFacetOptions(FACET_VALUE_GETTERS.award, splitFacetValue),
     bloomHabit: buildFacetOptions(FACET_VALUE_GETTERS.bloomHabit),
     bloomSeason: buildFacetOptions(FACET_VALUE_GETTERS.bloomSeason),
     flowerShow: buildFacetOptions(FACET_VALUE_GETTERS.flowerShow),
@@ -596,7 +604,10 @@ export function buildPublicCatalogSearchFacetOptions<
     ploidy: buildFacetOptions(FACET_VALUE_GETTERS.ploidy),
     foliageType: buildFacetOptions(FACET_VALUE_GETTERS.foliageType),
     fragrance: buildFacetOptions(FACET_VALUE_GETTERS.fragrance),
-    hybridizer: buildFacetOptions(FACET_VALUE_GETTERS.hybridizer),
+    hybridizer: buildFacetOptions(
+      FACET_VALUE_GETTERS.hybridizer,
+      splitFacetValue,
+    ),
     sculptedType: buildFacetOptions(FACET_VALUE_GETTERS.sculptedType),
   };
 }

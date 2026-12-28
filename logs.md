@@ -270,3 +270,5 @@ check current code before applying them.
 [2026-12-27] Import status in a batch: A profile read can precede the import status check in the same tRPC URL. Match the procedure anywhere in the request path when testing the retry. A route that expects it first can let the real response through.
 
 [2026-12-27] Playground checkout: A cancellation in one tab can precede payment in another tab. Keep the account and project ID separate from spreadsheet progress. Check the live Playground list on return and before each publication batch.
+
+[2026-12-27] Cultivar image parity: Playground reads the search index. Public listings read current records. If the image rules change, rebuild a test index and check name matching and the photo filter with an older source image only. The image worker can still use that source.

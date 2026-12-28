@@ -578,7 +578,12 @@ test("an account change cannot redirect queued list commands", async ({
       },
       { clearFirst: false },
     );
+    // A late profile read can recreate the test member after cleanup.
+    const profileResponse = page.waitForResponse((response) =>
+      response.url().includes("dashboardV2.userProfile.get"),
+    );
     await page.goto("/dashboard/listings");
+    await profileResponse;
     await expect(
       dashboardListings.listingRow("Other member first bloom"),
     ).toBeVisible();

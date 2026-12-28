@@ -1,6 +1,6 @@
 "use client";
 
-import { type ComponentProps, type ReactNode } from "react";
+import { type ReactNode, type Ref } from "react";
 import { Badge } from "@/components/ui/badge";
 import {
   Tooltip,
@@ -10,11 +10,16 @@ import {
 } from "@/components/ui/tooltip";
 import { ListChecks, Link2 } from "lucide-react";
 import { type RouterOutputs } from "@/trpc/react";
+import {
+  formatHybridizerAndYear,
+  getListingCardDescription,
+} from "@/lib/utils";
 import { toCultivarRouteSegment } from "@/lib/utils/cultivar-utils";
 import { ImagePopover } from "@/components/image-popover";
 import { AddToCartButton } from "@/components/add-to-cart-button";
 import { useDisplayAhsListing } from "@/hooks/use-display-ahs-listing";
 import { CatalogListingCard } from "@/components/catalog-listing-card";
+import type { ListingViewProps } from "@/components/listing-display";
 import Link from "next/link";
 
 type ListingCardProps = {
@@ -24,18 +29,43 @@ type ListingCardProps = {
   children: ReactNode;
 };
 
-export function ListingCard({
+export function ListingCard({ listing, ...props }: ListingCardProps) {
+  return (
+    <ListingCardView
+      {...props}
+      listing={listing}
+      displayAhsListing={useDisplayAhsListing(listing)}
+      cartAction={<AddToCartButton listing={listing} />}
+    />
+  );
+}
+
+export function ListingCardView({
   listing,
+  displayAhsListing,
+  cartAction,
+  footer,
+  priceRef,
   className,
   priority = false,
   children,
-}: ListingCardProps) {
-  const displayAhsListing = useDisplayAhsListing(listing);
+}: ListingViewProps &
+  Omit<ListingCardProps, "listing"> & {
+    cartAction?: ReactNode;
+    footer?: ReactNode;
+    priceRef?: Ref<HTMLDivElement>;
+  }) {
   const cultivarRouteSegment = toCultivarRouteSegment(
     listing.cultivarReference?.normalizedName,
   );
   const firstImage = listing.images[0];
   const hasMultipleImages = listing.images.length > 1;
+  const showCart = listing.price !== null && cartAction;
+  const metadata = formatHybridizerAndYear(displayAhsListing);
+  const description = getListingCardDescription(
+    listing.description,
+    displayAhsListing,
+  );
 
   return (
     <CatalogListingCard.Root className={className}>
@@ -46,7 +76,7 @@ export function ListingCard({
         alt={listing.title}
         priority={priority}
       >
-        <CatalogListingCard.Price price={listing.price} />
+        <CatalogListingCard.Price price={listing.price} ref={priceRef} />
 
         {/* Images Preview */}
         {hasMultipleImages && (
@@ -102,23 +132,14 @@ export function ListingCard({
 
       <CatalogListingCard.Content>
         <CatalogListingCard.Title title={listing.title} />
-        {(displayAhsListing?.hybridizer ?? displayAhsListing?.year) ? (
-          <CatalogListingCard.Meta
-            text={`${displayAhsListing?.hybridizer ?? "Unknown"}, ${displayAhsListing?.year ?? "Year Unknown"}`}
-          />
-        ) : null}
-        {listing.description ? (
-          <CatalogListingCard.Description text={listing.description} />
-        ) : null}
+        {metadata && <CatalogListingCard.Meta text={metadata} />}
+        {description && <CatalogListingCard.Description text={description} />}
       </CatalogListingCard.Content>
 
-      {listing.lists.length > 0 || listing.price !== null ? (
+      {listing.lists.length > 0 || showCart || footer ? (
         <CatalogListingCard.Footer className="flex-wrap justify-start gap-3">
-          {listing.price !== null ? (
-            <div className="relative z-20">
-              <AddToCartButton listing={listing} />
-            </div>
-          ) : null}
+          {showCart && <div className="relative z-20">{cartAction}</div>}
+          {footer}
 
           {listing.lists.length > 0 ? (
             <div className="relative z-20 flex items-center gap-2">
@@ -158,23 +179,4 @@ export function ListingCard({
   );
 }
 
-interface ListingCardActionProps
-  extends ComponentProps<typeof CatalogListingCard.Action> {
-  asChild?: boolean;
-}
-
-export function ListingCardAction({
-  asChild = false,
-  className,
-  type = "button",
-  ...props
-}: ListingCardActionProps) {
-  return (
-    <CatalogListingCard.Action
-      asChild={asChild}
-      type={type}
-      className={className}
-      {...props}
-    />
-  );
-}
+export const ListingCardAction = CatalogListingCard.Action;

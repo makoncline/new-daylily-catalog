@@ -90,12 +90,16 @@ import { usePlaygroundViewer } from "./playground-import";
 import { selectPlaygroundListingsForImport } from "../_lib/playground-import";
 import { TempListEditor } from "./temp-list-editor";
 import { FirstPlaygroundPrice } from "./first-playground-price";
+import styles from "../playground.module.css";
 import { TempListPreview } from "./temp-list-preview";
 
 const addedToastId = "playground-added";
+const unlinkedToastId = "playground-kept-unlinked";
 
-function showUndo(message: string, undo: () => boolean) {
+function showUndo(message: string, undo: () => boolean, id?: string) {
   toast(message, {
+    id,
+    className: styles.managerNotice,
     duration: 30_000,
     action: {
       label: "Undo",
@@ -269,6 +273,8 @@ export function TempListClient() {
     [],
   );
   const [error, setError] = useState<string | null>(null);
+  const [buyerView, setBuyerView] = useState(false);
+  if (buyerView && !listings.length) setBuyerView(false);
   const [editing, setEditing] = useState<TempListing | null>(null);
   const openEditor = useCallback((listing: TempListing) => {
     toast.dismiss(addedToastId);
@@ -384,7 +390,7 @@ export function TempListClient() {
             normalizeCatalogImportName(name),
     );
     if (duplicate) {
-      toast.info("Already in your list");
+      toast.info("Already in your list", { className: styles.managerNotice });
       return;
     }
     if (current.length >= MAX_TEMP_LISTINGS) {
@@ -583,6 +589,7 @@ export function TempListClient() {
       return;
     }
 
+    toast.dismiss(unlinkedToastId);
     if (listings.every((row) => row.fromExample))
       setFresh(
         new Set(next.filter((row) => !row.fromExample).map((row) => row.id)),
@@ -634,11 +641,16 @@ export function TempListClient() {
     <PrivateCatalog
       data-sentry-mask
       className={cn(
+        buyerView ? styles.buyerView : styles.workspace,
         "mx-auto flex w-full min-w-0 flex-col gap-4 px-4 py-4 sm:gap-6 sm:px-6 sm:py-5 lg:px-8",
-        starting ? "max-w-272 lg:py-10" : "max-w-7xl lg:py-6",
+        buyerView
+          ? "max-w-(--breakpoint-lg) px-2 sm:px-2 md:px-6 lg:px-6"
+          : starting
+            ? "max-w-272 lg:py-10"
+            : "max-w-7xl lg:py-6",
       )}
     >
-      {!editing && (
+      {!editing && !buyerView && (
         <header>
           <div className="flex items-center justify-between gap-2">
             <h1
@@ -678,7 +690,7 @@ export function TempListClient() {
           )}
         </header>
       )}
-      {storageError && !editing ? (
+      {storageError && !editing && !buyerView ? (
         <Alert variant="destructive">
           <AlertTitle>Browser storage unavailable</AlertTitle>
           <AlertDescription>
@@ -715,179 +727,196 @@ export function TempListClient() {
         </Alert>
       ) : null}
       <div className={editing ? "hidden" : "flex flex-col gap-4 sm:gap-6"}>
-        {reviewStorageError ? (
-          <Alert variant="destructive">
-            <AlertTitle>Review storage unavailable</AlertTitle>
-            <AlertDescription>{reviewStorageError}</AlertDescription>
-          </Alert>
-        ) : null}
-        {loadError ? (
-          <Alert variant="destructive">
-            <AlertTitle>Could not load cultivar details</AlertTitle>
-            <AlertDescription>
-              {loadError}
-              <Button
-                type="button"
-                variant="outline"
-                disabled={details.isFetching}
-                onClick={() => void details.refetch()}
+        <div hidden={buyerView} className={buyerView ? undefined : "contents"}>
+          {reviewStorageError ? (
+            <Alert variant="destructive">
+              <AlertTitle>Review storage unavailable</AlertTitle>
+              <AlertDescription>{reviewStorageError}</AlertDescription>
+            </Alert>
+          ) : null}
+          {loadError ? (
+            <Alert variant="destructive">
+              <AlertTitle>Could not load cultivar details</AlertTitle>
+              <AlertDescription>
+                {loadError}
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={details.isFetching}
+                  onClick={() => void details.refetch()}
+                >
+                  Retry
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {error ? (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
+          <Suspense fallback={null}>
+            <OpenLinkedFlower onOpen={openLinkedFlower} />
+          </Suspense>
+          {columnReview}
+          {reviewSummary && !columnReview && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p
+                className="text-muted-foreground min-w-0 grow text-sm"
+                role="status"
               >
-                Retry
+                {reviewSummary}
+              </p>
+              {listings.length > 0 && (
+                <Button variant="link" onClick={() => focusSection(catalogRef)}>
+                  View catalog ({listings.length})
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                aria-expanded={inputOpen}
+                aria-controls="playground-input"
+                onClick={() => setInputOpen(!inputOpen)}
+              >
+                {inputOpen ? "Hide input" : "Show input"}
               </Button>
-            </AlertDescription>
-          </Alert>
-        ) : null}
-        {error ? (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        ) : null}
-        <Suspense fallback={null}>
-          <OpenLinkedFlower onOpen={openLinkedFlower} />
-        </Suspense>
-        {columnReview}
-        {reviewSummary && !columnReview && (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p
-              className="text-muted-foreground min-w-0 grow text-sm"
-              role="status"
-            >
-              {reviewSummary}
-            </p>
-            {listings.length > 0 && (
-              <Button variant="link" onClick={() => focusSection(catalogRef)}>
-                View catalog ({listings.length})
-              </Button>
-            )}
-            <Button
-              variant="outline"
-              aria-expanded={inputOpen}
-              aria-controls="playground-input"
-              onClick={() => setInputOpen(!inputOpen)}
-            >
-              {inputOpen ? "Hide input" : "Show input"}
-            </Button>
+            </div>
+          )}
+          <div
+            id="playground-input"
+            ref={inputRef}
+            tabIndex={-1}
+            className="scroll-mt-4 outline-none"
+            hidden={Boolean(reviewSummary) && !inputOpen && !columnReview}
+          >
+            <TempListInput
+              sheetNeedsReview={Boolean(columnReview)}
+              disabled={!ready || !reviewReady || busy || writeBlocked}
+              remaining={remainingCapacity}
+              draft={
+                inputView === "flower" ? { ...draft, input: "single" } : draft
+              }
+              onDraftChange={(change) => {
+                if (change.input) {
+                  if (inputView === "flower") setInputOpen(true);
+                  updateTempReview((current) => ({ ...current, ...change }));
+                } else {
+                  void requestInputChange(change);
+                }
+              }}
+              checking={adding}
+              reviewing={Boolean(reviewSummary)}
+              hasCatalog={listings.length > 0}
+              onAdd={async (batch) =>
+                (await requestInputChange(batch)) ?? false
+              }
+              onSelect={(cultivar, example) =>
+                addFlower(cultivar.displayName, cultivar, example)
+              }
+              onAddUnlinked={(name, example) =>
+                addFlower(name, undefined, example)
+              }
+              linkedIds={new Set(linked.map((row) => row.cultivarReferenceId!))}
+            />
           </div>
-        )}
-        <div
-          id="playground-input"
-          ref={inputRef}
-          tabIndex={-1}
-          className="scroll-mt-4 outline-none"
-          hidden={Boolean(reviewSummary) && !inputOpen && !columnReview}
-        >
-          <TempListInput
-            sheetNeedsReview={Boolean(columnReview)}
-            disabled={!ready || !reviewReady || busy || writeBlocked}
-            remaining={remainingCapacity}
-            draft={
-              inputView === "flower" ? { ...draft, input: "single" } : draft
-            }
-            onDraftChange={(change) => {
-              if (change.input) {
-                if (inputView === "flower") setInputOpen(true);
-                updateTempReview((current) => ({ ...current, ...change }));
-              } else {
-                void requestInputChange(change);
+          {reviewSummary ? (
+            <TempListVerify
+              reviewRef={reviewRef}
+              rows={review}
+              issues={reviewIssues}
+              duplicates={duplicates}
+              onRemoveIssue={(id) =>
+                setReviewIssues(reviewIssues.filter((issue) => issue.id !== id))
               }
-            }}
-            checking={adding}
-            reviewing={Boolean(reviewSummary)}
-            hasCatalog={listings.length > 0}
-            onAdd={async (batch) => (await requestInputChange(batch)) ?? false}
-            onSelect={(cultivar, example) =>
-              addFlower(cultivar.displayName, cultivar, example)
-            }
-            onAddUnlinked={(name, example) =>
-              addFlower(name, undefined, example)
-            }
-            linkedIds={new Set(linked.map((row) => row.cultivarReferenceId!))}
-          />
-        </div>
-        {reviewSummary ? (
-          <TempListVerify
-            reviewRef={reviewRef}
-            rows={review}
-            issues={reviewIssues}
-            duplicates={duplicates}
-            onRemoveIssue={(id) =>
-              setReviewIssues(reviewIssues.filter((issue) => issue.id !== id))
-            }
-            onKeepUnlinked={(ids) => {
-              setReview((rows) =>
-                rows.map((row) =>
-                  ids.has(row.listing.id)
-                    ? { ...row, keepUnlinked: true }
-                    : row,
-                ),
-              );
-              if (ids.size > 1) {
-                focusSection(reviewRef);
-                showUndo(`${ids.size} names kept unlinked`, () => {
-                  setReview((rows) =>
-                    rows.map((row) =>
-                      ids.has(row.listing.id) && row.keepUnlinked
-                        ? { ...row, keepUnlinked: false }
-                        : row,
-                    ),
+              onKeepUnlinked={(ids) => {
+                setReview((rows) =>
+                  rows.map((row) =>
+                    ids.has(row.listing.id)
+                      ? { ...row, keepUnlinked: true }
+                      : row,
+                  ),
+                );
+                if (ids.size > 1) {
+                  focusSection(reviewRef);
+                  showUndo(
+                    `${ids.size} names kept unlinked`,
+                    () => {
+                      setReview((rows) =>
+                        rows.map((row) =>
+                          ids.has(row.listing.id) && row.keepUnlinked
+                            ? { ...row, keepUnlinked: false }
+                            : row,
+                        ),
+                      );
+                      return true;
+                    },
+                    unlinkedToastId,
                   );
-                  return true;
-                });
+                }
+              }}
+              onAccept={(id, candidate) =>
+                setReview(
+                  review.map((row) =>
+                    row.listing.id === id
+                      ? {
+                          ...row,
+                          match: candidate,
+                          listing: {
+                            ...row.listing,
+                            name: row.preserveName
+                              ? row.listing.name
+                              : candidate.displayName,
+                            cultivarReferenceId: candidate.cultivarReferenceId,
+                          },
+                        }
+                      : row,
+                  ),
+                )
               }
-            }}
-            onAccept={(id, candidate) =>
-              setReview(
-                review.map((row) =>
-                  row.listing.id === id
-                    ? {
-                        ...row,
-                        match: candidate,
-                        listing: {
-                          ...row.listing,
-                          name: row.preserveName
-                            ? row.listing.name
-                            : candidate.displayName,
-                          cultivarReferenceId: candidate.cultivarReferenceId,
-                        },
-                      }
-                    : row,
-                ),
-              )
-            }
-            onRemove={(id) =>
-              setReview(review.filter(({ listing }) => listing.id !== id))
-            }
-            disabled={busy || writeBlocked || Boolean(columnReview)}
-            remaining={remainingCapacity}
-            onEditName={(id, draftName) =>
-              setReview((rows) =>
-                rows.map((row) =>
-                  row.listing.id === id ? { ...row, draftName } : row,
-                ),
-              )
-            }
-            onEditIssue={(id, draft) =>
-              setReviewIssues((issues) =>
-                issues.map((issue) =>
-                  issue.id === id ? { ...issue, draft } : issue,
-                ),
-              )
-            }
-            onRecheck={recheckName}
-            onCorrectIssue={correctIssue}
-            onAddReady={addReady}
-            onClear={() => void requestInputChange({})}
-          />
-        ) : null}
+              onRemove={(id) =>
+                setReview(review.filter(({ listing }) => listing.id !== id))
+              }
+              disabled={busy || writeBlocked || Boolean(columnReview)}
+              remaining={remainingCapacity}
+              onEditName={(id, draftName) =>
+                setReview((rows) =>
+                  rows.map((row) =>
+                    row.listing.id === id ? { ...row, draftName } : row,
+                  ),
+                )
+              }
+              onEditIssue={(id, draft) =>
+                setReviewIssues((issues) =>
+                  issues.map((issue) =>
+                    issue.id === id ? { ...issue, draft } : issue,
+                  ),
+                )
+              }
+              onRecheck={recheckName}
+              onCorrectIssue={correctIssue}
+              onAddReady={addReady}
+              onClear={() => void requestInputChange({})}
+            />
+          ) : null}
+        </div>
         {listings.length > 0 ? (
           <section
             ref={catalogRef}
             tabIndex={-1}
-            className="flex min-w-0 scroll-mt-4 flex-col gap-3 border-t pt-4 outline-none sm:pt-5"
+            className={cn(
+              "flex min-w-0 flex-col gap-3 outline-none [&_[id]]:scroll-mt-20",
+              !buyerView && "scroll-mt-2 border-t",
+            )}
             aria-label="Your catalog"
           >
             <FirstPlaygroundPrice fresh={storageError ? null : fresh}>
               <TempListPreview
+                buyerView={buyerView}
+                onBuyerViewChange={(next) => {
+                  setBuyerView(next);
+                  toast.dismiss(addedToastId);
+                  focusSection(catalogRef);
+                }}
                 viewer={viewer}
                 showCards={linked.length > 0}
                 rows={rows}
@@ -1017,8 +1046,10 @@ export function TempListClient() {
               variant="destructive"
               disabled={busy || writeBlocked}
               onClick={() => {
-                if (replacement?.original === getTempReviewSnapshot().draft)
+                if (replacement?.original === getTempReviewSnapshot().draft) {
+                  toast.dismiss(unlinkedToastId);
                   void changeInput(replacement.change);
+                }
                 setReplacement(null);
               }}
             >

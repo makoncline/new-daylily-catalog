@@ -2,6 +2,7 @@ import { z } from "zod";
 import { listingFormSchema } from "@/types/schemas/listing";
 import {
   CATALOG_LISTING_HEADERS,
+  normalizeCatalogImportName,
   normalizeCatalogListNames,
   parsePriceValue,
 } from "./temp-list-values";
@@ -10,8 +11,12 @@ import {
   type CultivarNameMatchResult,
   type ParsedSpreadsheet,
 } from "@/lib/catalog-importer";
+import type { OptimizedImageSource } from "@/components/optimized-image";
 import type { CatalogSearchListingRow } from "@/components/public-catalog-search/public-catalog-search-columns";
-import { getCultivarImage } from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
+import {
+  getCandidateAhsDisplayListing,
+  getCultivarImage,
+} from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
 import { CATALOG_IMPORT_MATCH_BATCH_SIZE } from "@/config/catalog-importer";
 import { requestCultivarMatches } from "@/lib/catalog-importer-match-client";
 
@@ -183,6 +188,7 @@ export interface TempInputBatch {
   preserveNames?: boolean;
 }
 export interface TempPreviewRow extends CatalogSearchListingRow {
+  images: OptimizedImageSource[];
   lists: Array<{ id: string; title: string }>;
   listing: TempListing;
   match: CultivarMatchCandidate | null;
@@ -321,7 +327,10 @@ export function toTempPreviewRow(
     title: listing.name,
     description: listing.description,
     price: listing.price,
-    lists: (listing.lists ?? []).map((title) => ({ id: title, title })),
+    lists: normalizeCatalogListNames(listing.lists ?? []).map((title) => ({
+      id: normalizeCatalogImportName(title),
+      title,
+    })),
     images: image ? [image] : [],
     cultivarReference: match
       ? {
@@ -329,17 +338,7 @@ export function toTempPreviewRow(
           normalizedName: match.normalizedName,
         }
       : null,
-    ahsListing: match
-      ? {
-          ...match,
-          bloomSize: match.bloomSizeIn,
-          scapeHeight: match.scapeHeightIn,
-          budcount: match.budCount,
-          bloomHabit: [match.bloomHabit, match.rebloom ? "Reblooms" : null]
-            .filter(Boolean)
-            .join(", "),
-        }
-      : null,
+    ahsListing: match ? getCandidateAhsDisplayListing(match) : null,
   };
 }
 

@@ -3,8 +3,6 @@
 import { useCallback, useMemo, useState, useRef } from "react";
 import {
   Download,
-  Pencil,
-  ChevronDown,
   RotateCcw,
   Printer,
   SlidersHorizontal,
@@ -12,7 +10,9 @@ import {
   Table2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { CatalogListingCard } from "@/components/catalog-listing-card";
+import { PlaygroundListingCard } from "./playground-listing";
+import { PlaygroundBuyerPreview } from "./playground-buyer-preview";
+import { selectPlaygroundListingsForImport } from "../_lib/playground-import";
 import { CatalogListingGrid } from "@/components/catalog-listing-grid";
 import { PublicCatalogSearchAdvancedPanel } from "@/components/public-catalog-search/public-catalog-search-advanced-panel";
 import {
@@ -20,12 +20,10 @@ import {
   buildPublicCatalogSearchListOptions,
 } from "@/components/public-catalog-search/public-catalog-search-registry";
 import type { PublicCatalogSearchMode } from "@/components/public-catalog-search/public-catalog-search-types";
-import type { RowSelectionState } from "@tanstack/react-table";
+import { ListingSelectionToolbar } from "@/components/listing-selection-toolbar";
+import { useListingSelection } from "@/hooks/use-listing-selection";
 import { CatalogListSelect } from "./catalog-list-select";
 import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuGroup,
 } from "@/components/ui/dropdown-menu";
@@ -37,8 +35,9 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
+import styles from "../playground.module.css";
+import { Toggle } from "@/components/ui/toggle";
 import { Button } from "@/components/ui/button";
-import { CatalogInlineField } from "./catalog-inline-field";
 import {
   Empty,
   EmptyDescription,
@@ -46,10 +45,6 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  getCandidateMeta,
-  getCultivarImage,
-} from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
 import { useLocalStorage } from "@/hooks/use-local-storage";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useDataTable } from "@/hooks/use-data-table";
@@ -61,26 +56,26 @@ import {
 import { DataTableLayout } from "@/components/data-table/data-table-layout";
 import {
   getTempListActions,
-  getTempInlineFieldProps,
   getTempListColumns,
   tempListColumnNames,
   tempListVisibleColumns,
 } from "./temp-list-columns";
 import { downloadTempListSpreadsheet } from "../_lib/temp-list-downloads";
-import {
-  getTempMeasurements,
-  type TempListing,
-  type TempPreviewRow,
-} from "../_lib/temp-list";
-import styles from "../playground.module.css";
+import { type TempListing, type TempPreviewRow } from "../_lib/temp-list";
 import {
   PlaygroundImport,
   type usePlaygroundViewer,
 } from "./playground-import";
 import { TempCatalogPrint } from "./temp-catalog-print";
 
+function hasUnresolvedLink({ listing, match }: TempPreviewRow) {
+  return Boolean(listing.cultivarReferenceId && !match);
+}
+
 export function TempListPreview({
   viewer,
+  buyerView,
+  onBuyerViewChange,
   rows,
   showCards,
   busy: catalogBusy,
@@ -96,6 +91,8 @@ export function TempListPreview({
   onAnotherSheet,
 }: {
   viewer: ReturnType<typeof usePlaygroundViewer>;
+  buyerView: boolean;
+  onBuyerViewChange: (next: boolean) => void;
   rows: TempPreviewRow[];
   showCards: boolean;
   busy: boolean;
@@ -112,9 +109,14 @@ export function TempListPreview({
 }) {
   const isMember = viewer.state === "pro";
   const busy = catalogBusy || !!waitingForMatches;
-  const listNames = JSON.stringify(
-    [...new Set(rows.flatMap((row) => row.listing.lists ?? []))].sort(),
+  const listOptions = useMemo(
+    () =>
+      buildPublicCatalogSearchListOptions(undefined, rows).sort((a, b) =>
+        a.label.localeCompare(b.label),
+      ),
+    [rows],
   );
+  const listNames = JSON.stringify(listOptions.map((option) => option.label));
   // Keep cell components mounted when an edit does not change the list options.
   const lists = useMemo<string[]>(
     () => JSON.parse(listNames) as string[],
@@ -143,11 +145,15 @@ export function TempListPreview({
     [fields, onUpdate, onRemove, onEdit, editDisabled],
   );
   const isMobile = useIsMobile();
-  const [selection, setSelection] = useState<RowSelectionState>({});
-  const [showSelected, setShowSelected] = useState(false);
+  const {
+    rowSelection,
+    viewingSelected: showSelected,
+    changeSelection,
+    toggleSelectedView,
+  } = useListingSelection();
   const selected = useMemo(
-    () => rows.filter((row) => selection[row.listing.id]),
-    [rows, selection],
+    () => rows.filter((row) => rowSelection[row.listing.id]),
+    [rows, rowSelection],
   );
   const viewingSelected = showSelected && selected.length > 0;
   const [addingToList, setAddingToList] = useState(false);
@@ -191,9 +197,11 @@ export function TempListPreview({
     config: {
       getRowId: (row) => row.listing.id,
       autoResetPageIndex: true,
-      state: { rowSelection: selection },
-      onRowSelectionChange: setSelection,
+      state: { rowSelection },
+      onRowSelectionChange: (updater) =>
+        changeSelection(updater, table.firstPage),
       manualFiltering: viewingSelected,
+      enableColumnFilters: !viewingSelected,
     },
   });
   const sortedRows = table.getSortedRowModel().rows;
@@ -206,12 +214,8 @@ export function TempListPreview({
     listing.privateNote.trim(),
   );
   const visible = filtered.slice(0, shown);
-  const missingDetails = filtered.some(
-    ({ listing, match }) => listing.cultivarReferenceId && !match,
-  );
-
-  const canEditPrice = !busy || (waitingForMatches && !storageError);
-  const printDisabled = !filtered.length || busy || missingDetails;
+  const printDisabled =
+    !filtered.length || busy || filtered.some(hasUnresolvedLink);
   const printing = previewRows === filtered;
 
   async function downloadSpreadsheet() {
@@ -220,6 +224,7 @@ export function TempListPreview({
       await downloadTempListSpreadsheet(rows);
       toast.success(
         "Spreadsheet downloaded. Use Upload file to reopen it here.",
+        { className: styles.managerNotice },
       );
     } catch (error) {
       toast.error(
@@ -232,10 +237,19 @@ export function TempListPreview({
     }
   }
 
+  const catalog = useMemo(
+    () => selectPlaygroundListingsForImport(rows),
+    [rows],
+  );
+  const unresolved =
+    catalog.skipped > 0 && !loadError
+      ? rows.find(hasUnresolvedLink)
+      : undefined;
   const offer = (
     <PlaygroundImport
       viewer={viewer}
-      rows={rows}
+      selection={catalog}
+      shareOnly={buyerView}
       disabled={busy || !!storageError || !!loadError}
       signInDisabled={catalogBusy || !!storageError}
       hasPriceError={priceErrors > 0}
@@ -243,14 +257,79 @@ export function TempListPreview({
     />
   );
 
+  const toolbar = (
+    <div
+      className={`${styles.toolbar} sticky top-0 z-30 flex flex-wrap items-center justify-between gap-1 py-2 sm:gap-3`}
+    >
+      <div
+        role="group"
+        aria-label="Catalog mode"
+        className="bg-muted inline-flex shrink-0 rounded-xl p-1"
+      >
+        {(["Manage", "Buyer view"] as const).map((label) => {
+          const buyer = label === "Buyer view";
+          return (
+            <Toggle
+              key={label}
+              pressed={buyer === buyerView}
+              className="text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground h-10 rounded-lg px-2 data-[state=on]:shadow-sm max-[360px]:px-1.5 sm:h-9 sm:px-4"
+              disabled={
+                buyer &&
+                !buyerView &&
+                (editDisabled || !catalog.previewRows.length)
+              }
+              onPressedChange={(pressed) => {
+                if (pressed) onBuyerViewChange(buyer);
+              }}
+            >
+              {label}
+            </Toggle>
+          );
+        })}
+      </div>
+      {!isMember && offer}
+      {!busy && catalog.skipped > 0 && (buyerView || !loadError) && (
+        <div role="status" className="text-muted-foreground basis-full text-sm">
+          Buyer view hides {catalog.skipped.toLocaleString()}{" "}
+          {catalog.skipped === 1 ? "listing that needs" : "listings that need"}{" "}
+          review. {loadError && "Retry loading cultivar details in Manage."}
+          {unresolved &&
+            (buyerView ? (
+              "A saved cultivar link is unavailable. Check it in Manage."
+            ) : (
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                disabled={editDisabled}
+                onClick={() => onEdit(unresolved.listing)}
+              >
+                Check cultivar link
+              </Button>
+            ))}
+        </div>
+      )}
+    </div>
+  );
+
+  if (buyerView) {
+    return (
+      <PlaygroundBuyerPreview
+        rows={catalog.previewRows}
+        duplicates={catalog.duplicates}
+        guest={viewer.isOrganicGuest(rows)}
+        toolbar={toolbar}
+        share={offer}
+        error={viewer.error}
+      />
+    );
+  }
+
   const filters = (
     <PublicCatalogSearchAdvancedPanel
       advancedSectionsColumns={3}
       table={table}
-      listOptions={buildPublicCatalogSearchListOptions(
-        lists.map((title) => ({ id: title, title })),
-        rows,
-      )}
+      listOptions={listOptions}
       facetOptions={facetOptions}
       mode={mode}
       onModeChange={setMode}
@@ -266,6 +345,7 @@ export function TempListPreview({
       className="flex min-w-0 flex-col gap-3"
       aria-label="Playground catalog preview"
     >
+      {toolbar}
       <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
         <div>
           <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">
@@ -357,58 +437,33 @@ export function TempListPreview({
           This spreadsheet includes your private notes.
         </p>
       ) : null}
-      {rows.length > 1 && !isMember && offer}
       {selected.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline">
-                Bulk actions ({selected.length})
-                <ChevronDown aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuGroup>
-                <DropdownMenuItem
-                  onSelect={() => {
-                    setTargetList([]);
-                    setAddingToList(true);
-                  }}
-                >
-                  Add to list
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => {
-                    if (!onRemove(selected.map((row) => row.listing.id)))
-                      return;
-                    setSelection({});
-                    setShowSelected(false);
-                  }}
-                >
-                  Remove selected
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button
-            variant="outline"
-            onClick={() => {
-              setShowSelected(!viewingSelected);
-              table.firstPage();
-            }}
-          >
-            {viewingSelected ? "Back to results" : "Show selected"}
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => {
-              setSelection({});
-              setShowSelected(false);
-            }}
-          >
-            Clear selection
-          </Button>
-        </div>
+        <ListingSelectionToolbar
+          table={table}
+          viewingSelected={viewingSelected}
+          onViewSelected={toggleSelectedView}
+        >
+          <DropdownMenuGroup>
+            <DropdownMenuItem
+              className="min-h-11"
+              onSelect={() => {
+                setTargetList([]);
+                setAddingToList(true);
+              }}
+            >
+              Add to list
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className="min-h-11"
+              onSelect={() => {
+                if (onRemove(selected.map((row) => row.listing.id)))
+                  table.resetRowSelection();
+              }}
+            >
+              Remove selected
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        </ListingSelectionToolbar>
       ) : null}
       <Dialog open={addingToList} onOpenChange={setAddingToList}>
         <DialogContent>
@@ -550,81 +605,16 @@ export function TempListPreview({
           </Empty>
         ) : null}
         <TabsContent value="listings" className="mt-4">
-          <CatalogListingGrid
-            desktopColumns={2}
-            className="gap-4 sm:grid-cols-1 md:grid-cols-2 xl:grid-cols-3"
-          >
-            {visible.map(({ listing, match }) => {
-              const image = getCultivarImage(match);
-              const measurements = getTempMeasurements(match);
-              return (
-                <CatalogListingCard.Root
-                  key={listing.id}
-                  className={styles.listing}
-                >
-                  <CatalogListingCard.Action
-                    data-sentry-element="EditCatalogListing"
-                    aria-label={`Edit ${listing.name}`}
-                    disabled={editDisabled}
-                    onClick={() => onEdit(listing)}
-                  />
-                  {image && (
-                    <CatalogListingCard.Media
-                      image={image}
-                      alt={listing.name}
-                    />
-                  )}
-                  <CatalogListingCard.Content
-                    className={
-                      image
-                        ? "min-w-0 gap-1 p-0"
-                        : "col-span-2 min-w-0 gap-1 p-0"
-                    }
-                  >
-                    <CatalogListingCard.Title title={listing.name} />
-                    <p className="text-muted-foreground text-sm">
-                      {match
-                        ? getCandidateMeta(match) || "Linked cultivar"
-                        : listing.cultivarReferenceId
-                          ? "Details unavailable"
-                          : "No cultivar link"}
-                    </p>
-                    {measurements && (
-                      <p className="text-muted-foreground text-sm">
-                        {measurements}
-                      </p>
-                    )}
-                    <CatalogListingCard.Description
-                      lines={2}
-                      text={listing.description}
-                    />
-                  </CatalogListingCard.Content>
-                  <CatalogListingCard.Footer
-                    className={
-                      image
-                        ? "col-start-2 mt-2 gap-2 p-0"
-                        : "col-span-2 mt-2 gap-2 p-0"
-                    }
-                  >
-                    <div className="relative z-20">
-                      <CatalogInlineField
-                        {...getTempInlineFieldProps(listing, "price", onUpdate)}
-                        priceErrorRef={priceErrorRef}
-                        emptyLabel="Add price"
-                        disabled={!canEditPrice}
-                        className="bg-muted rounded-lg text-center font-medium"
-                      />
-                    </div>
-                    <span className="text-primary flex items-center gap-1.5 text-sm font-medium">
-                      <Pencil className="size-3" aria-hidden="true" />
-                      <span>
-                        Edit<span className="max-sm:sr-only"> listing</span>
-                      </span>
-                    </span>
-                  </CatalogListingCard.Footer>
-                </CatalogListingCard.Root>
-              );
-            })}
+          <CatalogListingGrid>
+            {visible.map((row, index) => (
+              <PlaygroundListingCard
+                key={row.listing.id}
+                row={row}
+                priority={index < 3}
+                disabled={editDisabled}
+                onOpen={() => onEdit(row.listing)}
+              />
+            ))}
           </CatalogListingGrid>
         </TabsContent>
         {filtered.length > 0 ? (
@@ -649,7 +639,7 @@ export function TempListPreview({
           Show more ({filtered.length - visible.length} remaining)
         </Button>
       ) : null}
-      {(rows.length === 1 || isMember) && offer}
+      {isMember && offer}
     </section>
   );
 }

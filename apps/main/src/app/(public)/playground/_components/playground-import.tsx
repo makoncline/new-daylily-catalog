@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { PlaygroundShareDialog } from "./playground-share-dialog";
@@ -20,10 +20,9 @@ import {
   PLAYGROUND_VIEWER_QUERY_KEY,
   PLAYGROUND_VIEWER_TIMEOUT_MS,
   preparePlaygroundHandoff,
-  selectPlaygroundListingsForImport,
+  type selectPlaygroundListingsForImport,
   type PlaygroundHandoffIntent,
 } from "../_lib/playground-import";
-import { PlaygroundBuyerPreview } from "./playground-buyer-preview";
 import type { TempPreviewRow } from "../_lib/temp-list";
 
 export function usePlaygroundViewer(enabled = true) {
@@ -141,14 +140,16 @@ export function usePlaygroundViewer(enabled = true) {
 
 export function PlaygroundImport({
   viewer,
-  rows,
+  selection,
+  shareOnly = false,
   disabled,
   signInDisabled = disabled,
   hasPriceError = false,
   review,
 }: {
   viewer: ReturnType<typeof usePlaygroundViewer>;
-  rows: TempPreviewRow[];
+  selection: ReturnType<typeof selectPlaygroundListingsForImport>;
+  shareOnly?: boolean;
   disabled: boolean;
   signInDisabled?: boolean;
   hasPriceError?: boolean;
@@ -160,10 +161,6 @@ export function PlaygroundImport({
   };
 }) {
   const { signIn, continuing, error } = viewer;
-  const selection = useMemo(
-    () => selectPlaygroundListingsForImport(rows),
-    [rows],
-  );
   const count = selection.valid.length;
   const priced = selection.previewRows.filter(
     ({ listing }) => listing.price !== null,
@@ -176,7 +173,7 @@ export function PlaygroundImport({
   const showSignIn = viewerState === "anonymous";
 
   const price = useContext(FirstPrice);
-  const guest = viewer.isOrganicGuest(rows);
+  const guest = viewer.isOrganicGuest(selection.rows);
   useEffect(() => {
     if (
       guest &&
@@ -223,6 +220,8 @@ export function PlaygroundImport({
     </>
   );
 
+  if (shareOnly && (!viewerState || isPro)) return null;
+
   if (!viewerState) {
     return (
       <div className="text-muted-foreground text-sm">
@@ -258,9 +257,6 @@ export function PlaygroundImport({
         className="text-muted-foreground flex flex-wrap items-center gap-2 text-sm"
       >
         {alerts}
-        {selection.skipped > 0 && !disabled && (
-          <p>Check your cultivar links before you review this list.</p>
-        )}
         <Button
           type="button"
           variant="link"
@@ -287,20 +283,12 @@ export function PlaygroundImport({
       }
     />
   );
+  if (shareOnly) return share;
   return (
     <section
       aria-label="Save to your account"
-      className="text-muted-foreground sticky top-0 z-10 flex min-w-0 flex-wrap items-center gap-2 bg-[#f6f8f3] py-1 text-sm"
+      className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-1 text-sm sm:gap-2"
     >
-      {!cannotContinue && (
-        <PlaygroundBuyerPreview
-          rows={selection.previewRows}
-          duplicates={selection.duplicates}
-          priced={priced}
-          guest={guest}
-          share={share}
-        />
-      )}
       {share}
       {showSignIn && (
         <Button
@@ -314,13 +302,6 @@ export function PlaygroundImport({
         </Button>
       )}
       {continuing && <Spinner aria-label="Opening your catalog" />}
-      {!disabled && selection.skipped > 0 && (
-        <p>
-          {selection.skipped.toLocaleString()}{" "}
-          {selection.skipped === 1 ? "listing needs" : "listings need"} a check
-          before you publish.
-        </p>
-      )}
       {alerts}
     </section>
   );

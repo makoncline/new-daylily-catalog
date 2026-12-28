@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
 import { expect, test } from "./fixtures";
+import { manageCard } from "./playground-catalog";
 import {
   installPlaygroundSearchFixture,
   uploadPlaygroundCsv,
@@ -153,11 +154,12 @@ test.describe("catalog creation from other public pages", () => {
     await add.tap();
     await expect(page).toHaveURL("/playground");
     const setPrice = async (name: string, price: string) => {
-      const label = { name: "Price for " + name, exact: true };
-      await catalog.getByRole("button", label).tap();
-      const field = catalog.getByRole("spinbutton", label);
-      await field.fill(price);
-      await field.press("Enter");
+      await catalog
+        .getByRole("button", { name: "Edit " + name, exact: true })
+        .tap();
+      const editor = page.getByRole("region", { name: "Edit listing" });
+      await editor.getByLabel("Price", { exact: true }).fill(price);
+      await editor.getByRole("button", { name: "Save Changes" }).tap();
     };
     await setPrice("Integration Bloom", "16");
     await page.getByLabel("Search cultivars").fill("My seedling");
@@ -165,15 +167,18 @@ test.describe("catalog creation from other public pages", () => {
       .getByRole("button", { name: "Add without a cultivar link", exact: true })
       .tap();
     await setPrice("My seedling", "9");
-    await page.getByRole("button", { name: "Preview as buyer" }).tap();
-    const dialog = page.getByRole("dialog", { name: "Buyer preview" });
+    await page.getByRole("button", { name: "Buyer view" }).tap();
+    const buyer = page.getByRole("region", { name: "Buyer preview" });
     for (const name of ["Integration Bloom", "My seedling"])
-      await dialog
+      await buyer
         .getByRole("button", { name: "Add " + name + " to cart" })
         .tap();
-    await dialog.getByRole("button", { name: "View request (2)" }).tap();
+    await page.getByRole("button", { name: "View request (2)" }).tap();
+    const dialog = page.getByRole("dialog", { name: "Buyer request" });
     await expect(dialog.getByText("$25.00", { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "Close" }).tap();
+    await page.getByRole("button", { name: "Manage", exact: true }).tap();
+    await expect(catalog).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(path);
     await grow.tap();
@@ -182,19 +187,13 @@ test.describe("catalog creation from other public pages", () => {
         name: "Integration Bloom already in catalog",
       }),
     ).toHaveAttribute("aria-disabled", "true");
-    await expect(
-      catalog.getByRole("button", { name: "Price for Integration Bloom" }),
-    ).toContainText("$16.00");
-    await expect(
-      catalog.getByRole("button", { name: "Price for My seedling" }),
-    ).toContainText("$9.00");
+    await expect(manageCard(page, "Integration Bloom")).toContainText("$16.00");
+    await expect(manageCard(page, "My seedling")).toContainText("$9.00");
     await page.getByRole("button", { name: "Clear search" }).tap();
     await expect(page).toHaveURL("/playground");
     await page.reload();
     await expect(page.getByLabel("Search cultivars")).toHaveValue("");
-    await expect(
-      catalog.getByRole("button", { name: "Price for Integration Bloom" }),
-    ).toContainText("$16.00");
+    await expect(manageCard(page, "Integration Bloom")).toContainText("$16.00");
   });
 
   test("a flower link opens Search over a saved paste and releases it when the grower switches tabs", async ({

@@ -18,6 +18,7 @@ import {
   CommandEmpty,
 } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
+import { normalizeCatalogImportName as listKey } from "../_lib/temp-list-values";
 
 export interface CatalogListSelectProps {
   options: string[];
@@ -30,9 +31,6 @@ export interface CatalogListSelectProps {
   disabled?: boolean;
   className?: string;
 }
-
-const listKey = (value: string) =>
-  value.trim().replace(/\s+/g, " ").toLowerCase();
 
 export function CatalogListSelect({
   options,

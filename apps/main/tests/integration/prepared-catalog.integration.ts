@@ -9,6 +9,7 @@ import type { Page } from "@playwright/test";
 import readExcelFile from "read-excel-file/node";
 import { importerUser } from "./importer-user";
 import { expect, test as base } from "./fixtures";
+import { manageCard, setPlaygroundPrice } from "./playground-catalog";
 import {
   checkPlaygroundCsv,
   installPlaygroundSearchFixture,
@@ -331,12 +332,8 @@ test("Get my catalog link keeps edits in this browser and leaves the prepared li
 }) => {
   await page.goto(preview.link);
   await expectPlayground(page, 3);
-  const price = { name: "Price for " + flower };
-  await page.getByRole("button", price).click();
-  const input = page.getByRole("spinbutton", price);
-  await input.fill("21");
-  await input.press("Enter");
-  await expect(page.getByRole("button", price)).toHaveText("$21.00");
+  await setPlaygroundPrice(page, flower, "21");
+  await expect(manageCard(page, flower)).toContainText("$21.00");
   await playgroundOffer(page)
     .getByRole("button", { name: "Get my catalog link" })
     .click();
@@ -355,11 +352,11 @@ test("Get my catalog link keeps edits in this browser and leaves the prepared li
       ]);
     await visitor.goto(page.url());
     await expect(visitor.getByLabel("Search cultivars")).toBeVisible();
-    await expect(visitor.getByRole("button", price)).toHaveCount(0);
+    await expect(manageCard(visitor, flower)).toHaveCount(0);
     expect(await savedListings(visitor)).toEqual([]);
     await visitor.goto(preview.link);
     await expectPlayground(visitor, 3);
-    await expect(visitor.getByRole("button", price)).toHaveText("$17.50");
+    await expect(manageCard(visitor, flower)).toContainText("$17.50");
   } finally {
     await visitor.close();
   }

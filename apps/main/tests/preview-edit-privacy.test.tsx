@@ -48,6 +48,11 @@ it("protects the shared Playground, editor and cultivar picker without blocking 
     name: "Edit Test Bloom",
   });
   expectPrivateSelectors(tableEdit.closest("tr")!, "Test Bloom", previewId);
+  const priceLabel = { name: "Price for Test Bloom" };
+  fireEvent.click(screen.getByRole("button", priceLabel));
+  const price = screen.getByRole("spinbutton", priceLabel);
+  expectPrivateSelectors(price, "Test Bloom", previewId);
+  fireEvent.keyDown(price, { key: "Escape" });
   fireEvent.mouseDown(await screen.findByRole("tab", { name: "Cards" }), {
     button: 0,
     ctrlKey: false,
@@ -59,13 +64,10 @@ it("protects the shared Playground, editor and cultivar picker without blocking 
     "Test Bloom",
     previewId,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Price for Test Bloom" }));
-  const price = screen.getByRole("spinbutton", {
-    name: "Price for Test Bloom",
-  });
-  expectPrivateSelectors(price, "Test Bloom", previewId);
-  fireEvent.keyDown(price, { key: "Escape" });
+  expect(screen.queryByRole("button", priceLabel)).toBeNull();
+  expect(screen.getByText("$12.00")).toBeVisible();
   fireEvent.click(card);
+  expect(screen.getByRole("spinbutton", { name: "Price" })).toHaveValue(12);
   const picker = screen.getByRole("button", {
     name: /select daylily database listing/i,
   });

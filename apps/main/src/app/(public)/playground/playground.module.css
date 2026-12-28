@@ -1,5 +1,6 @@
 /* Keep the garden colors local to the public workspace. */
 .workspace,
+.toolbar,
 .dialog {
   --primary: #234b35;
   --primary-foreground: #fff;
@@ -16,30 +17,20 @@
   --ring: #386448;
 }
 
+.toolbar {
+  background: #f6f8f3;
+}
+
+body:has(.buyerView) .managerNotice {
+  visibility: hidden;
+}
+
 .workspace {
-  width: 100%;
   padding-bottom: calc(2rem + env(safe-area-inset-bottom));
 }
 
 :is(.workspace, .dialog) :where(button:not(:disabled), summary) {
   cursor: pointer;
-}
-
-.workspace .listing {
-  min-width: 0;
-  box-shadow: none;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: calc(3 * var(--spacing));
-  padding: calc(3 * var(--spacing));
-}
-
-.listing > [data-slot="catalog-listing-card-media"] {
-  grid-row: span 2;
-  width: clamp(4.5rem, 24vw, 7.5rem);
-  align-self: start;
-  overflow: hidden;
-  border-radius: var(--radius);
 }
 
 .workspace .reviewTable {

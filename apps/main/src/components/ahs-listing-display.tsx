@@ -7,6 +7,7 @@ import { Separator } from "@/components/ui/separator";
 import { H3, Muted } from "@/components/typography";
 import { ImagePopover } from "@/components/image-popover";
 import type { OptimizedImageSource } from "@/components/optimized-image";
+import { formatHybridizerAndYear } from "@/lib/utils";
 import type { AhsDisplayListing } from "@/lib/utils/ahs-display";
 
 export interface AhsListingDisplayField {
@@ -29,6 +30,7 @@ export function AhsListingDisplay({
   cultivarHref,
   cultivarReferenceImage,
 }: AhsListingDisplayProps) {
+  const metadata = formatHybridizerAndYear(ahsListing);
   const images: OptimizedImageSource[] = cultivarReferenceImage
     ? [cultivarReferenceImage]
     : ahsListing.ahsImageUrl
@@ -61,9 +63,7 @@ export function AhsListingDisplay({
         {images.length > 0 && <ImagePopover images={images} size="sm" />}
         <div className="flex flex-col">
           <div className="flex items-center gap-2">
-            <H3 className="text-[clamp(12px,5vw,24px)]">
-              {ahsListing.name}
-            </H3>
+            <H3 className="text-[clamp(12px,5vw,24px)]">{ahsListing.name}</H3>
             {cultivarHref && (
               <Link
                 href={cultivarHref}
@@ -76,9 +76,7 @@ export function AhsListingDisplay({
               </Link>
             )}
           </div>
-          <Muted>
-            ({ahsListing.hybridizer}, {ahsListing.year})
-          </Muted>
+          {metadata && <Muted>({metadata})</Muted>}
         </div>
       </div>
 

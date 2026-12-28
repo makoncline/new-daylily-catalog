@@ -123,6 +123,15 @@ export function formatAhsListingSummary(
   return formatAhsSummary(ahs, true);
 }
 
+export function getListingCardDescription(
+  description: string | null | undefined,
+  cultivar: AhsDisplayListing | null,
+) {
+  const text = description?.trim();
+  if (text) return text;
+  return formatAhsListingSummaryForCard(cultivar);
+}
+
 export function formatAhsListingSummaryForCard(
   ahs: Partial<AhsListing> | AhsDisplayListing | null,
 ): string | null {
@@ -137,12 +146,8 @@ function formatAhsSummary(
 
   const parts: string[] = [];
 
-  if (includeIdentity) {
-    const identity = getAhsIdentityLine(ahs);
-    if (identity) {
-      parts.push(identity);
-    }
-  }
+  const lead = includeIdentity ? getAhsIdentityLine(ahs) : ahs.color;
+  if (lead) parts.push(lead);
 
   pushJoined(parts, [
     ahs.scapeHeight ? `height ${ahs.scapeHeight}` : null,
@@ -161,7 +166,7 @@ function formatAhsSummary(
     ahs.branches ? `${ahs.branches} branches` : null,
   ]);
 
-  pushJoined(parts, [ahs.color, ahs.form]);
+  pushJoined(parts, [includeIdentity ? ahs.color : null, ahs.form]);
 
   if (ahs.parentage) {
     parts.push(`(${ahs.parentage})`);
@@ -171,12 +176,20 @@ function formatAhsSummary(
   return summary || null;
 }
 
-function getAhsIdentityLine(ahs: Partial<AhsListing>) {
-  if (!ahs.name && !ahs.hybridizer && !ahs.year) {
-    return null;
-  }
+export function formatHybridizerAndYear(
+  cultivar: {
+    hybridizer?: string | null;
+    year?: string | number | null;
+  } | null,
+) {
+  const name = cultivar?.hybridizer?.trim();
+  return [name?.toLowerCase() === "unknown" ? null : name, cultivar?.year]
+    .filter(Boolean)
+    .join(", ");
+}
 
-  const details = [ahs.hybridizer, ahs.year].filter(Boolean).join(", ");
+function getAhsIdentityLine(ahs: Partial<AhsListing>) {
+  const details = formatHybridizerAndYear(ahs);
 
   if (ahs.name && details) {
     return `${ahs.name} (${details})`;

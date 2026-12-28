@@ -36,7 +36,6 @@ interface PublicCultivarReferenceRecord {
     | (V2AhsCultivarDisplaySource & {
         primary_hybridizer_id?: string | null;
         flower_show?: string | null;
-        rebloom?: number | null;
         awards_json?: string | null;
       })
     | null;
@@ -82,7 +81,6 @@ export async function findCultivarReferenceByNormalizedName(
           ...v2AhsCultivarDisplaySelect,
           primary_hybridizer_id: true,
           flower_show: true,
-          rebloom: true,
           awards_json: true,
         },
       },

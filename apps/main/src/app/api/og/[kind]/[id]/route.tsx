@@ -9,6 +9,8 @@ import { PublicSocialCard } from "@/components/public-social-card";
 import { CultivarSocialCard } from "@/components/cultivar-social-card";
 import { reportError } from "@/lib/error-utils";
 import {
+  CULTIVAR_NOTE_TOP_HEADER,
+  CULTIVAR_SHEET_SIZE,
   isSocialCardKind,
   SOCIAL_CARD_SIZE,
   type SocialCardKind,
@@ -62,9 +64,20 @@ async function renderSocialCard(
   element: ReactElement,
   headers: HeadersInit,
   fonts: Font[],
+  sheet = false,
 ) {
+  const responseHeaders = new Headers(headers);
   const svg = await satori(element, {
-    ...SOCIAL_CARD_SIZE,
+    ...(sheet ? CULTIVAR_SHEET_SIZE : SOCIAL_CARD_SIZE),
+    onNodeDetected({ props, top, height }) {
+      if (props["data-cultivar-details"]) {
+        // The browser can fill the space below the last field without sending the grower's text.
+        responseHeaders.set(
+          CULTIVAR_NOTE_TOP_HEADER,
+          String(Math.ceil(top + height) + 24),
+        );
+      }
+    },
     fonts,
     loadAdditionalAsset: loadSocialCardAsset,
   });
@@ -74,7 +87,6 @@ async function renderSocialCard(
   })
     .png()
     .toBuffer();
-  const responseHeaders = new Headers(headers);
   responseHeaders.set("Content-Type", "image/png");
   return new Response(new Uint8Array(png), {
     headers: responseHeaders,
@@ -174,10 +186,8 @@ async function generateSocialCard(
         cultivar.imageUrls,
         request.url,
       );
-      const variant =
-        new URL(request.url).searchParams.get("variant") === "print"
-          ? "print"
-          : "share";
+      const { searchParams } = new URL(request.url);
+      const sheet = searchParams.get("layout") === "sheet";
 
       return await renderSocialCard(
         <CultivarSocialCard
@@ -185,12 +195,14 @@ async function generateSocialCard(
           ahsListing={cultivar.ahsListing}
           extraDetails={cultivar.extraDetails}
           imageUrl={imageUrl}
-          variant={variant}
+          variant={searchParams.get("variant") === "print" ? "print" : "share"}
+          sheet={sheet}
         />,
         getPublicCloudflareCacheHeaders({
           "Cache-Control": "public, max-age=300",
         }),
         await getFonts(),
+        sheet,
       );
     }
 

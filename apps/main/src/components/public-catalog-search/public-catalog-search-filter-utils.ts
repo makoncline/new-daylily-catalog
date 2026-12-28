@@ -1,5 +1,6 @@
 "use client";
 
+import { splitTraitValue } from "@/lib/utils/ahs-display";
 import { normalizeSearchText } from "@/lib/search-normalization";
 
 export interface NumericRange {
@@ -193,8 +194,12 @@ function matchesSplitValue(
   return normalizedValues.includes(normalizeSearchText(rawFilter));
 }
 
-export function matchesExactValue(value: unknown, rawFilter: unknown) {
-  return matchesSplitValue(value, rawFilter, splitFacetValue);
+export function matchesExactValue(
+  value: unknown,
+  rawFilter: unknown,
+  splitValue = splitTraitValue,
+) {
+  return matchesSplitValue(value, rawFilter, splitValue);
 }
 
 export function matchesFormFacetValue(value: unknown, rawFilter: unknown) {

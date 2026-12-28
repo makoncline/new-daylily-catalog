@@ -1,35 +1,24 @@
 "use client";
 
 import { type ColumnDef, type FilterFn } from "@tanstack/react-table";
+import { getListingCardDescription } from "@/lib/utils";
+import type { AhsDisplayListing } from "@/lib/utils/ahs-display";
 import { fuzzyFilter } from "@/lib/table-utils";
 import {
   matchesExactValue,
   matchesFormFacetValue,
   matchesNumericRange,
   matchesTextContains,
+  splitFacetValue,
 } from "./public-catalog-search-filter-utils";
-import { type PublicCatalogListing } from "./public-catalog-search-types";
 
 export interface CatalogSearchListingRow {
-  ahsListing: {
-    awardNames?: string | null;
-    bloomHabit?: string | null;
-    bloomSeason?: string | null;
-    bloomSize?: number | string | null;
-    branches?: number | string | null;
-    budcount?: number | string | null;
-    color?: string | null;
-    foliageType?: string | null;
-    flowerShow?: string | null;
-    form?: string | null;
-    fragrance?: string | null;
-    hybridizer?: string | null;
-    parentage?: string | null;
-    ploidy?: string | null;
-    scapeHeight?: number | string | null;
-    sculptedTypes?: string | null;
-    year?: number | string | null;
-  } | null;
+  ahsListing:
+    | (AhsDisplayListing & {
+        awardNames?: string | null;
+        flowerShow?: string | null;
+      })
+    | null;
   cultivarReference: {
     ahsListing?: { name?: string | null } | null;
     normalizedName?: string | null;
@@ -48,11 +37,15 @@ export function createPublicCatalogSearchColumns<
     matchesTextContains(row.getValue(id), value);
 
   const exactMatchFilter: FilterFn<TListing> = (row, id, value) =>
-    matchesExactValue(row.getValue(id), value);
+    matchesExactValue(
+      row.getValue(id),
+      value,
+      id === "award" ? splitFacetValue : undefined,
+    );
 
   const textOrExactFacetFilter: FilterFn<TListing> = (row, id, value) =>
     Array.isArray(value)
-      ? matchesExactValue(row.getValue(id), value)
+      ? matchesExactValue(row.getValue(id), value, splitFacetValue)
       : matchesTextContains(row.getValue(id), value);
 
   const formFacetFilter: FilterFn<TListing> = (row, id, value) =>
@@ -112,7 +105,8 @@ export function createPublicCatalogSearchColumns<
     },
     {
       id: "description",
-      accessorKey: "description",
+      accessorFn: (row) =>
+        getListingCardDescription(row.description, row.ahsListing),
       filterFn: textContainsFilter,
       enableSorting: false,
       enableHiding: true,
@@ -241,7 +235,7 @@ export function createPublicCatalogSearchColumns<
     },
     {
       id: "sculptedType",
-      accessorFn: (row) => row.ahsListing?.sculptedTypes ?? null,
+      accessorFn: (row) => row.ahsListing?.sculpting ?? null,
       filterFn: exactMatchFilter,
       enableSorting: false,
       enableHiding: true,
@@ -283,6 +277,3 @@ export function createPublicCatalogSearchColumns<
     },
   ] satisfies ColumnDef<TListing>[];
 }
-
-export const publicCatalogSearchColumns =
-  createPublicCatalogSearchColumns<PublicCatalogListing>();

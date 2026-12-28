@@ -4,7 +4,7 @@ import { createContext, useMemo, useState, type ReactNode } from "react";
 
 type PriceObservation = {
   seenId: string | null;
-  watch: (button: HTMLButtonElement, id: string) => void | (() => void);
+  watch: (element: HTMLElement, id: string) => void | (() => void);
 };
 
 export const FirstPrice = createContext<PriceObservation | null>(null);
@@ -22,7 +22,7 @@ export function FirstPlaygroundPrice({
   const observation = useMemo<PriceObservation>(() => {
     const targets = new Map<Element, string>();
     let observer: IntersectionObserver | undefined;
-    function watch(button: HTMLButtonElement, id: string) {
+    function watch(element: HTMLElement, id: string) {
       if (
         seen ||
         !fresh?.has(id) ||
@@ -49,11 +49,11 @@ export function FirstPlaygroundPrice({
         },
         { threshold: 0.5 },
       );
-      targets.set(button, id);
-      observer.observe(button);
+      targets.set(element, id);
+      observer.observe(element);
       return () => {
-        targets.delete(button);
-        observer?.unobserve(button);
+        targets.delete(element);
+        observer?.unobserve(element);
       };
     }
     return { seenId: seen, watch };

@@ -1,6 +1,6 @@
 "use client";
 
-import { type ComponentProps, type ReactNode } from "react";
+import { type ComponentProps, type ReactNode, type Ref } from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -93,11 +93,17 @@ function Media({
   );
 }
 
-function Price({ price }: { price: number | null }) {
+function Price({
+  price,
+  ref,
+}: {
+  price: number | null;
+  ref?: Ref<HTMLDivElement>;
+}) {
   if (price === null) return null;
 
   return (
-    <div className="absolute top-2 right-2">
+    <div ref={ref} className="absolute top-2 right-2">
       <Badge variant="secondary">{formatPrice(price)}</Badge>
     </div>
   );

@@ -18,7 +18,6 @@ import {
   type CatalogSearchListingRow,
   createPublicCatalogSearchColumns,
 } from "@/components/public-catalog-search/public-catalog-search-columns";
-import { splitFacetValue } from "@/components/public-catalog-search/public-catalog-search-filter-utils";
 import { buildPublicCatalogSearchFacetOptions } from "@/components/public-catalog-search/public-catalog-search-registry";
 import type {
   PublicCatalogSearchFacetOption,
@@ -47,10 +46,7 @@ import {
   getCultivarTraitSummary,
 } from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
 import type { CatalogImporterWorkbenchController } from "@/app/(public)/catalog-importer/_hooks/use-catalog-importer-workbench";
-import type {
-  CatalogImportRow,
-  CultivarMatchCandidate,
-} from "@/lib/catalog-importer";
+import type { CatalogImportRow } from "@/lib/catalog-importer";
 import { defaultTableConfig } from "@/lib/table-config";
 import { cn, formatPrice } from "@/lib/utils";
 import { toCultivarRouteSegment } from "@/lib/utils/cultivar-utils";
@@ -159,17 +155,6 @@ function CatalogImporterListingCard({
   );
 }
 
-function getCatalogPreviewBloomHabit(match: CultivarMatchCandidate) {
-  const values = splitFacetValue(match.bloomHabit);
-  if (
-    match.rebloom === true &&
-    !values.some((value) => value.toLowerCase() === "reblooms")
-  ) {
-    values.push("Reblooms");
-  }
-  return values.join("|") || null;
-}
-
 export function CatalogImporterCatalogPreview({
   columnFilters,
   controller,
@@ -210,25 +195,7 @@ export function CatalogImporterCatalogPreview({
         const image = getCatalogPreviewImage(row);
 
         return {
-          ahsListing: {
-            awardNames: match.awardNames ?? null,
-            bloomHabit: getCatalogPreviewBloomHabit(match),
-            bloomSeason: match.bloomSeason,
-            bloomSize: match.bloomSizeIn,
-            branches: match.branches ?? null,
-            budcount: match.budCount ?? null,
-            color: match.color,
-            foliageType: match.foliageType ?? null,
-            flowerShow: match.flowerShow ?? null,
-            form: match.form,
-            fragrance: match.fragrance ?? null,
-            hybridizer: match.hybridizer,
-            parentage: match.parentage ?? null,
-            ploidy: match.ploidy,
-            scapeHeight: match.scapeHeightIn,
-            sculptedTypes: match.sculptedTypes ?? null,
-            year: match.year,
-          },
+          ahsListing: getCandidateAhsDisplayListing(match),
           cultivarReference: {
             ahsListing: { name: match.displayName },
             normalizedName: match.normalizedName,

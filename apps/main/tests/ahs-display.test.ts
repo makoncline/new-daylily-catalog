@@ -48,6 +48,7 @@ function createV2AhsCultivar(
     bloom_season_names: "Late",
     fragrance_names: "Heavy",
     bloom_habit_names: "Extended",
+    rebloom: null,
     foliage_names: "Evergreen",
     ploidy_names: "Diploid",
     scape_height_in: 36,
@@ -65,6 +66,24 @@ function createV2AhsCultivar(
 }
 
 describe("getDisplayAhsListing", () => {
+  it.each([
+    ["Extended|Diurnal", 1, "Extended, Diurnal, Reblooms"],
+    ["Extended|Reblooms", 1, "Extended, Reblooms"],
+    [null, 1, "Reblooms"],
+    [null, 0, null],
+  ] as const)(
+    "displays %s with rebloom flag %s",
+    (names, rebloom, expected) => {
+      const listing = getDisplayAhsListing({
+        v2AhsCultivar: createV2AhsCultivar({
+          bloom_habit_names: names,
+          rebloom,
+        }),
+      });
+      expect(listing?.bloomHabit).toBe(expected);
+    },
+  );
+
   it("maps V2 cultivar display data", () => {
     const displayAhsListing = getDisplayAhsListing({
       cultivarReference: {

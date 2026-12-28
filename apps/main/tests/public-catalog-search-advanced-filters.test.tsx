@@ -296,6 +296,36 @@ describe("public catalog search advanced filters", () => {
       />,
     );
 
+  it("searches the cultivar summary only for cards without a grower description", async () => {
+    const items = listings.map((row) =>
+      row.title === "Alpha Rose" ? { ...row, description: null } : row,
+    );
+    const catalog = () => (
+      <PublicCatalogSearchContent
+        lists={lists}
+        listings={items}
+        isLoading={false}
+        totalListingsCount={items.length}
+      />
+    );
+    const { rerender } = render(catalog());
+    fireEvent.click(screen.getByTestId("search-mode-switch"));
+    await waitFor(() =>
+      expect(navigationState.getParams().get("mode")).toBe("advanced"),
+    );
+    rerender(catalog());
+    const filter = screen.getByTestId("advanced-filter-description");
+    fireEvent.change(filter, { target: { value: "Rose pink" } });
+    await waitFor(() =>
+      expect(screen.queryByText("Beta Gold")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("Alpha Rose")).toBeVisible();
+    fireEvent.change(filter, { target: { value: "Early" } });
+    await waitFor(() => expect(screen.getByTestId("no-results")).toBeVisible());
+    fireEvent.change(filter, { target: { value: "Beta Gold description" } });
+    expect(await screen.findByText("Beta Gold")).toBeVisible();
+  });
+
   it("switches to advanced mode and applies live facet/text/range filters", async () => {
     const { rerender } = renderCatalog();
 

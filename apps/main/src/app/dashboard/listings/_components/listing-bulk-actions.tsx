@@ -3,7 +3,10 @@
 import { useState } from "react";
 import { type Table } from "@tanstack/react-table";
 import { toast } from "sonner";
-import { ChevronDown } from "lucide-react";
+import {
+  getHiddenSelectionCount,
+  ListingSelectionToolbar,
+} from "@/components/listing-selection-toolbar";
 import { useDashboardDb } from "@/app/dashboard/_components/dashboard-db-provider";
 import {
   AlertDialog,
@@ -15,14 +18,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -66,9 +65,6 @@ export function ListingBulkActions({
   const { setListingVisibility, deleteListing, addListingToList } =
     useDashboardDb();
   const selected = table.getSelectedRowModel().rows;
-  const matches = table.getFilteredRowModel().rows;
-  const hiddenCount =
-    selected.length - table.getFilteredSelectedRowModel().rows.length;
   const [request, setRequest] = useState<{
     action: Action;
     rows: ListingData[];
@@ -140,7 +136,7 @@ export function ListingBulkActions({
       rows: selected
         .map((row) => row.original)
         .sort((a, b) => a.title.localeCompare(b.title)),
-      hiddenCount,
+      hiddenCount: getHiddenSelectionCount(table),
     });
     setCompleted(0);
     setListId("");
@@ -152,91 +148,40 @@ export function ListingBulkActions({
     return null;
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-        {!viewingSelected &&
-          table.getPageCount() > 1 &&
-          !table.getIsAllRowsSelected() && (
-            <Button
-              size="sm"
-              variant="link"
-              disabled={isPending}
-              onClick={() =>
-                table.setRowSelection(
-                  Object.fromEntries(matches.map(({ id }) => [id, true])),
-                )
-              }
+    <>
+      <ListingSelectionToolbar
+        table={table}
+        viewingSelected={viewingSelected}
+        onViewSelected={onViewSelected}
+        pending={
+          isPending
+            ? request?.action === "Hide" || request?.action === "Publish"
+              ? "Saving visibility…"
+              : `${completed} of ${request?.rows.length} changes confirmed…`
+            : undefined
+        }
+      >
+        <DropdownMenuGroup>
+          {(["Add to list", "Hide", "Publish"] as const).map((action) => (
+            <DropdownMenuItem
+              key={action}
+              className="min-h-11"
+              onSelect={() => confirm(action)}
             >
-              Select all {matches.length.toLocaleString()} matching listings
-            </Button>
-          )}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-11 sm:h-9"
-              disabled={isPending || !selected.length}
-            >
-              Bulk actions ({selected.length.toLocaleString()})
-              <ChevronDown data-icon="inline-end" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="min-w-48">
-            <DropdownMenuGroup>
-              {(["Add to list", "Hide", "Publish"] as const).map((action) => (
-                <DropdownMenuItem
-                  key={action}
-                  className="min-h-11"
-                  onSelect={() => confirm(action)}
-                >
-                  {action}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuItem
-                className="min-h-11"
-                onSelect={() => confirm("Delete")}
-              >
-                Delete
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-11 sm:h-9"
-            disabled={isPending}
-            onClick={onViewSelected}
+              {action}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem
+            className="min-h-11"
+            onSelect={() => confirm("Delete")}
           >
-            {viewingSelected ? "Back to results" : "View selected"}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-11 sm:h-9"
-            disabled={isPending}
-            onClick={() => table.resetRowSelection()}
-          >
-            Clear selection
-          </Button>
-        </div>
-      </div>
-      {isPending ? (
-        <span role="status">
-          {request?.action === "Hide" || request?.action === "Publish"
-            ? "Saving visibility…"
-            : `${completed} of ${request?.rows.length} changes confirmed…`}
-        </span>
-      ) : hiddenCount > 0 ? (
-        <p className="text-muted-foreground text-sm">
-          Hidden by your filters: {hiddenCount.toLocaleString()} selected.
-        </p>
-      ) : null}
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </ListingSelectionToolbar>
       {request && (
         <AlertDialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
           <AlertDialogContent className="flex max-h-9/10 w-11/12 flex-col overflow-y-auto max-sm:top-4 max-sm:translate-y-0">
@@ -336,6 +281,6 @@ export function ListingBulkActions({
           </AlertDialogContent>
         </AlertDialog>
       )}
-    </div>
+    </>
   );
 }

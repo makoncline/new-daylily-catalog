@@ -1,18 +1,10 @@
 "use client";
 
-import { type Table } from "@tanstack/react-table";
-import {
-  useEffect,
-  useMemo,
-  useState,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { withPublicClientQueryCache } from "@/lib/cache/client-cache";
 import { api } from "@/trpc/react";
-import { useDataTable } from "@/hooks/use-data-table";
 import {
   createPublicCatalogSearchSnapshotFromInfiniteData,
   isPublicCatalogSearchSnapshotUsable,
@@ -24,18 +16,10 @@ import {
   writePublicCatalogSearchSnapshot,
 } from "@/lib/public-catalog-search-persistence";
 import { sortTitlesLettersBeforeNumbers } from "@/lib/utils/sort-utils";
-import {
-  buildPublicCatalogSearchColumnNames,
-  buildPublicCatalogSearchFacetOptions,
-  buildPublicCatalogSearchListOptions,
-} from "./public-catalog-search-registry";
-import { publicCatalogSearchColumns } from "./public-catalog-search-columns";
+import { usePublicCatalogSearch } from "./use-catalog-search";
 import {
   type PublicCatalogListing,
   type PublicCatalogLists,
-  type PublicCatalogSearchFacetOption,
-  type PublicCatalogSearchFacetOptions,
-  type PublicCatalogSearchMode,
 } from "./public-catalog-search-types";
 
 type PublicCatalogSearchListingsData = {
@@ -43,19 +27,12 @@ type PublicCatalogSearchListingsData = {
   pageParams: Array<string | undefined>;
 };
 
-export interface PublicCatalogSearchControllerState {
+export interface PublicCatalogSearchControllerState
+  extends ReturnType<typeof usePublicCatalogSearch> {
   listings: PublicCatalogListing[];
   refreshCatalogData: () => Promise<void>;
   isRefreshingCatalogData: boolean;
   isFetchingNextPage: boolean;
-  listOptions: PublicCatalogSearchFacetOption[];
-  facetOptions: PublicCatalogSearchFacetOptions;
-  mode: PublicCatalogSearchMode;
-  setMode: (mode: PublicCatalogSearchMode) => void;
-  panelCollapsed: boolean;
-  setPanelCollapsed: Dispatch<SetStateAction<boolean>>;
-  scrollToResultsSummary: () => void;
-  table: Table<PublicCatalogListing>;
 }
 
 interface UsePublicCatalogSearchControllerArgs {
@@ -198,12 +175,8 @@ export function usePublicCatalogSearchController({
   userSlugOrId,
 }: UsePublicCatalogSearchControllerArgs): PublicCatalogSearchControllerState {
   const utils = api.useUtils();
-  const pathname = usePathname();
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const live = searchParams.get("live") === "1";
+  const live = useSearchParams().get("live") === "1";
   const [isRefreshingCatalogData, setIsRefreshingCatalogData] = useState(false);
-  const [panelCollapsed, setPanelCollapsed] = useState(false);
 
   const queryInput = useMemo(
     () => ({
@@ -239,53 +212,11 @@ export function usePublicCatalogSearchController({
     isFetchingNextPage,
   });
 
-  const listings = getClientListings({
-    data,
-    initialListings,
-  });
-
-  const listOptions = useMemo(
-    () => buildPublicCatalogSearchListOptions(lists, listings),
-    [lists, listings],
+  const listings = useMemo(
+    () => getClientListings({ data, initialListings }),
+    [data, initialListings],
   );
-
-  const facetOptions = useMemo(
-    () => buildPublicCatalogSearchFacetOptions(listings),
-    [listings],
-  );
-
-  const columnNames = useMemo(() => buildPublicCatalogSearchColumnNames(), []);
-
-  const table = useDataTable({
-    data: listings,
-    columns: publicCatalogSearchColumns,
-    storageKey: "public-catalog-listings-table",
-    columnNames,
-  });
-
-  const mode = (
-    searchParams.get("mode") === "advanced" ? "advanced" : "basic"
-  ) satisfies PublicCatalogSearchMode;
-
-  const setMode = (nextMode: PublicCatalogSearchMode) => {
-    const params = new URLSearchParams(searchParams.toString());
-
-    if (nextMode === "advanced") {
-      params.set("mode", "advanced");
-    } else {
-      params.delete("mode");
-    }
-
-    const query = params.toString();
-    void router.replace(query ? `${pathname}?${query}` : pathname, {
-      scroll: false,
-    });
-  };
-
-  const scrollToResultsSummary = () => {
-    const target = document.getElementById("public-search-results-summary");
-    target?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
+  const search = usePublicCatalogSearch(listings, lists);
 
   const refreshCatalogData = async () => {
     if (isRefreshingCatalogData) {
@@ -319,17 +250,10 @@ export function usePublicCatalogSearchController({
   };
 
   return {
-    facetOptions,
+    ...search,
     isFetchingNextPage,
     isRefreshingCatalogData,
-    listOptions,
     listings,
-    mode,
-    panelCollapsed,
     refreshCatalogData,
-    scrollToResultsSummary,
-    setMode,
-    setPanelCollapsed,
-    table,
   };
 }

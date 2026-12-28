@@ -49,6 +49,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { getBloomHabitValues } from "@/lib/utils/ahs-display";
 import {
   getAwardCode,
   getAwardDisplayName,
@@ -165,17 +166,6 @@ function getExactNumericValue(value: number | null | undefined) {
 
 function getExactNumericFilter(label: string) {
   return `${label}:${label}`;
-}
-
-function getBloomHabitValues(match: CultivarMatchCandidate) {
-  const values = splitFacetValue(match.bloomHabit);
-  if (
-    match.rebloom === true &&
-    !values.some((value) => value.toLowerCase() === "reblooms")
-  ) {
-    values.push("Reblooms");
-  }
-  return values;
 }
 
 const ANALYSIS_FACETS: AnalysisFacet[] = [

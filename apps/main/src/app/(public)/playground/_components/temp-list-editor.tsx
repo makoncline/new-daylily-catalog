@@ -50,6 +50,7 @@ import {
   type TempListing,
 } from "../_lib/temp-list";
 import { toCultivarRouteSegment } from "@/lib/utils/cultivar-utils";
+import { formatAhsListingSummaryForCard } from "@/lib/utils";
 
 export function TempListEditor({
   listing,
@@ -121,6 +122,7 @@ export function TempListEditor({
   }
 
   const [match, setMatch] = useState(initialMatch);
+  const linkedAhs = match ? getCandidateAhsDisplayListing(match) : null;
   const [selectingCultivar, setSelectingCultivar] = useState(false);
 
   const saveChanges = (publish: boolean) =>
@@ -196,6 +198,11 @@ export function TempListEditor({
             <Textarea
               id="temp-description"
               {...description}
+              placeholder={
+                formatAhsListingSummaryForCard(linkedAhs)
+                  ? "Leave blank to use the cultivar description."
+                  : undefined
+              }
               rows={4}
               onInput={adjustHeight}
               ref={(element) => {
@@ -279,7 +286,8 @@ export function TempListEditor({
             <FieldTitle>Link to Daylily Database Listing</FieldTitle>
             <AhsListingLinkPanel
               listingName={name ?? null}
-              linkedAhs={match ? getCandidateAhsDisplayListing(match) : null}
+              hasLink={Boolean(draft.cultivarReferenceId)}
+              linkedAhs={linkedAhs}
               cultivarReferenceImage={getCultivarImage(match)}
               cultivarHref={
                 match

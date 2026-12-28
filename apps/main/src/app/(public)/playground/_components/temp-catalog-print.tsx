@@ -18,6 +18,7 @@ import { useLocalStorage } from "@/hooks/use-local-storage";
 import {
   generateTempCatalogPdf,
   renderTempCatalogFirstPage,
+  type SaleCardImage,
 } from "../_lib/temp-list-downloads";
 import type { TempPreviewRow } from "../_lib/temp-list";
 
@@ -82,7 +83,7 @@ function PrintableCardPreview({
   const [error, setError] = useState<string | null>(null);
   const resources = useRef({
     controller: null as AbortController | null,
-    imageCache: new Map<string, Uint8Array>(),
+    imageCache: new Map<string, SaleCardImage>(),
     urls: [] as string[],
   });
 
@@ -165,7 +166,7 @@ function PrintableCardPreview({
     <section
       ref={preview}
       tabIndex={-1}
-      className="mt-4 flex w-full min-w-0 scroll-mt-4 flex-col gap-4 border-t pt-4 outline-none"
+      className="mt-4 flex w-full min-w-0 flex-col gap-4 border-t pt-4 outline-none"
       id="playground-print"
       aria-label="Printable cards"
     >

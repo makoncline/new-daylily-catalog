@@ -8,7 +8,10 @@ import {
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TempListClient } from "@/app/(public)/playground/_components/temp-list-client";
-import { TEMP_LIST_STORAGE_KEY } from "@/app/(public)/playground/_lib/temp-list";
+import {
+  createTempListing,
+  TEMP_LIST_STORAGE_KEY,
+} from "@/app/(public)/playground/_lib/temp-list";
 import {
   commitTempReview,
   getTempReviewSnapshot,
@@ -94,6 +97,60 @@ it("checks only flower names and keeps the prices from the message", async () =>
   ]);
 });
 
+it("reviews a hidden selection and restores the search after the last deselection", async () => {
+  const user = userEvent.setup();
+  localStorage.setItem(
+    TEMP_LIST_STORAGE_KEY,
+    JSON.stringify(["Ruby Spider", "Happy Returns"].map(createTempListing)),
+  );
+  render(<TempListClient />);
+  const ruby = () =>
+    screen.getByRole("checkbox", { name: "Select Ruby Spider" });
+  await user.click(ruby());
+  await user.click(button("Search and filters"));
+  const search = screen.getByPlaceholderText("Search listings...");
+  await user.type(search, "Happy");
+  expect(screen.getByText("Hidden by your filters: 1 selected.")).toBeVisible();
+  await user.click(button("View selected"));
+  expect(ruby()).toBeChecked();
+  await user.click(button("Back to results"));
+  expect(search).toHaveValue("Happy");
+  expect(screen.getByText("Hidden by your filters: 1 selected.")).toBeVisible();
+  await user.click(button("View selected"));
+  await user.click(ruby());
+  expect(button("Search and filters")).toBeVisible();
+  expect(
+    screen.getByRole("checkbox", { name: "Select Happy Returns" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Clear selection" })).toBeNull();
+});
+
+it("selects matches across pages and leaves the selected view on clear", async () => {
+  const user = userEvent.setup();
+  const listings = Array.from({ length: 26 }, (_, index) =>
+    createTempListing(`Yellow ${index + 1}`),
+  );
+  localStorage.setItem(
+    TEMP_LIST_STORAGE_KEY,
+    JSON.stringify([...listings, createTempListing("Ruby Spider")]),
+  );
+  render(<TempListClient />);
+  await user.click(button("Search and filters"));
+  const search = screen.getByPlaceholderText("Search listings...");
+  fireEvent.change(search, { target: { value: "Yellow" } });
+  await user.click(screen.getByRole("checkbox", { name: "Select page" }));
+  expect(button("Bulk actions (25)")).toBeVisible();
+  await user.click(button("Select all 26 matching listings"));
+  expect(button("Bulk actions (26)")).toBeVisible();
+  await user.click(button("View selected"));
+  await user.click(button("Clear selection"));
+  expect(search).toBeVisible();
+  expect(search).toHaveValue("Yellow");
+  expect(
+    screen.getByRole("checkbox", { name: "Select page" }),
+  ).not.toBeChecked();
+});
+
 it("keeps missing and zero prices distinct in one pasted message", async () => {
   const user = userEvent.setup();
   render(<TempListClient />);
@@ -115,7 +172,7 @@ it("keeps missing and zero prices distinct in one pasted message", async () => {
     { name: "Ruby Spider", price: null },
     { name: "Bela Lugosi", price: 0 },
   ]);
-  await user.click(button("Preview as buyer"));
+  await user.click(button("Buyer view"));
   expect(button("Add Bela Lugosi to cart")).toBeVisible();
   expect(
     screen.queryByRole("button", { name: "Add Ruby Spider to cart" }),
@@ -388,8 +445,8 @@ it("checks only the names in pasted CSV and keeps private notes and quoted cells
       privateNote: "Bed 7",
     },
   ]);
-  await user.click(button("Preview as buyer"));
-  const preview = screen.getByRole("dialog", { name: "Buyer preview" });
+  await user.click(button("Buyer view"));
+  const preview = screen.getByRole("region", { name: "Buyer preview" });
   expect(preview).toHaveTextContent("$12.50");
   expect(preview).not.toHaveTextContent(/Bed 7|Keep two/);
 });
@@ -526,8 +583,8 @@ it.each(["Retail", "$"])(
     );
     expect(requests).toMatchObject([{ names: ["Happy Returns"] }]);
     await user.click(button("Add ready"));
-    await user.click(button("Preview as buyer"));
-    const buyer = screen.getByRole("dialog", { name: "Buyer preview" });
+    await user.click(button("Buyer view"));
+    const buyer = screen.getByRole("region", { name: "Buyer preview" });
     expect(buyer).toHaveTextContent("$12.50");
     expect(buyer).not.toHaveTextContent(/8\.75|4\.25|Bed 7/);
     expect(
@@ -562,11 +619,12 @@ it("lets a grower keep a pasted wholesale price off buyer cards", async () => {
     await screen.findByRole("button", { name: "Keep unlinked" }),
   );
   await user.click(button("Add ready"));
-  await user.click(button("Preview as buyer"));
-  const preview = screen.getByRole("dialog", { name: "Buyer preview" });
-  expect(preview).toHaveTextContent(
-    "Add a price in Playground to try the cart.",
-  );
+  await user.click(button("Buyer view"));
+  const preview = screen.getByRole("region", { name: "Buyer preview" });
+  expect(
+    within(preview).getByRole("button", { name: "View Happy Returns" }),
+  ).toBeVisible();
+  expect(within(preview).queryByRole("button", { name: /to cart/ })).toBeNull();
   expect(preview).not.toHaveTextContent(
     /Wholesale|Cost|\$8|\$4|Publish with Pro/,
   );
