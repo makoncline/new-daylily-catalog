@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import {
   Dialog,
   DialogContent,
@@ -29,64 +30,70 @@ interface ViewListingDialogProps {
 export function ViewListingDialog({ listings }: ViewListingDialogProps) {
   const { viewingId, closeListing } = useListingDialogQueryState();
   const params = useParams<{ userSlugOrId: string }>();
-  const isOpen = !!viewingId;
-
-  const currentListing = viewingId
-    ? listings.find((listing) => listing.id === viewingId)
-    : null;
-  const shouldFetchViewingListing =
-    Boolean(viewingId) && !currentListing && Boolean(params.userSlugOrId);
-
-  if (!isOpen) {
+  if (!viewingId) {
     return null;
   }
 
-  const handleOpenChange = (open: boolean) => {
-    if (!open) {
-      closeListing();
-    }
-  };
+  const currentListing = listings.find((listing) => listing.id === viewingId);
 
   return (
-    <Dialog open={isOpen} onOpenChange={handleOpenChange}>
+    <ListingDialog title="View Listing" onClose={closeListing}>
+      <ErrorBoundary
+        fallback={<ErrorFallback resetErrorBoundary={closeListing} />}
+        onError={(error, errorInfo) =>
+          reportError({
+            error: normalizeError(error),
+            context: {
+              source: "ViewListingDialog",
+              errorInfo,
+            },
+          })
+        }
+      >
+        {currentListing ? (
+          <ListingDisplay listing={currentListing} />
+        ) : params.userSlugOrId ? (
+          <TRPCReactProvider>
+            <FetchedListingDisplay
+              listingSlugOrId={viewingId}
+              userSlugOrId={params.userSlugOrId}
+            />
+          </TRPCReactProvider>
+        ) : (
+          <div className="py-4 text-center">Listing not found</div>
+        )}
+      </ErrorBoundary>
+    </ListingDialog>
+  );
+}
+
+export function ListingDialog({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
       <DialogContent
         className="max-h-[90vh] max-w-lg overflow-y-auto"
-        onOpenAutoFocus={(e) => {
-          // Prevent default focus behavior
-          e.preventDefault();
-        }}
+        onOpenAutoFocus={(event) => event.preventDefault()}
       >
         <VisuallyHidden>
           <DialogHeader>
-            <DialogTitle>View Listing</DialogTitle>
+            <DialogTitle>{title}</DialogTitle>
             <DialogDescription>View your listing here.</DialogDescription>
           </DialogHeader>
         </VisuallyHidden>
-        <ErrorBoundary
-          fallback={<ErrorFallback resetErrorBoundary={closeListing} />}
-          onError={(error, errorInfo) =>
-            reportError({
-              error: normalizeError(error),
-              context: {
-                source: "ViewListingDialog",
-                errorInfo,
-              },
-            })
-          }
-        >
-          {currentListing ? (
-            <ListingDisplay listing={currentListing} />
-          ) : shouldFetchViewingListing ? (
-            <TRPCReactProvider>
-              <FetchedListingDisplay
-                listingSlugOrId={viewingId ?? ""}
-                userSlugOrId={params.userSlugOrId ?? ""}
-              />
-            </TRPCReactProvider>
-          ) : viewingId ? (
-            <div className="py-4 text-center">Listing not found</div>
-          ) : null}
-        </ErrorBoundary>
+        {children}
       </DialogContent>
     </Dialog>
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCart } from "@/hooks/use-cart";
+import { useCatalogCaptureBlock } from "@/components/private-catalog";
 import { Button } from "@/components/ui/button";
 import { ShoppingCart, Plus } from "lucide-react";
 import { useState, type MouseEvent } from "react";
@@ -22,16 +23,14 @@ interface AddToCartButtonProps {
 
 export function AddToCartButton({
   listing,
-  variant = "secondary",
-  className = "",
+  variant,
+  className,
 }: AddToCartButtonProps) {
   const { items, addItem } = useCart(listing.userId);
   const quantity = items.find((item) => item.id === listing.id)?.quantity ?? 0;
   const [isAdding, setIsAdding] = useState(false);
 
-  const handleAddToCart = (event: MouseEvent<HTMLButtonElement>) => {
-    event.stopPropagation();
-    event.preventDefault();
+  const handleAddToCart = () => {
     setIsAdding(true);
 
     addItem({
@@ -44,7 +43,6 @@ export function AddToCartButton({
       userId: listing.userId,
     });
 
-    // Show toast notification
     toast.success("Added to cart", {
       description: `${listing.title} has been added to your cart.`,
     });
@@ -55,17 +53,49 @@ export function AddToCartButton({
   };
 
   return (
+    <AddToCartAction
+      title={listing.title}
+      quantity={quantity}
+      onAdd={handleAddToCart}
+      disabled={isAdding}
+      variant={variant}
+      className={className}
+    />
+  );
+}
+
+export function AddToCartAction({
+  title,
+  quantity,
+  onAdd,
+  disabled,
+  variant = "secondary",
+  className,
+}: Pick<AddToCartButtonProps, "variant" | "className"> & {
+  title: string;
+  quantity: number;
+  onAdd: () => void;
+  disabled?: boolean;
+}) {
+  const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    event.preventDefault();
+    onAdd();
+  };
+
+  return (
     <Button
       type="button"
+      data-sentry-element={
+        useCatalogCaptureBlock() ? "PreviewCartToggle" : undefined
+      }
       variant={variant}
       size="sm"
       className={cn("h-10 gap-1.5", className)}
-      onClick={handleAddToCart}
-      disabled={isAdding}
+      onClick={handleClick}
+      disabled={disabled}
       aria-label={
-        quantity
-          ? `${listing.title} is already in cart`
-          : `Add ${listing.title} to cart`
+        quantity ? `${title} is already in cart` : `Add ${title} to cart`
       }
       aria-description={
         quantity ? `${quantity} in cart. Add one more.` : undefined

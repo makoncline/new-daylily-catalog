@@ -245,6 +245,13 @@ describe("candidate search index", () => {
                ('hidden', 'aerial-art', 'paid', 'Hidden', 50, '2026-07-16', 'HIDDEN'),
                ('unpaid', 'aerial-art', 'unpaid', 'Unpaid', 20, '2026-07-16', NULL);
         UPDATE V2AhsCultivar SET awards_json = '[{"name":"Stout"}]' WHERE id = '102174';
+        INSERT INTO AhsListing VALUES ('old', 'https://example.com/retired.jpg');
+        UPDATE CultivarReference SET ahsId = 'old' WHERE id = 'aerial-art';
+        UPDATE V2AhsCultivar SET image_url = '   ' WHERE id = '102174';
+        UPDATE V2AhsCultivar SET image_url = 'https://example.com/current.jpg'
+          WHERE id IN ('page-0001', 'page-0002');
+        INSERT INTO ImageAsset(id, cultivarReferenceId, kind, status, displayUrl)
+          VALUES ('ready-2', 'page-0002', 'cultivar', 'ready', 'https://example.com/ready.webp');
       `);
       fixture.close();
       const originalServing = Buffer.from("unused legacy artifact");
@@ -335,11 +342,23 @@ describe("candidate search index", () => {
       ]);
       expect(
         await matchCultivarNames({
-          names: ["Aerial Art"],
+          names: ["Aerial Art", "Page 1", "Page 2"],
           includeCandidates: false,
         }),
-      ).toMatchObject([{ exactMatch: { cultivarReferenceId: "aerial-art" } }]);
-      expect(ensureServing).toHaveBeenCalledTimes(4);
+      ).toMatchObject([
+        { exactMatch: { cultivarReferenceId: "aerial-art", imageUrl: null } },
+        { exactMatch: { imageUrl: "https://example.com/current.jpg" } },
+        { exactMatch: { imageUrl: "https://example.com/ready.webp" } },
+      ]);
+      expect(
+        await searchCultivars({
+          baseUrl: "https://example.test",
+          hasCultivarPhoto: true,
+          sort: "name",
+          includeParentageTrees: false,
+        }),
+      ).toMatchObject([{ name: "Page 1" }, { name: "Page 2" }]);
+      expect(ensureServing).toHaveBeenCalledTimes(5);
       expect(candidate.sync).toHaveBeenCalledOnce();
 
       const originalCandidate = readFileSync(targetPath);

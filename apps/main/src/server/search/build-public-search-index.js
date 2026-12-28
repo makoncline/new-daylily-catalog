@@ -200,24 +200,17 @@ SELECT
     WHEN json_valid(v2."awards_json") THEN v2."awards_json"
     ELSE NULL
   END AS awardsJson,
-  COALESCE(
-    NULLIF(TRIM(v2."image_url"), ''),
-    NULLIF(TRIM(ahs."ahsImageUrl"), '')
-  ) AS imageUrl,
+  NULLIF(TRIM(v2."image_url"), '') AS imageUrl,
   gci.generatedImageAssetId AS generatedImageAssetId,
   gci.generatedImageUrl AS generatedImageUrl,
   gci.generatedOriginalUrl AS generatedOriginalUrl,
   gci.generatedThumbUrl AS generatedThumbUrl,
   gci.generatedBlurUrl AS generatedBlurUrl,
-  COALESCE(
-    NULLIF(TRIM(v2."image_url"), ''),
-    NULLIF(TRIM(ahs."ahsImageUrl"), '')
-  ) AS fallbackImageUrl,
+  NULLIF(TRIM(v2."image_url"), '') AS fallbackImageUrl,
   CASE
     WHEN COALESCE(
       gci.generatedImageUrl,
-      NULLIF(TRIM(v2."image_url"), ''),
-      NULLIF(TRIM(ahs."ahsImageUrl"), '')
+      NULLIF(TRIM(v2."image_url"), '')
     ) IS NULL THEN 0
     ELSE 1
   END AS hasImage,
@@ -232,7 +225,6 @@ SELECT
 FROM cultivar_ids ids
 JOIN "CultivarReference" cr ON cr."id" = ids."id"
 JOIN "V2AhsCultivar" v2 ON v2."id" = cr."v2AhsCultivarId"
-LEFT JOIN "AhsListing" ahs ON ahs."id" = cr."ahsId"
 LEFT JOIN listing_counts lc ON lc."cultivarReferenceId" = cr."id"
 LEFT JOIN generated_cultivar_images gci ON gci."cultivarReferenceId" = cr."id"
 ORDER BY cr."id"

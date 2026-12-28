@@ -106,6 +106,34 @@ export const ATLAS_FLOWS = [
           path: "src/app/(public)/[userSlugOrId]/_components/catalog-nav.tsx",
         },
         {
+          label: "Catalog heading",
+          path: "src/components/catalog-search-heading.tsx",
+        },
+        {
+          label: "Search and filters",
+          path: "src/components/public-catalog-search/use-catalog-search.ts",
+        },
+        {
+          label: "Catalog search results",
+          path: "src/components/public-catalog-search/public-catalog-search-content.tsx",
+        },
+        {
+          label: "Listing grid",
+          path: "src/components/public-catalog-search/public-catalog-search-table.tsx",
+        },
+        {
+          label: "Listing card",
+          path: "src/components/listing-card.tsx",
+        },
+        {
+          label: "Listing details",
+          path: "src/components/listing-display.tsx",
+        },
+        {
+          label: "Contact and cart buttons",
+          path: "src/components/catalog-contact.tsx",
+        },
+        {
           label: "Social image rendering",
           path: "src/app/api/og/[kind]/[id]/route.tsx",
         },
@@ -123,6 +151,7 @@ export const ATLAS_FLOWS = [
       invariants: [
         "Read public data through the replica and apply published-listing filters.",
         "Keep profile data and listing cards in the first HTML response.",
+        "Show the grower's description on listing cards. If it is blank, show the linked cultivar summary without repeating the name, hybridizer or year.",
         "Show the public garden name on buyer pages. For a blank name, use Daylily Catalog. Never substitute an account ID, URL slug or private name.",
         "Follow the live buyer link through listing pages, lists, and pagination without reusing older public HTML. Keep public canonical URLs unchanged. Preserve the collection preview for live For Sale and list links.",
         "Link profile counts to their sections. Both Lists links must return to the first catalog page, where list summaries are available.",
@@ -403,7 +432,7 @@ export const ATLAS_FLOWS = [
     audience: "public",
     title: "Daylily Catalog Playground",
     description:
-      "Try a price list and a buyer request without an account. Download a spreadsheet, print cards or publish with Pro.",
+      "Build a price list. Switch to Buyer view to search the catalog and try the cart. Download a spreadsheet, print cards or publish with Pro.",
     implementation: {
       entryPoints: [
         {
@@ -448,7 +477,7 @@ export const ATLAS_FLOWS = [
           path: "src/app/(public)/playground/_components/temp-list-cultivar-search.tsx",
         },
         {
-          label: "Spreadsheet download and reset",
+          label: "Manage, filter, download or reset the list",
           path: "src/app/(public)/playground/_components/temp-list-preview.tsx",
         },
         {
@@ -458,6 +487,58 @@ export const ATLAS_FLOWS = [
         {
           label: "Try a request as a buyer before publication",
           path: "src/app/(public)/playground/_components/playground-buyer-preview.tsx",
+        },
+        {
+          label: "Edit or view a listing",
+          path: "src/app/(public)/playground/_components/playground-listing.tsx",
+        },
+        {
+          label: "Catalog heading",
+          path: "src/components/catalog-search-heading.tsx",
+        },
+        {
+          label: "Search and filters",
+          path: "src/components/public-catalog-search/use-catalog-search.ts",
+        },
+        {
+          label: "Catalog search results",
+          path: "src/components/public-catalog-search/public-catalog-search-content.tsx",
+        },
+        {
+          label: "Listing grid",
+          path: "src/components/public-catalog-search/public-catalog-search-table.tsx",
+        },
+        {
+          label: "Listing card",
+          path: "src/components/listing-card.tsx",
+        },
+        {
+          label: "Listing details",
+          path: "src/components/listing-display.tsx",
+        },
+        {
+          label: "Contact and cart buttons",
+          path: "src/components/catalog-contact.tsx",
+        },
+        {
+          label: "Cart quantity and subtotal",
+          path: "src/components/cart-items.tsx",
+        },
+        {
+          label: "Cart button",
+          path: "src/components/add-to-cart-button.tsx",
+        },
+        {
+          label: "Listing dialog",
+          path: "src/components/view-listing-dialog.tsx",
+        },
+        {
+          label: "Selection and filtered items",
+          path: "src/components/listing-selection-toolbar.tsx",
+        },
+        {
+          label: "Selected rows and view",
+          path: "src/hooks/use-listing-selection.ts",
         },
         {
           label: "Offer a catalog link on request",
@@ -528,6 +609,10 @@ export const ATLAS_FLOWS = [
           path: "src/components/ahs-listing-display.tsx",
         },
         {
+          label: "Cultivar images for search and name matching",
+          path: "src/server/search/build-public-search-index.js",
+        },
+        {
           label: "Review matching and duplicate rules",
           path: "src/app/(public)/playground/_lib/temp-list-review.ts",
         },
@@ -577,17 +662,24 @@ export const ATLAS_FLOWS = [
         "Check the saved mapping and the source headers for private notes before matching or adding a saved batch. Keep the batch until the grower changes the source.",
         "Ask how to read commas in dashboard list names before checking the sheet. Keep the choice on reload. Preserve commas in Playground downloads.",
         "Let growers explicitly add a short seedling name or keep their own name after a partial search. Do not offer that choice for stale links or exact matches.",
-        "Open a linked flower in Search without replacing a saved input tab or unfinished sheet. Show the first flower added from Search with its price control. Keep focus on Search for later additions.",
-        "Block publishing and sign-in from the catalog until the grower corrects or cancels an invalid price edit.",
-        "Keep the active editor mounted when matches arrive. Show cards first for linked flowers and on phones. Respect the saved view. Show the price, seller description and cultivar measurements together. Keep Save Changes in reach.",
-        "Download the full catalog, including private notes, with the original importer’s first six columns. Print only the filtered rows. Downloads and printing never start checkout.",
+        "Open a linked flower in Search without replacing a saved input tab or unfinished sheet. Show the first flower added from Search. Edit its price on the listing or in Table. Keep focus on Search for later additions.",
+        "Block publishing and sign-in from the catalog until the grower corrects or cancels an invalid price edit. Keep newer edits to the same cell from another tab.",
+        "Keep the active editor mounted when matches arrive. Show cards first for linked flowers and on phones. Respect the saved view. Show prices on the cards. Keep Save Changes in reach.",
+        "Use the cultivar summary on cards and in the table when the description is blank. Leave the editable value blank. Show only the known hybridizer and year.",
+        "Keep the same bloom habits before and after publication. Include Reblooms once if the cultivar has the rebloom flag.",
+        "Match public catalog images. Use the ready cultivar image first, then the current V2 image. Skip retired source images.",
+        "Download the full catalog, including private notes, with the original importer’s first six columns. Print only the filtered rows. Keep sale names, prices and public descriptions inside each printed card. Omit private notes. Downloads and printing never start checkout.",
+        "Filter the description shown on the card. Match individual bloom habits and awards. Treat list names that differ only in case or spacing as one list.",
+        "Explain skipped listings in both views. Let growers fix or remove an unavailable cultivar link in Manage.",
         "Confirm the account before updating a saved or paid draft. Keep the same project, list, unchecked choices, and stable row IDs during column review. Edit existing listings in the dashboard.",
         "Keep both fan sizes when only the price changes. Review that offer again before including it.",
         "Sign in returns to Playground even if cultivar details fail to load. Sign in, checkout and Reset must leave a separate spreadsheet draft untouched. Reset ends the review even when the grower opens the same shared link again.",
         "Let Pro members open Playground from Imports to make temporary lists. Offer Import from Playground only if this browser has listings. Use the same listing IDs and recheck links. Never send Playground cells to upload sampling.",
         "After payment show a short catalog review with Edit in Playground and Publish. Do not ask the grower to choose a source again. Check ownership, membership, duplicates and changed rows before writing each batch.",
         "Keep the free editor and downloads available while cultivar details load. Wait for those details before import.",
-        "Show Preview as buyer and Get my catalog link from the first listing. Only show the Pro offer and configured prices when growers ask for a link or their own photos. Upload photos on saved listings in Dashboard. Keep editor changes if the grower dismisses the offer. Save edits before leaving for checkout. Closing the offer keeps their preview and request. Offer Sign in only to guests. Keep Pro lists temporary. Put Review for my catalog after the list. Keep filtering, downloads and printing available without upgrade offers during membership checks or on a failed check.",
+        "Use Manage and Buyer view from the first listing. Show the same cards, details, search and filters as a public catalog. Keep manager filters, hidden selections and unfinished input when switching views.",
+        "Keep the buyer search and cart in memory. Never include private notes, use a live cart, send a message or create a public link. Leave the real contact form on the live catalog.",
+        "Offer Get my catalog link from the first listing. Only show the Pro offer and configured prices when growers ask for a link or their own photos. Upload photos on saved listings in Dashboard. Keep editor changes if the grower dismisses the offer. Save edits before leaving for checkout. Closing the offer keeps their preview and request. Offer Sign in only to guests. Keep Pro lists temporary. Put Review for my catalog after the list. Keep filtering, downloads and printing available without upgrade offers during membership checks or on a failed check.",
         "Publish with Pro verifies guests and takes free members directly to plan selection. Cancel returns to the editable Playground. Reuse the project ID on retry.",
         "Recheck membership before import. Review for my catalog must never start checkout, even after a change of account. When the membership check fails, offer to check again or return to Playground. Never start checkout on arrival. Create listings only after confirmation.",
       ],
@@ -609,9 +701,18 @@ export const ATLAS_FLOWS = [
         testRef("integration", "tests/temp-list-input.test.tsx"),
         testRef("integration", "tests/temp-list-paste.test.tsx"),
         testRef("integration", "tests/playground-seedling.test.tsx"),
+        testRef("integration", "tests/playground-sale-cards.test.ts"),
         testRef("integration", "tests/catalog-upload-csv.test.tsx"),
         testRef("integration", "tests/temp-list-store.test.tsx"),
         testRef("integration", "tests/playground-import.test.tsx"),
+        testRef("integration", "tests/playground-inline-edit.test.tsx"),
+        testRef("integration", "tests/ahs-display.test.ts"),
+        testRef("integration", "tests/ahs-listing-display.test.tsx"),
+        testRef("integration", "tests/build-public-search-index.test.ts"),
+        testRef(
+          "integration",
+          "tests/public-catalog-search-table-image-priority.test.tsx",
+        ),
         testRef("integration", "tests/catalog-preview-events.test.ts"),
         testRef("integration", "tests/preview-catalog-handoff.test.ts"),
         testRef("integration", "tests/preview-reference-handoff.test.ts"),
@@ -658,7 +759,7 @@ export const ATLAS_FLOWS = [
           playgroundState(
             "playground-catalog",
             "Saved catalog",
-            "Preview linked and unlinked listings as cards.",
+            "Edit linked and unlinked listings in Manage. Switch to Buyer view to try the catalog and cart.",
             "/playground",
             false,
           ),
@@ -1623,6 +1724,14 @@ export const ATLAS_FLOWS = [
         {
           label: "Bulk listing actions",
           path: "src/app/dashboard/listings/_components/listing-bulk-actions.tsx",
+        },
+        {
+          label: "Selection and filtered items",
+          path: "src/components/listing-selection-toolbar.tsx",
+        },
+        {
+          label: "Selected rows and view",
+          path: "src/hooks/use-listing-selection.ts",
         },
         {
           label: "Compact pinned selection column",

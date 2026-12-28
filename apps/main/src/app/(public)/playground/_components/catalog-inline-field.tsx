@@ -8,9 +8,9 @@ import { cn, formatPrice } from "@/lib/utils";
 
 export interface CatalogInlineFieldProps {
   value: string;
+  fallback?: string;
   listingId?: string;
   label: string;
-  emptyLabel?: string;
   field: "title" | "price" | "description" | "privateNote";
   onSave: (value: string) => string | null;
   priceErrorRef?: React.RefCallback<HTMLSpanElement>;
@@ -20,9 +20,9 @@ export interface CatalogInlineFieldProps {
 
 export function CatalogInlineField({
   value,
+  fallback,
   label,
   listingId,
-  emptyLabel = "—",
   field,
   onSave,
   priceErrorRef,
@@ -33,8 +33,10 @@ export function CatalogInlineField({
   const numeric = field === "price";
   const multiline = field === "description" || field === "privateNote";
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [initialValue, setInitialValue] = useState<string | null>(null);
   const [draft, setDraft] = useState(value);
+  const changed = draft !== initialValue && draft !== value;
+  const conflict = changed && value !== initialValue;
   const cancelRef = useRef(false);
   const restoreFocusRef = useRef(false);
   const errorId = useId();
@@ -49,23 +51,28 @@ export function CatalogInlineField({
       setError("Enter a number.");
       return;
     }
-    const failure = draft !== value ? onSave(draft) : null;
+    if (conflict) {
+      setError("Changed in another tab.");
+      return;
+    }
+    const failure = changed ? onSave(draft) : null;
     if (failure) {
       setError(failure);
       return;
     }
     setError(null);
     restoreFocusRef.current = restoreFocus;
-    setEditing(false);
+    setInitialValue(null);
   }
 
   function cancelEdit() {
     cancelRef.current = true;
     restoreFocusRef.current = true;
-    setEditing(false);
+    setInitialValue(null);
   }
 
-  if (!editing) {
+  if (initialValue === null) {
+    const text = numeric && value ? formatPrice(Number(value)) : value.trim();
     return (
       <button
         type="button"
@@ -84,9 +91,9 @@ export function CatalogInlineField({
           cancelRef.current = false;
           setDraft(value);
           setError(null);
-          setEditing(true);
+          setInitialValue(value);
         }}
-        title={value || label}
+        title={text || (fallback ?? label)}
         className={cn(
           "hover:bg-accent focus-visible:ring-ring min-h-10 cursor-text rounded-sm px-2 py-1.5 text-left text-sm leading-5 transition-colors outline-none focus-visible:ring-1 disabled:cursor-default disabled:opacity-50",
           width,
@@ -101,8 +108,8 @@ export function CatalogInlineField({
             multiline ? "line-clamp-2 whitespace-pre-wrap" : "block truncate",
           )}
         >
-          {(value && numeric ? formatPrice(Number(value)) : value) || (
-            <span className="text-muted-foreground">{emptyLabel}</span>
+          {text || (
+            <span className="text-muted-foreground">{fallback ?? "—"}</span>
           )}
         </span>
       </button>
@@ -168,7 +175,7 @@ export function CatalogInlineField({
           {error}
         </span>
       ) : null}
-      {error && numeric && (
+      {error && (numeric || conflict) && (
         <button
           type="button"
           className="text-primary min-h-10 text-sm underline underline-offset-4"

@@ -10,6 +10,7 @@ export const v2AhsCultivarDisplaySelect = {
   bloom_season_names: true,
   fragrance_names: true,
   bloom_habit_names: true,
+  rebloom: true,
   foliage_names: true,
   ploidy_names: true,
   scape_height_in: true,
@@ -196,11 +197,9 @@ function decodeNamedHtmlEntity(entity: string) {
   return `${baseLetter}${combiningMarks[accentName]}`.normalize("NFC");
 }
 
-function decodeLegacyHybridizerValue(value: string | null | undefined) {
+export function decodeLegacyHybridizerValue(value: string | null | undefined) {
   const trimmed = toNonEmptyDisplayValue(value);
-  if (!trimmed) {
-    return null;
-  }
+  if (!trimmed?.includes("&")) return trimmed;
 
   if (typeof document !== "undefined") {
     htmlDecoder ??= document.createElement("textarea");
@@ -230,17 +229,34 @@ function toNonEmptyDisplayValue(value: string | null | undefined) {
   return trimmed;
 }
 
-function joinDisplayValues(values: Array<string | null | undefined>) {
-  const unique = Array.from(
-    new Set(
-      values
-        .flatMap((value) => value?.split(/\s*[|,]\s*/) ?? [])
-        .map((value) => toNonEmptyDisplayValue(value))
-        .filter((value): value is string => Boolean(value)),
+export function splitTraitValue(value: unknown) {
+  if (typeof value !== "string") return [];
+  return [
+    ...new Set(
+      value
+        .split(/[|,]/)
+        .map((part) => part.trim())
+        .filter(Boolean),
     ),
-  );
+  ];
+}
 
-  return unique.length > 0 ? unique.join(", ") : null;
+export function joinDisplayValues(values: Array<string | null | undefined>) {
+  return splitTraitValue(values.join("|")).join(", ") || null;
+}
+
+export function getBloomHabitValues({
+  bloomHabit,
+  rebloom,
+}: {
+  bloomHabit?: string | null;
+  rebloom: boolean | null;
+}) {
+  const values = splitTraitValue(bloomHabit);
+  if (rebloom && !values.some((value) => value.toLowerCase() === "reblooms")) {
+    values.push("Reblooms");
+  }
+  return values;
 }
 
 function getV2AhsCultivar(source: AhsDisplaySource) {
@@ -273,7 +289,11 @@ export function mapV2AhsCultivarToDisplayAhsListing(
     bloomSeason: joinDisplayValues([v2AhsCultivar.bloom_season_names]),
     ploidy: joinDisplayValues([v2AhsCultivar.ploidy_names]),
     foliageType: joinDisplayValues([v2AhsCultivar.foliage_names]),
-    bloomHabit: joinDisplayValues([v2AhsCultivar.bloom_habit_names]),
+    bloomHabit:
+      getBloomHabitValues({
+        bloomHabit: v2AhsCultivar.bloom_habit_names,
+        rebloom: Boolean(v2AhsCultivar.rebloom),
+      }).join(", ") || null,
     color: v2AhsCultivar.color ?? null,
     form: joinDisplayValues([
       v2AhsCultivar.flower_form_names,

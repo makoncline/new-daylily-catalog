@@ -64,6 +64,7 @@ type RawV2CultivarReferenceRow = RawCultivarReferenceBaseRow & {
   v2_bloom_season_names: string | null;
   v2_fragrance_names: string | null;
   v2_bloom_habit_names: string | null;
+  v2_rebloom: number | null;
   v2_foliage_names: string | null;
   v2_ploidy_names: string | null;
   v2_scape_height_in: number | null;
@@ -119,6 +120,7 @@ function mapRawV2CultivarReferenceRow(
         bloom_season_names: row.v2_bloom_season_names,
         fragrance_names: row.v2_fragrance_names,
         bloom_habit_names: row.v2_bloom_habit_names,
+        rebloom: row.v2_rebloom,
         foliage_names: row.v2_foliage_names,
         ploidy_names: row.v2_ploidy_names,
         scape_height_in: row.v2_scape_height_in,
@@ -164,6 +166,7 @@ export async function getCultivarReferencesByIdsRaw(
       v2."bloom_season_names" AS "v2_bloom_season_names",
       v2."fragrance_names" AS "v2_fragrance_names",
       v2."bloom_habit_names" AS "v2_bloom_habit_names",
+      v2."rebloom" AS "v2_rebloom",
       v2."foliage_names" AS "v2_foliage_names",
       v2."ploidy_names" AS "v2_ploidy_names",
       v2."scape_height_in" AS "v2_scape_height_in",

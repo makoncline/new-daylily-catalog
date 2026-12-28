@@ -55,7 +55,7 @@ describe("PublicCatalogSearchTable image priority", () => {
       })) as PublicCatalogListing[];
       const table = {
         getRowModel: () => ({
-          rows: listings.map((original) => ({ original })),
+          rows: listings.map((original) => ({ id: original.id, original })),
         }),
       } as unknown as Table<PublicCatalogListing>;
 
@@ -81,7 +81,7 @@ describe("PublicCatalogSearchTable image priority", () => {
     ] as PublicCatalogListing[];
     const table = {
       getRowModel: () => ({
-        rows: listings.map((original) => ({ original })),
+        rows: listings.map((original) => ({ id: original.id, original })),
       }),
     } as unknown as Table<PublicCatalogListing>;
 

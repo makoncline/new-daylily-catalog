@@ -1,10 +1,6 @@
 "use client";
 
 import * as React from "react";
-import {
-  functionalUpdate,
-  type RowSelectionState,
-} from "@tanstack/react-table";
 import { DataTable } from "@/components/data-table/data-table";
 import { DataTableLayout } from "@/components/data-table/data-table-layout";
 import { DataTablePagination } from "@/components/data-table/data-table-pagination";
@@ -20,6 +16,7 @@ import { Flower2 } from "lucide-react";
 
 import { CreateListingButton } from "./create-listing-button";
 import { useDataTable } from "@/hooks/use-data-table";
+import { useListingSelection } from "@/hooks/use-listing-selection";
 import {
   DataTableDownload,
   DataTableViewOptions,
@@ -50,8 +47,8 @@ export function ListingsTable({
 }) {
   const firstRowsPaintedRef = React.useRef(false);
   const { listingRows: listings, lists } = useDashboardListingReadModel();
-  const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({});
-  const [viewingSelected, setViewingSelected] = React.useState(false);
+  const { rowSelection, viewingSelected, changeSelection, toggleSelectedView } =
+    useListingSelection();
   const selectedListings = React.useMemo(
     () => listings.filter((listing) => rowSelection[listing.id]),
     [listings, rowSelection],
@@ -86,12 +83,8 @@ export function ListingsTable({
       enableColumnFilters: !viewingSelected,
       getRowId: (row) => row.id,
       state: { rowSelection },
-      onRowSelectionChange: (updater) => {
-        const next = functionalUpdate(updater, rowSelection);
-        setRowSelection(next);
-        if (!Object.values(next).some(Boolean)) setViewingSelected(false);
-        if (viewingSelected) table.setPageIndex(0);
-      },
+      onRowSelectionChange: (updater) =>
+        changeSelection(updater, table.firstPage),
     },
     pinnedColumns: {
       left: ["select", "title"],
@@ -215,10 +208,7 @@ export function ListingsTable({
                 table={table}
                 lists={lists}
                 viewingSelected={viewingSelected}
-                onViewSelected={() => {
-                  table.setPageIndex(0);
-                  setViewingSelected(!viewingSelected);
-                }}
+                onViewSelected={toggleSelectedView}
               />
             </div>
           }

@@ -1,7 +1,10 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { ImageGallery } from "@/components/image-gallery";
+import type { OptimizedImageSource } from "@/components/optimized-image";
 import { AhsListingDisplay } from "@/components/ahs-listing-display";
+import type { AhsDisplayListing } from "@/lib/utils/ahs-display";
 import { formatAhsListingSummary, formatPrice } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -20,6 +23,15 @@ import { useLiveCatalog } from "@/hooks/use-live-catalog";
 
 type Listing = RouterOutputs["public"]["getListings"][number];
 
+export interface ListingViewProps {
+  listing: Pick<Listing, "title" | "price" | "description" | "lists"> & {
+    images: OptimizedImageSource[];
+    cultivarReference: { normalizedName: string | null } | null;
+    cultivarReferenceImage: OptimizedImageSource | null;
+  };
+  displayAhsListing: AhsDisplayListing | null;
+}
+
 export interface ListingDisplayProps {
   listing: Listing;
   variant?: "page" | "dialog";
@@ -29,13 +41,6 @@ export function ListingDisplay({
   listing,
   variant = "dialog",
 }: ListingDisplayProps) {
-  const displayAhsListing = useDisplayAhsListing(listing);
-  const cultivarRouteSegment = toCultivarRouteSegment(
-    listing.cultivarReference?.normalizedName,
-  );
-  const cultivarHref = cultivarRouteSegment
-    ? `/cultivar/${cultivarRouteSegment}`
-    : null;
   const listingHref = getPublicListingPath({
     listingId: listing.id,
     listingSlug: listing.slug,
@@ -43,7 +48,55 @@ export function ListingDisplay({
     live: useLiveCatalog(),
   });
 
-  // Determine which heading component to use based on variant
+  return (
+    <ListingDetails
+      listing={listing}
+      displayAhsListing={useDisplayAhsListing(listing)}
+      variant={variant}
+      cartAction={<AddToCartButton listing={listing} />}
+      links={
+        <div className="flex shrink-0 items-center gap-1">
+          {variant !== "page" && (
+            <Link
+              href={listingHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open listing page"
+            >
+              <ExternalLink className="text-muted-foreground hover:text-foreground size-5 transition-colors" />
+              <span className="sr-only">Open listing page</span>
+            </Link>
+          )}
+          <CopyListingLinkButton
+            listingId={listing.id}
+            listingUrl={listingHref}
+            sellerId={listing.userId}
+            pageType={variant === "page" ? "public_listing" : "catalog_modal"}
+            className="size-7"
+          />
+        </div>
+      }
+    />
+  );
+}
+
+export function ListingDetails({
+  listing,
+  displayAhsListing,
+  variant = "dialog",
+  cartAction,
+  links,
+}: ListingViewProps & {
+  variant?: ListingDisplayProps["variant"];
+  cartAction: ReactNode;
+  links?: ReactNode;
+}) {
+  const cultivarRouteSegment = toCultivarRouteSegment(
+    listing.cultivarReference?.normalizedName,
+  );
+  const cultivarHref = cultivarRouteSegment
+    ? `/cultivar/${cultivarRouteSegment}`
+    : null;
   const HeadingComponent = variant === "page" ? H1 : H2;
   const trimmedDescription = listing.description?.trim();
   const buyerDescription =
@@ -65,29 +118,9 @@ export function ListingDisplay({
       )}
 
       <div className="space-y-1">
-        {/* Title and external link */}
         <div className="flex items-center justify-between gap-4">
           <HeadingComponent>{listing.title}</HeadingComponent>
-          <div className="flex shrink-0 items-center gap-1">
-            {variant !== "page" && (
-              <Link
-                href={listingHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Open listing page"
-              >
-                <ExternalLink className="text-muted-foreground hover:text-foreground size-5 transition-colors" />
-                <span className="sr-only">Open listing page</span>
-              </Link>
-            )}
-            <CopyListingLinkButton
-              listingId={listing.id}
-              listingUrl={listingHref}
-              sellerId={listing.userId}
-              pageType={variant === "page" ? "public_listing" : "catalog_modal"}
-              className="size-7"
-            />
-          </div>
+          {links}
         </div>
         {/* Price and Add to Cart */}
         {listing.price !== null && (
@@ -95,7 +128,7 @@ export function ListingDisplay({
             <P className="text-primary text-lg font-medium">
               {formatPrice(listing.price)}
             </P>
-            <AddToCartButton listing={listing} />
+            {cartAction}
           </div>
         )}
         {/* Lists/Badges */}

@@ -226,6 +226,7 @@ describe("public listing read model", () => {
             bloom_season_names: "Late",
             fragrance_names: "Heavy",
             bloom_habit_names: "Extended",
+            rebloom: 1,
             foliage_names: "Evergreen",
             ploidy_names: "Diploid",
             scape_height_in: 36,
@@ -248,6 +249,7 @@ describe("public listing read model", () => {
     expect(transformed[0]?.ahsListing).toMatchObject({
       id: "v2-1",
       name: "V2 Alpha",
+      bloomHabit: "Extended, Reblooms",
       ahsImageUrl: "https://example.com/v2-alpha.jpg",
       hybridizer: "Thibault-Lippé",
       year: "2024",
@@ -286,6 +288,7 @@ describe("public listing read model", () => {
             bloom_season_names: "Late",
             fragrance_names: null,
             bloom_habit_names: null,
+            rebloom: null,
             foliage_names: null,
             ploidy_names: null,
             scape_height_in: null,

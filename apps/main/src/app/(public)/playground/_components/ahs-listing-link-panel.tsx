@@ -14,6 +14,7 @@ import {
 type AhsDisplayProps = ComponentProps<typeof AhsListingDisplay>;
 
 export function AhsListingLinkPanel({
+  hasLink,
   linkedAhs,
   listingName,
   onSyncName,
@@ -21,6 +22,7 @@ export function AhsListingLinkPanel({
   children,
   ...displayProps
 }: Omit<AhsDisplayProps, "ahsListing"> & {
+  hasLink: boolean;
   linkedAhs: AhsDisplayProps["ahsListing"] | null;
   listingName: string | null;
   onSyncName: () => void;
@@ -29,13 +31,21 @@ export function AhsListingLinkPanel({
 }) {
   return (
     <div className="flex flex-col gap-2">
-      {linkedAhs ? (
+      {hasLink ? (
         <Card>
           <CardHeader>
-            <CardTitle>Linked to {linkedAhs.name}</CardTitle>
-            <CardDescription>Data from the AHS database.</CardDescription>
+            <CardTitle>
+              {linkedAhs
+                ? `Linked to ${linkedAhs.name}`
+                : "Cultivar link unavailable"}
+            </CardTitle>
+            <CardDescription>
+              {linkedAhs
+                ? "Data from the AHS database."
+                : "Select another cultivar or unlink this listing. Then save your changes."}
+            </CardDescription>
             <div className="flex flex-wrap gap-2">
-              {listingName !== linkedAhs.name && (
+              {linkedAhs && listingName !== linkedAhs.name && (
                 <Button
                   type="button"
                   variant="outline"
@@ -56,7 +66,11 @@ export function AhsListingLinkPanel({
             </div>
           </CardHeader>
           <CardContent>
-            <AhsListingDisplay ahsListing={linkedAhs} {...displayProps} />
+            {linkedAhs ? (
+              <AhsListingDisplay ahsListing={linkedAhs} {...displayProps} />
+            ) : (
+              children
+            )}
           </CardContent>
         </Card>
       ) : (

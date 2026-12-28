@@ -119,9 +119,9 @@ export function TempListCultivarSearch({
         return data.results.map(
           (result): CultivarMatchCandidate => ({
             ...result.traits,
-            awardNames: result.traits.awards
-              .map((award) => award.name)
-              .join(", "),
+            awardNames: [
+              ...new Set(result.traits.awards.map((award) => award.name)),
+            ].join("|"),
             confidence: 100,
             cultivarReferenceId: result.cultivarReferenceId,
             displayName: result.name,

@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import styles from "./playground.module.css";
 import { TempListClient } from "./_components/temp-list-client";
 
 export const metadata: Metadata = {
@@ -11,9 +10,5 @@ export const metadata: Metadata = {
 };
 
 export default function PlaygroundPage() {
-  return (
-    <div className={styles.workspace}>
-      <TempListClient />
-    </div>
-  );
+  return <TempListClient />;
 }

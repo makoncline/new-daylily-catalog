@@ -115,6 +115,11 @@ export function getTempListColumns(
             <div className="flex flex-col">
               <CatalogInlineField
                 {...getTempInlineFieldProps(listing, column.id, onUpdate)}
+                fallback={
+                  column.id === "description" && typeof value === "string"
+                    ? value
+                    : undefined
+                }
                 priceErrorRef={priceErrorRef}
               />
               {column.id === "title" &&

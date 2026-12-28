@@ -66,11 +66,15 @@ export function PlaygroundShareDialog({
         ) : (
           <Button
             type="button"
-            className="px-2 max-sm:h-11 max-sm:grow sm:px-4"
+            className="px-2 max-sm:h-11 sm:px-4"
+            aria-label="Get my catalog link"
             disabled={disabled}
           >
             <Link2 aria-hidden="true" className="max-sm:hidden" />
-            Get my catalog link
+            <span>
+              Get <span className="max-sm:hidden">my </span>
+              <span className="max-[365px]:hidden">catalog </span>link
+            </span>
           </Button>
         )}
       </DialogTrigger>
@@ -107,8 +111,8 @@ export function PlaygroundShareDialog({
                   </p>
                 ) : hasLists ? (
                   <p>
-                    Choose one list when you publish. Your download keeps all
-                    your lists.
+                    Use “Choose listings” to add one list. Your download keeps
+                    all your lists.
                   </p>
                 ) : null}
                 {duplicates > 0 && (

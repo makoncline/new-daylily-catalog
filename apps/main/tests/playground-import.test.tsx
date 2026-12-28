@@ -9,8 +9,7 @@ import {
   within,
   waitFor,
 } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { PrivateCatalog } from "@/components/private-catalog";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
 import { TempListClient } from "@/app/(public)/playground/_components/temp-list-client";
 import { useCheckoutCanceledAnalytics } from "@/hooks/use-checkout-canceled-analytics";
@@ -29,6 +28,7 @@ import {
   selectPlaygroundListingsForImport,
 } from "@/app/(public)/playground/_lib/playground-import";
 import {
+  TEMP_LIST_STORAGE_KEY,
   toTempPreviewRow,
   type TempListing,
 } from "@/app/(public)/playground/_lib/temp-list";
@@ -123,16 +123,15 @@ const unmatchedListing: TempListing = {
   cultivarReferenceId: null,
 };
 
+function matchFor(listing: TempListing) {
+  return listing.cultivarReferenceId === happyReturnsMatch.cultivarReferenceId
+    ? happyReturnsMatch
+    : null;
+}
+
 function select(...listings: TempListing[]) {
   return selectPlaygroundListingsForImport(
-    listings.map((listing) =>
-      toTempPreviewRow(
-        listing,
-        listing.cultivarReferenceId === happyReturnsMatch.cultivarReferenceId
-          ? happyReturnsMatch
-          : null,
-      ),
-    ),
+    listings.map((listing) => toTempPreviewRow(listing, matchFor(listing))),
   );
 }
 
@@ -346,6 +345,11 @@ describe("Playground handoff safety", () => {
 
 describe("Continuing from Playground", () => {
   const getLink = { name: "Get my catalog link" };
+  const buyerView = { name: "Buyer view" };
+  const manage = { name: "Manage" };
+  const buyerPreview = { name: "Buyer preview" };
+  const buyerRequest = { name: "Buyer request" };
+  const searchListings = { name: "Search listings..." };
   const shareDialog = { name: "Share your catalog" };
   const publish = { name: "Publish with Pro" };
   const { MONTHLY_USD, ANNUAL_USD } = SUBSCRIPTION_CONFIG.OFFER;
@@ -375,8 +379,10 @@ describe("Continuing from Playground", () => {
 
   function renderPlayground(
     listings: TempListing[],
-    viewerState = "anonymous",
+    viewerState: string | null = "anonymous",
   ) {
+    if (typeof HTMLElement.prototype.scrollIntoView !== "function")
+      HTMLElement.prototype.scrollIntoView = () => undefined;
     vi.stubGlobal("matchMedia", () => new EventTarget());
     vi.stubGlobal(
       "ResizeObserver",
@@ -386,11 +392,149 @@ describe("Continuing from Playground", () => {
         unobserve = vi.fn();
       },
     );
-    mockViewerResponses(() => Response.json({ viewerState }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/catalog-importer/viewer-state")
+          return viewerState
+            ? Response.json({ viewerState })
+            : new Response(null, { status: 503 });
+        if (url === "/api/v1/cultivars/match")
+          return Response.json({
+            results: listings
+              .filter((row) => row.cultivarReferenceId)
+              .map((row) => ({ exactMatch: matchFor(row), candidates: [] })),
+          });
+        throw new Error(`Unexpected request to ${url}`);
+      }),
+    );
     writeTempList(listings);
     render(<TempListClient />);
     return userEvent.setup();
   }
+
+  async function showBuyerView(user: UserEvent) {
+    const button = screen.getByRole("button", buyerView);
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    return screen.getByRole("region", buyerPreview);
+  }
+
+  async function openBuyerRequest(user: UserEvent, count: number) {
+    await user.click(
+      screen.getByRole("button", { name: `View request (${count})` }),
+    );
+    return screen.getByRole("dialog", buyerRequest);
+  }
+
+  it("switches the first linked card from editing to buyer details with cultivar measurements", async () => {
+    const user = renderPlayground([linkedListing]);
+    await screen.findByRole("button", getLink);
+    const mode = within(screen.getByRole("group", { name: "Catalog mode" }));
+    expect(mode.getByRole("button", manage)).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(mode.getByRole("button", buyerView)).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    const cards = screen.getByRole("tabpanel", { name: "Cards" });
+    expect(await within(cards).findByText("Apps, 1986")).toBeVisible();
+    expect(
+      within(cards).getByRole("button", { name: `Edit ${linkedListing.name}` }),
+    ).toBeEnabled();
+    expect(cards).toHaveTextContent("$15.50");
+    expect(cards).not.toHaveTextContent(/3\.15|18″ tall|North bed|B2/);
+    expect(
+      within(cards).queryByRole("button", { name: /^Price for|to cart/ }),
+    ).toBeNull();
+
+    const preview = await showBuyerView(user);
+    expect(screen.getByRole("button", buyerView)).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("button", manage)).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Add flowers" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Cards" })).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: /^Edit |Reset catalog|Print cards|Download spreadsheet/,
+      }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("region", { name: "Save to your account" }),
+    ).toBeNull();
+    expect(within(preview).getByRole("textbox", searchListings)).toBeVisible();
+    const viewListing = { name: `View ${linkedListing.name}` };
+    await user.click(within(preview).getByRole("button", viewListing));
+    const details = screen.getByRole("dialog", viewListing);
+    expect(details.closest(".ph-no-capture.sentry-block")).not.toBeNull();
+    expect(details).toHaveTextContent("Bright yellow rebloomer");
+    expect(details).toHaveTextContent("Spring Sale");
+    expect(details).toHaveTextContent("Bloom Size");
+    expect(details).toHaveTextContent("3.15");
+    expect(details).not.toHaveTextContent(/North bed|B2/);
+    expectPrivateSelectors(
+      details,
+      "Happy Returns",
+      linkedListing.id,
+      "Bright yellow",
+    );
+    await user.click(
+      within(details).getByRole("button", {
+        name: `Add ${linkedListing.name} to cart`,
+      }),
+    );
+    await user.keyboard("{Escape}");
+    await user.click(
+      within(preview).getByRole("button", {
+        name: `${linkedListing.name} is already in cart`,
+      }),
+    );
+    const request = await openBuyerRequest(user, 2);
+    expect(within(request).getByText("$31.00")).toBeVisible();
+  });
+
+  it("explains a missing cultivar and lets the grower unlink it without losing the listing", async () => {
+    vi.stubGlobal("scrollTo", vi.fn());
+    const stale = { ...linkedListing, cultivarReferenceId: "cr-missing" };
+    const user = renderPlayground([stale, unmatchedListing]);
+    const checkLink = { name: "Check cultivar link" };
+    expect(screen.queryByText(/Buyer view hides/)).toBeNull();
+    await screen.findByRole("button", checkLink);
+    const preview = await showBuyerView(user);
+    expect(preview).toHaveTextContent("Buyer view hides 1 listing");
+    expect(preview).toHaveTextContent(
+      "A saved cultivar link is unavailable. Check it in Manage.",
+    );
+    expect(preview).toHaveTextContent(unmatchedListing.name);
+    expect(preview).not.toHaveTextContent(stale.name);
+    expect(within(preview).getByRole("button", getLink)).toBeDisabled();
+
+    await user.click(screen.getByRole("button", manage));
+    await user.click(screen.getByRole("button", checkLink));
+    const editor = within(screen.getByRole("region", { name: "Edit listing" }));
+    expect(
+      editor.getByRole("button", { name: /Select Daylily Database/ }),
+    ).toBeEnabled();
+    await user.click(editor.getByRole("button", { name: "Unlink" }));
+    await user.click(editor.getByRole("button", { name: "Save Changes" }));
+    expect(getTempListSnapshot().listings).toEqual([
+      { ...stale, cultivarReferenceId: null },
+      unmatchedListing,
+    ]);
+    const restored = await showBuyerView(user);
+    expect(restored).not.toHaveTextContent("Buyer view hides");
+    expect(restored).toHaveTextContent(stale.name);
+    expect(restored).toHaveTextContent(unmatchedListing.name);
+    expect(within(restored).getByRole("button", getLink)).toBeEnabled();
+  });
 
   it("lets guests try their own buyer request without saving a cart or replacing the draft", async () => {
     const previous = createPlaygroundImportDraft(select(unmatchedListing));
@@ -411,34 +555,22 @@ describe("Continuing from Playground", () => {
       name: "Other label",
       price: 40,
     };
-    const user = userEvent.setup();
-    mockViewerResponses(() => Response.json({ viewerState: "anonymous" }));
-    render(
-      <PrivateCatalog>
-        <PlaygroundImport
-          rows={select(edited, other, duplicate).rows}
-          disabled={false}
-        />
-      </PrivateCatalog>,
+    const user = renderPlayground([edited, other, duplicate]);
+    await screen.findByRole("button", getLink);
+    vi.mocked(fetch).mockClear();
+    const preview = await showBuyerView(user);
+    expect(preview.closest(".ph-no-capture.sentry-block")).not.toBeNull();
+    expect(preview).not.toHaveTextContent(
+      /North bed|Hold for club|Keep for club|B2|Other label/,
     );
-    const trigger = await screen.findByRole("button", {
-      name: "Preview as buyer",
-    });
-    await user.click(trigger);
-    const dialog = await screen.findByRole("dialog", { name: "Buyer preview" });
-    expect(dialog.closest(".ph-no-capture.sentry-block")).not.toBeNull();
-    expect(dialog).not.toHaveTextContent(
-      /North bed|Hold for club|Keep for club|B2|Spring Sale|Other label/,
-    );
-    expect(dialog).not.toHaveTextContent(
+    expect(preview).not.toHaveTextContent(
       /checkout|Publish with Pro|\/month|\/year/,
     );
-    expect(within(dialog).getByRole("button", getLink)).toBeEnabled();
-    expect(within(dialog).queryByRole("searchbox")).toBeNull();
-    expect(dialog).toHaveTextContent("Single fan · April");
-    expect(dialog).toHaveTextContent(/1 .*review/i);
+    expect(within(preview).getByRole("button", getLink)).toBeEnabled();
+    expect(preview).toHaveTextContent("Single fan · April");
+    expect(preview).toHaveTextContent(/1 .*review/i);
     expectPrivateSelectors(
-      dialog,
+      preview,
       "Happy Returns",
       "Seedling",
       edited.id,
@@ -446,12 +578,16 @@ describe("Continuing from Playground", () => {
       "Single fan",
       "April",
     );
+    for (const listing of [edited, other]) {
+      await user.click(
+        within(preview).getByRole("button", {
+          name: `Add ${listing.name} to cart`,
+        }),
+      );
+    }
+    const dialog = await openBuyerRequest(user, 2);
     const inside = within(dialog);
-    const click = async (name: string | RegExp) =>
-      user.click(inside.getByRole("button", { name }));
-    await click("Add " + edited.name + " to cart");
-    await click("Add " + other.name + " to cart");
-    await click(/View request/);
+    expect(dialog.closest(".ph-no-capture.sentry-block")).not.toBeNull();
     expectPrivateSelectors(
       dialog,
       "Happy Returns",
@@ -467,18 +603,32 @@ describe("Continuing from Playground", () => {
       ["playground_request_viewed"],
     ]);
     expect(inside.getByText("Single fan · April")).toBeVisible();
-    await click("Increase quantity for " + edited.name);
+    await user.click(
+      inside.getByRole("button", {
+        name: `Increase quantity for ${edited.name}`,
+      }),
+    );
     expect(inside.getByText("$32.00")).toBeVisible();
-    await click("Remove " + other.name + " from cart");
+    await user.click(
+      inside.getByRole("button", { name: `Remove ${other.name} from cart` }),
+    );
     expect(inside.getByText("$16.00")).toBeVisible();
     expect(inside.queryByRole("textbox")).toBeNull();
     expect(inside.queryByRole("link")).toBeNull();
-    await click("Back to flowers");
-    await click("Close");
-    expect(trigger).toHaveFocus();
-    await user.click(trigger);
-    expect(screen.queryByRole("button", { name: /View request/ })).toBeNull();
+    expect(
+      inside.queryByRole("button", { name: /send|submit|email/i }),
+    ).toBeNull();
+    expect(dialog).not.toHaveTextContent(/North bed|Keep for club|B2/);
     await user.keyboard("{Escape}");
+    expect(
+      screen.getByRole("button", { name: "View request (2)" }),
+    ).toHaveFocus();
+    await user.click(screen.getByRole("button", manage));
+    expect(screen.queryByRole("region", buyerPreview)).toBeNull();
+    expect(screen.getByRole("region", { name: "Add flowers" })).toBeVisible();
+    await showBuyerView(user);
+    expect(screen.queryByRole("button", { name: /View request/ })).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
     expect(
       Object.entries(localStorage).filter(([key]) => key.startsWith("cart_")),
     ).toEqual(originalCart);
@@ -492,30 +642,20 @@ describe("Continuing from Playground", () => {
   });
 
   it("opens the share offer from a buyer request without starting checkout", async () => {
-    const user = userEvent.setup();
     const duplicate = { ...linkedListing, id: "duplicate" };
-    mockViewerResponses(() => Response.json({ viewerState: "anonymous" }));
-    render(
-      <PrivateCatalog>
-        <PlaygroundImport
-          rows={select(linkedListing, duplicate).rows}
-          disabled={false}
-        />
-      </PrivateCatalog>,
-    );
+    const user = renderPlayground([linkedListing, duplicate]);
+    await screen.findByRole("button", getLink);
+    const preview = await showBuyerView(user);
     await user.click(
-      await screen.findByRole("button", { name: "Preview as buyer" }),
+      within(preview).getByRole("button", {
+        name: `Add ${linkedListing.name} to cart`,
+      }),
     );
-    const preview = screen.getByRole("dialog", { name: "Buyer preview" });
-    const inside = within(preview);
-    await user.click(
-      inside.getByRole("button", { name: `Add ${linkedListing.name} to cart` }),
-    );
-    await user.click(inside.getByRole("button", { name: "View request (1)" }));
-    expect(preview).not.toHaveTextContent(
+    const request = await openBuyerRequest(user, 1);
+    expect(request).not.toHaveTextContent(
       /checkout|Publish with Pro|\/month|\/year/,
     );
-    await user.click(inside.getByRole("button", getLink));
+    await user.click(within(request).getByRole("button", getLink));
     const dialog = await screen.findByRole("dialog", shareDialog);
     expect(dialog.closest(".ph-no-capture.sentry-block")).not.toBeNull();
     expect(dialog).toHaveTextContent(/1 possible duplicate/i);
@@ -527,7 +667,13 @@ describe("Continuing from Playground", () => {
       ["playground_request_viewed"],
       ["playground_offer_viewed"],
     ]);
-    await user.click(within(dialog).getByRole("button", { name: "Sign in" }));
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", buyerRequest)).toHaveTextContent(
+      linkedListing.name,
+    );
+    await user.click(within(request).getByRole("button", getLink));
+    const offer = await screen.findByRole("dialog", shareDialog);
+    await user.click(within(offer).getByRole("button", { name: "Sign in" }));
     expect(push).toHaveBeenCalledWith("/sign-in?returnTo=%2Fplayground");
     expect(currentPlaygroundPublication()).toBeUndefined();
   });
@@ -556,83 +702,116 @@ describe("Continuing from Playground", () => {
     expect(await readCatalogImporterDraft()).toBeNull();
   });
 
+  it("filters buyer cards by list even when the names differ in spacing or case", async () => {
+    const user = renderPlayground([
+      linkedListing,
+      {
+        ...unmatchedListing,
+        id: "seedling-3",
+        name: "Seedling 3",
+        lists: [" spring   SALE "],
+      },
+      { ...unmatchedListing, lists: ["Fall Sale"] },
+    ]);
+    const preview = within(await showBuyerView(user));
+    const url = window.location.href;
+    await user.click(preview.getByRole("button", { name: "Lists" }));
+    await user.click(screen.getByRole("option", { name: "Spring Sale" }));
+    await user.keyboard("{Escape}");
+    const other = { name: `View ${unmatchedListing.name}` };
+    expect(preview.queryByRole("button", other)).toBeNull();
+    expect(
+      preview.getByRole("button", { name: "View Seedling 3" }),
+    ).toBeVisible();
+    expect(
+      preview.getByRole("button", { name: `View ${linkedListing.name}` }),
+    ).toBeVisible();
+    expect(window.location.href).toBe(url);
+    await user.click(preview.getByRole("button", { name: "Reset" }));
+    expect(preview.getByRole("button", other)).toBeVisible();
+  });
+
   it("finds the last flower in a large catalog without searching notes or losing the first pick", async () => {
-    mockViewerResponses(() => Response.json({ viewerState: "anonymous" }));
-    const rows = select(
-      ...Array.from({ length: 600 }, (_, index) => ({
+    const user = renderPlayground(
+      Array.from({ length: 600 }, (_, index) => ({
         ...unmatchedListing,
         id: `lot-${index}`,
         name: index === 599 ? "Cédar’s Gold" : `Bloom ${index + 1}`,
         price: index === 599 ? 16 : 8,
       })),
-    ).rows;
-    const user = userEvent.setup();
-    render(
-      <PrivateCatalog>
-        <PlaygroundImport rows={rows} disabled={false} />
-      </PrivateCatalog>,
     );
-    await user.click(
-      await screen.findByRole("button", { name: "Preview as buyer" }),
-    );
-    const dialog = await screen.findByRole("dialog", { name: "Buyer preview" });
-    const inside = within(dialog);
+    const preview = await showBuyerView(user);
+    const inside = within(preview);
     const click = async (name: string) =>
       user.click(inside.getByRole("button", { name }));
-    const search = inside.getByRole("searchbox", { name: "Search flowers" });
+    const search = inside.getByRole("textbox", searchListings);
+    const url = window.location.href;
+    const heading = inside.getByRole("heading", { name: "Listings" });
+    const summary = heading.closest("#public-search-results-summary")!;
+    const table = heading.closest("#data-table")!;
+    const scrollSummary = vi.spyOn(summary, "scrollIntoView");
+    const scrollTable = vi.spyOn(table, "scrollIntoView");
     expect(search).not.toHaveFocus();
-    expect(inside.getAllByRole("button", { name: /to cart/ })).toHaveLength(6);
-    await click("Show more flowers");
+    expect(inside.getAllByRole("button", { name: /to cart/ })).toHaveLength(12);
     await click("Add Bloom 1 to cart");
+    await click("Go to next page");
+    await waitFor(() => expect(scrollTable).toHaveBeenCalledOnce());
+    expect(window.location.href).toBe(url);
+    expect(inside.getByText("Page 2 of 50")).toBeVisible();
+    expect(inside.queryByText("Bloom 1")).toBeNull();
     fireEvent.change(search, { target: { value: "club" } });
-    expect(inside.getByText("No flowers found.")).toBeVisible();
-    await click("Clear search");
-    expect(inside.queryByText("Bloom 7")).toBeNull();
+    expect(inside.getByText("0 / 600")).toBeVisible();
+    expect(inside.queryByRole("button", { name: /to cart/ })).toBeNull();
+    await click("Reset");
+    expect(inside.getByText("Page 1 of 50")).toBeVisible();
     fireEvent.change(search, { target: { value: "  CEDARS Gold " } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(scrollSummary).toHaveBeenCalledOnce();
+    expect(window.location.href).toBe(url);
+    expect(JSON.stringify(localStorage)).not.toContain("CEDARS");
     expect(inside.queryByText("Bloom 1")).toBeNull();
     await click("Add Cédar’s Gold to cart");
-    expectPrivateSelectors(dialog, "Cédar’s Gold", "lot-599", "CEDARS");
-    await click("View request (2)");
-    expect(inside.getByText("$24.00")).toBeVisible();
-    expect(inside.getByText("Bloom 1")).toBeVisible();
-    expect(inside.getByText("Cédar’s Gold")).toBeVisible();
-    expect(inside.queryByRole("searchbox")).toBeNull();
-    await click("Back to flowers");
-    expect(inside.getByRole("searchbox")).toHaveValue("  CEDARS Gold ");
-    await click("Remove Cédar’s Gold from cart");
-    await click("View request (1)");
-    expect(inside.queryByText("Cédar’s Gold")).toBeNull();
-    expect(inside.getByText("Bloom 1")).toBeVisible();
-    await click("Close");
+    expectPrivateSelectors(preview, "Cédar’s Gold", "lot-599", "CEDARS");
+    const request = within(await openBuyerRequest(user, 2));
+    expect(request.getByText("$24.00")).toBeVisible();
+    expect(request.getByText("Bloom 1")).toBeVisible();
+    expect(request.getByText("Cédar’s Gold")).toBeVisible();
+    expect(request.queryByRole("textbox")).toBeNull();
     await user.click(
-      await screen.findByRole("button", { name: "Preview as buyer" }),
+      request.getByRole("button", { name: "Remove Cédar’s Gold from cart" }),
     );
-    expect(
-      within(await screen.findByRole("dialog")).getByRole("searchbox"),
-    ).toHaveValue("");
+    await user.keyboard("{Escape}");
+    expect(search).toHaveValue("  CEDARS Gold ");
+    const remaining = within(await openBuyerRequest(user, 1));
+    expect(remaining.queryByText("Cédar’s Gold")).toBeNull();
+    expect(remaining.getByText("Bloom 1")).toBeVisible();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", manage));
+    const reopened = await showBuyerView(user);
+    expect(within(reopened).getByRole("textbox", searchListings)).toHaveValue(
+      "",
+    );
+    expect(push).not.toHaveBeenCalled();
   });
 
-  it("keeps sold and unpriced flowers out of a preview request, including after another tab clears a price", async () => {
-    mockViewerResponses(() =>
-      Response.json({ viewerState: "signed_in_nonpro" }),
-    );
+  it("keeps unpriced flowers out of a preview request, including after another tab clears a price", async () => {
     const other = {
       ...unmatchedListing,
       id: "nfs",
       price: null,
       name: "Not for sale",
     };
-    const offer = (listing: TempListing) => (
-      <PlaygroundImport rows={select(other, listing).rows} disabled={false} />
-    );
-    const user = userEvent.setup();
-    const { rerender } = render(offer(priced));
-    await user.click(
-      await screen.findByRole("button", { name: "Preview as buyer" }),
-    );
-    const inside = within(
-      screen.getByRole("dialog", { name: "Buyer preview" }),
-    );
+    const user = renderPlayground([other, priced], "signed_in_nonpro");
+    await screen.findByRole("button", getLink);
+    const inside = within(await showBuyerView(user));
+    await user.click(inside.getByRole("button", { name: "Contact Seller" }));
+    const question = screen.getByRole("dialog", { name: "Contact seller" });
+    expect(question).toHaveTextContent("Nothing is sent in this preview.");
+    expect(within(question).queryByRole("textbox")).toBeNull();
+    expect(
+      within(question).queryByRole("button", { name: /send|submit/i }),
+    ).toBeNull();
+    await user.keyboard("{Escape}");
     expect(inside.getByText("Not for sale")).toBeVisible();
     expect(
       inside.queryByRole("button", { name: "Add Not for sale to cart" }),
@@ -640,14 +819,22 @@ describe("Continuing from Playground", () => {
     await user.click(
       inside.getByRole("button", { name: "Add Seedling - 2 to cart" }),
     );
-    await user.click(inside.getByRole("button", { name: "View request (1)" }));
-    expect(inside.getByRole("button", getLink)).toBeEnabled();
-    rerender(offer({ ...priced, price: null }));
+    const request = await openBuyerRequest(user, 1);
+    expect(within(request).getByRole("button", getLink)).toBeEnabled();
+    act(() => {
+      const newValue = JSON.stringify([other, { ...priced, price: null }]);
+      localStorage.setItem(TEMP_LIST_STORAGE_KEY, newValue);
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: TEMP_LIST_STORAGE_KEY, newValue }),
+      );
+    });
+    expect(screen.queryByRole("dialog", buyerRequest)).toBeNull();
+    expect(screen.queryByRole("button", { name: /View request/ })).toBeNull();
     expect(inside.getByRole("button", getLink)).toBeEnabled();
     expect(inside.queryByRole("button", publish)).toBeNull();
     expect(inside.queryByRole("button", { name: /cart/ })).toBeNull();
-    expect(inside.getByText(/add a price/i)).toBeVisible();
-    await user.click(inside.getByRole("button", { name: "Back to catalog" }));
+    expect(inside.getByText(priced.name)).toBeVisible();
+    await user.click(screen.getByRole("button", manage));
     expect(screen.getByRole("button", getLink)).toBeEnabled();
     expect(trackPlaygroundStage).not.toHaveBeenCalled();
   });
@@ -711,7 +898,13 @@ describe("Continuing from Playground", () => {
     act(() => seen(1));
     expect(trackPlaygroundStage).not.toHaveBeenCalled();
     await user.keyboard("{Escape}");
-    act(() => observers.get(screen.getByRole("button", label))!(0.5));
+    await user.click(screen.getByRole("tab", { name: "Cards" }));
+    const badge = screen.getByText("$24.50");
+    const price = [...observers.keys()].find((target) =>
+      target.contains(badge),
+    );
+    expect(price).toBeDefined();
+    act(() => observers.get(price!)!(0.5));
     expect(trackPlaygroundStage.mock.calls).toEqual([
       ["playground_price_visible"],
     ]);
@@ -725,7 +918,7 @@ describe("Continuing from Playground", () => {
       () => Response.json({}, { status: 503 }),
       () => Response.json({ viewerState: "anonymous" }),
     );
-    render(<PlaygroundImport rows={select(priced).rows} disabled={false} />);
+    render(<PlaygroundImport selection={select(priced)} disabled={false} />);
     await publishWithPro();
     await screen.findByRole("alert");
     expect(screen.queryByRole("dialog", shareDialog)).toBeNull();
@@ -743,10 +936,10 @@ describe("Continuing from Playground", () => {
     ]);
   });
 
-  it("blocks sharing from a card with an invalid price and uses the corrected cents on the first click", async () => {
+  it("blocks buyer view and sharing for an invalid table price and uses the corrected cents on the first click", async () => {
     const user = renderPlayground([priced]);
     const share = await screen.findByRole("button", getLink);
-    await user.click(screen.getByRole("tab", { name: "Cards" }));
+    await user.click(screen.getByRole("tab", { name: "Table" }));
     await user.click(screen.getByRole("button", priceLabel));
     const price = screen.getByRole("spinbutton", priceLabel);
     fireEvent.change(price, { target: { value: "-0.01" } });
@@ -754,9 +947,7 @@ describe("Continuing from Playground", () => {
     expect(price).toHaveAccessibleDescription("Use 0 or more.");
     expect(share).toBeDisabled();
     expect(screen.queryByRole("dialog", shareDialog)).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Preview as buyer" }),
-    ).toBeNull();
+    expect(screen.getByRole("button", buyerView)).toBeDisabled();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
     expect(await readCatalogImporterDraft()).toBeNull();
     expect(push).not.toHaveBeenCalled();
@@ -820,10 +1011,45 @@ describe("Continuing from Playground", () => {
     expect(review).toBeDisabled();
     await user.click(screen.getByRole("tab", { name: "Cards" }));
     expect(review).toBeEnabled();
-    expect(screen.getByRole("button", priceLabel)).toHaveTextContent("$12.39");
+    const cards = within(screen.getByRole("tabpanel", { name: "Cards" }));
+    expect(cards.getByText("$12.39")).toBeVisible();
+    expect(cards.getByText("$0.00")).toBeVisible();
+    expect(cards.queryByRole("button", { name: /^Price for/ })).toBeNull();
+  });
+
+  it("lets Pro members filter and try a request without showing an upgrade or publishing", async () => {
+    const other = {
+      ...priced,
+      id: "unpriced",
+      name: "Not listed for sale",
+      price: null,
+    };
+    const user = renderPlayground([priced, other], "pro");
+    await screen.findByRole("button", { name: "Review for my catalog" });
+    const preview = await showBuyerView(user);
+    const inside = within(preview);
+    expect(inside.queryByRole("button", getLink)).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Price for Seedling B" }),
-    ).toHaveTextContent("$0.00");
+      inside.getByRole("button", { name: `View ${other.name}` }),
+    ).toBeVisible();
+    await user.click(inside.getByRole("button", { name: "For Sale" }));
+    expect(
+      inside.queryByRole("button", { name: `View ${other.name}` }),
+    ).toBeNull();
+    await user.click(
+      inside.getByRole("button", { name: `Add ${priced.name} to cart` }),
+    );
+    const request = await openBuyerRequest(user, 1);
+    expect(request).toHaveTextContent("$12.39");
+    expect(within(request).queryByRole("button", getLink)).toBeNull();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", manage));
+    expect(
+      screen.getByRole("button", { name: "Review for my catalog" }),
+    ).toBeEnabled();
+    expect(getTempListSnapshot().listings).toEqual([priced, other]);
+    expect(push).not.toHaveBeenCalled();
+    expect(trackPlaygroundStage).not.toHaveBeenCalled();
   });
 
   it("keeps the spreadsheet draft and sends only aggregate counts without replacement prompts", async () => {
@@ -835,7 +1061,7 @@ describe("Continuing from Playground", () => {
     mockViewerResponses(() => Response.json({ viewerState: "anonymous" }));
     render(
       <PlaygroundImport
-        rows={select(...listings).rows}
+        selection={select(...listings)}
         disabled={false}
         review={{ count: 5, ready: 3, saved: true, onReview: viewReview }}
       />,
@@ -845,9 +1071,7 @@ describe("Continuing from Playground", () => {
       name: "Save to your account",
     });
     expect(within(panel).getByRole("button", getLink)).toBeEnabled();
-    expect(
-      within(panel).getByRole("button", { name: "Preview as buyer" }),
-    ).toBeEnabled();
+    expect(within(panel).queryByRole("button", buyerView)).toBeNull();
     expect(
       within(panel).getByRole("button", { name: "Sign in" }),
     ).toBeEnabled();
@@ -922,7 +1146,7 @@ describe("Continuing from Playground", () => {
           }),
       );
       const { rerender } = render(
-        <PlaygroundImport rows={select(...oneValid).rows} disabled={false} />,
+        <PlaygroundImport selection={select(...oneValid)} disabled={false} />,
       );
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -930,9 +1154,7 @@ describe("Continuing from Playground", () => {
         "Checking your account",
       );
       expect(screen.queryByRole("button", getLink)).toBeNull();
-      expect(
-        screen.queryByRole("button", { name: "Preview as buyer" }),
-      ).toBeNull();
+      expect(screen.queryByRole("button", buyerView)).toBeNull();
 
       resolveInitial(Response.json({ viewerState: "pro" }));
       await screen.findByRole("button", { name: "Review for my catalog" });
@@ -955,7 +1177,7 @@ describe("Continuing from Playground", () => {
       const twoValid = [linkedListing, unmatchedListing];
       writeTempList(twoValid);
       rerender(
-        <PlaygroundImport rows={select(...twoValid).rows} disabled={false} />,
+        <PlaygroundImport selection={select(...twoValid)} disabled={false} />,
       );
       expect(
         within(panel).getByRole("button", { name: "Review for my catalog" }),
@@ -977,7 +1199,7 @@ describe("Continuing from Playground", () => {
     );
 
     render(
-      <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
+      <PlaygroundImport selection={select(...listings)} disabled={false} />,
     );
     const share = await screen.findByRole("button", getLink);
     expect(
@@ -1020,7 +1242,7 @@ describe("Continuing from Playground", () => {
       () => Response.json({ viewerState: "anonymous" }),
     );
     const first = render(
-      <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
+      <PlaygroundImport selection={select(...listings)} disabled={false} />,
     );
     fireEvent.click(
       await screen.findByRole("button", { name: "Review for my catalog" }),
@@ -1041,7 +1263,7 @@ describe("Continuing from Playground", () => {
       () => Response.json({ viewerState: "signed_in_nonpro" }),
     );
     render(
-      <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
+      <PlaygroundImport selection={select(...listings)} disabled={false} />,
     );
     fireEvent.click(
       await screen.findByRole("button", { name: "Review for my catalog" }),
@@ -1085,7 +1307,7 @@ describe("Continuing from Playground", () => {
     );
 
     render(
-      <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
+      <PlaygroundImport selection={select(...listings)} disabled={false} />,
     );
     const dialog = await openShareDialog();
     timeoutSpy.mockClear();
@@ -1160,7 +1382,7 @@ describe("Continuing from Playground", () => {
     );
 
     render(
-      <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
+      <PlaygroundImport selection={select(...listings)} disabled={false} />,
     );
     expect(timeoutSpy).toHaveBeenCalledWith(PLAYGROUND_VIEWER_TIMEOUT_MS);
 
@@ -1186,15 +1408,13 @@ describe("Continuing from Playground", () => {
     mockViewerResponses(() => Response.json({ viewerState: "anonymous" }));
     render(
       <PlaygroundImport
-        rows={select(linkedListing).rows}
+        selection={select(linkedListing)}
         disabled={false}
         review={{ count: 1, ready: 0, saved: false, onReview }}
       />,
     );
     expect(await screen.findByRole("button", getLink)).toBeDisabled();
-    expect(
-      screen.queryByRole("button", { name: "Preview as buyer" }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", buyerView)).toBeNull();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "This review is not saved",
@@ -1217,7 +1437,7 @@ describe("Continuing from Playground", () => {
       () => Response.json({ viewerState: "pro" }),
     );
     render(
-      <PlaygroundImport rows={select(linkedListing).rows} disabled={false} />,
+      <PlaygroundImport selection={select(linkedListing)} disabled={false} />,
     );
     const dialog = await openShareDialog();
     expect(dialog).toHaveTextContent(MONTHLY_USD);
@@ -1245,19 +1465,22 @@ describe("Continuing from Playground", () => {
     expect(currentPlaygroundPublication()).toBeUndefined();
   });
 
-  it("keeps the free catalog and sends no preview when membership cannot be checked", async () => {
-    const listings = [linkedListing, unmatchedListing];
-    writeTempList(listings);
-    mockViewerResponses(() => new Response(null, { status: 503 }));
-    render(
-      <PlaygroundImport rows={select(...listings).rows} disabled={false} />,
-    );
+  it("keeps the catalog and buyer view available without upgrade offers when membership cannot be checked", async () => {
+    const user = renderPlayground([linkedListing, unmatchedListing], null);
 
     expect(
       await screen.findByText("Could not check your account."),
     ).toBeVisible();
     expect(screen.queryByRole("button", getLink)).toBeNull();
     expect(screen.queryByText(/month|checkout/i)).toBeNull();
+    const preview = await showBuyerView(user);
+    expect(
+      within(preview).getByRole("button", {
+        name: `View ${linkedListing.name}`,
+      }),
+    ).toBeVisible();
+    expect(within(preview).queryByRole("button", getLink)).toBeNull();
+    expect(preview).not.toHaveTextContent(/month|checkout/i);
     expect(await readCatalogImporterDraft()).toBeNull();
     expect(push).not.toHaveBeenCalled();
     expect(capture).not.toHaveBeenCalled();

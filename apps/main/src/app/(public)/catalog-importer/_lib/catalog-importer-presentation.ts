@@ -1,5 +1,9 @@
 import type { OptimizedImageSource } from "@/components/optimized-image";
-import type { AhsDisplayListing } from "@/lib/utils/ahs-display";
+import {
+  decodeLegacyHybridizerValue,
+  getBloomHabitValues,
+  joinDisplayValues,
+} from "@/lib/utils/ahs-display";
 import type {
   CatalogColumnMapping,
   CatalogImportRow,
@@ -88,33 +92,35 @@ function formatCount(value: number | null | undefined) {
 
 export function getCandidateAhsDisplayListing(
   candidate: CultivarMatchCandidate,
-): AhsDisplayListing {
+) {
   return {
     id: candidate.cultivarReferenceId,
     name: candidate.displayName,
     ahsImageUrl: null,
-    hybridizer: candidate.hybridizer,
+    hybridizer: decodeLegacyHybridizerValue(candidate.hybridizer) ?? "unknown",
     year: candidate.year === null ? null : String(candidate.year),
     scapeHeight: formatInches(candidate.scapeHeightIn),
     bloomSize: formatInches(candidate.bloomSizeIn),
-    bloomSeason: candidate.bloomSeason,
-    ploidy: candidate.ploidy,
-    foliageType: candidate.foliageType ?? null,
-    bloomHabit: candidate.bloomHabit ?? (candidate.rebloom ? "Reblooms" : null),
+    bloomSeason: joinDisplayValues([candidate.bloomSeason]),
+    ploidy: joinDisplayValues([candidate.ploidy]),
+    foliageType: joinDisplayValues([candidate.foliageType]),
+    bloomHabit: getBloomHabitValues(candidate).join(", ") || null,
     color: candidate.color,
-    form: candidate.form,
+    form: joinDisplayValues([candidate.form]),
     parentage: candidate.parentage ?? null,
-    fragrance: candidate.fragrance ?? null,
+    fragrance: joinDisplayValues([candidate.fragrance]),
     budcount: formatCount(candidate.budCount),
     branches: formatCount(candidate.branches),
-    sculpting: candidate.sculptedTypes ?? null,
+    sculpting: joinDisplayValues([candidate.sculptedTypes]),
     foliage: null,
     flower: null,
+    awardNames: candidate.awardNames ?? null,
+    flowerShow: candidate.flowerShow ?? null,
   };
 }
 
 export function getCandidateMeta(candidate: CultivarMatchCandidate) {
-  return [candidate.hybridizer, candidate.year]
+  return [decodeLegacyHybridizerValue(candidate.hybridizer), candidate.year]
     .filter((value) => value !== null && value !== "")
     .join(" · ");
 }

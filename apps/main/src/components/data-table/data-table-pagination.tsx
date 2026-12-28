@@ -50,7 +50,10 @@ export function DataTablePagination<TData>({
 
   const scrollToTable = React.useCallback(() => {
     const tableElement = document.getElementById("data-table");
-    tableElement?.scrollIntoView({ behavior: "smooth" });
+    // WebKit cancels a smooth scroll if the new rows change the page height.
+    requestAnimationFrame(() => {
+      tableElement?.scrollIntoView({ behavior: "smooth" });
+    });
   }, []);
 
   return (

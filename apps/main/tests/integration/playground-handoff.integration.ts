@@ -8,6 +8,12 @@ import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
 import { expect, test } from "./fixtures";
 import { importerUser } from "./importer-user";
 import {
+  manageCard,
+  openBuyerRequest,
+  setPlaygroundPrice,
+  showBuyerView,
+} from "./playground-catalog";
+import {
   checkPlaygroundCsv,
   uploadPlaygroundCsv,
   installPlaygroundSearchFixture,
@@ -104,7 +110,7 @@ async function chooseListings(page: Page) {
 }
 
 const cultivars = [
-  { id: "playground-handoff-happy-returns", name: "Happy Returns" },
+  { id: "playground-handoff-happy-returns", name: "Happy Returns", rebloom: 1 },
   { id: "playground-handoff-bela-lugosi", name: "Bela Lugosi" },
   {
     id: "playground-handoff-club-flower",
@@ -126,7 +132,7 @@ let restoreSearch:
   | undefined;
 
 test.beforeAll(async () => {
-  for (const { id, name, image, height } of cultivars) {
+  for (const { id, name, image, height, rebloom } of cultivars) {
     await db.cultivarReference.create({
       data: {
         id,
@@ -147,6 +153,7 @@ test.beforeAll(async () => {
             link_normalized_name: name.toLowerCase(),
             post_title: name,
             scape_height_in: height,
+            rebloom,
           },
         },
       },
@@ -396,9 +403,11 @@ test("anonymous Playground list survives verification, cancel, retry, and reopen
   await expect(getLink).toBeEnabled();
   await expect(signIn).toHaveCount(0);
   await expect(region).not.toContainText(offerText);
-  await region.getByRole("button", { name: "Preview as buyer" }).click();
-  const buyer = page.getByRole("dialog", { name: "Buyer preview" });
-  await buyer.getByRole("button", { name: "Get my catalog link" }).click();
+  const buyer = await showBuyerView(page);
+  await expect(buyer).not.toContainText(
+    /North bed|Row 2|Hold for club sale|Bela Lugosi/,
+  );
+  await page.getByRole("button", { name: "Get my catalog link" }).click();
   await expect(shareDialog).toContainText(proPrice);
   await expect(dialogSignIn).toHaveCount(0);
   await expectCheckoutCount(request, 1);
@@ -634,6 +643,10 @@ test("a guest can dismiss Add photos, then publish and open the saved flower's p
   await page.goto("/playground");
   await addLinkedCultivar(page, "Happy Returns");
   await expect(playgroundOffer(page).getLink).toBeEnabled();
+  const card = page
+    .locator('[data-slot="catalog-listing-card"]')
+    .filter({ hasText: "Happy Returns" });
+  await expect(card).toContainText("Reblooms");
   const saved = await readPlaygroundStorage(page);
   const listingCount = await db.listing.count();
   await page.getByRole("button", { name: "Edit Happy Returns" }).click();
@@ -696,9 +709,9 @@ test("a guest can dismiss Add photos, then publish and open the saved flower's p
   await expect(editPhotos).toBeVisible({ timeout: 15_000 });
   const flower = await db.listing.findFirstOrThrow({
     where: { user: { clerkUserId: importerUser.id }, title: "Happy Returns" },
-    select: { id: true, price: true },
+    select: { id: true, price: true, userId: true, description: true },
   });
-  expect(flower.price).toBe(12.5);
+  expect(flower).toMatchObject({ price: 12.5, description: null });
   await expect(editPhotos).toHaveAttribute(
     "href",
     "/dashboard/listings?editing=" +
@@ -713,6 +726,9 @@ test("a guest can dismiss Add photos, then publish and open the saved flower's p
     page.getByText("Drag and drop an image here, or click to select one"),
   ).toBeInViewport();
   await expectCheckoutCount(request, 1);
+  await page.goto(`/${flower.userId}/search?live=1`);
+  await expect(card).toContainText("Reblooms");
+  await expect(card).toContainText("$12.50");
 });
 
 test("a Pro member gets the Dashboard photo link and can return to the temporary list", async ({
@@ -757,36 +773,44 @@ test("a grower can see which flowers buyers can put in their cart before paying"
   await addLinkedCultivar(page, "Happy Returns");
   await addLinkedCultivar(page, "Bela Lugosi");
   const { region, getLink } = playgroundOffer(page);
-  const open = region.getByRole("button", { name: "Preview as buyer" });
-  const preview = page.getByRole("dialog", { name: "Buyer preview" });
-  const cartButtons = preview.getByRole("button", { name: /^Add .+ to cart$/ });
+  const manage = page.getByRole("button", { name: "Manage", exact: true });
+  await expect(manage).toHaveAttribute("aria-pressed", "true");
   await expect(getLink).toBeEnabled();
   await expect(region).not.toContainText(offerText);
-  await open.click();
-  await expect(preview.getByText("Happy Returns")).toBeVisible();
-  await expect(cartButtons).toHaveCount(0);
-  await expect(preview).toContainText(/add a price/i);
+
+  const preview = await showBuyerView(page);
+  await expect(manage).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Add flowers" })).toBeHidden();
   await expect(
-    preview.getByRole("button", { name: "Get my catalog link" }),
+    page.getByRole("region", { name: "Playground catalog preview" }),
+  ).toBeHidden();
+  await expect(region).toBeHidden();
+  await expect(
+    preview.getByRole("heading", { name: "Happy Returns" }),
+  ).toBeVisible();
+  const cartButtons = preview.getByRole("button", { name: /^Add .+ to cart$/ });
+  await expect(cartButtons).toHaveCount(0);
+  await expect(preview.getByRole("button", { name: /^Edit / })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Get my catalog link" }),
   ).toBeInViewport({ ratio: 1 });
-  await preview.getByRole("button", { name: "Back to catalog" }).click();
-  await expect(open).toBeFocused();
-  const price = { name: "Price for Bela Lugosi" };
-  await page.getByRole("button", price).click();
-  const input = page.getByRole("spinbutton", price);
-  await input.fill("0");
-  await input.press("Enter");
-  await open.click();
-  await expect(preview).toContainText("priced");
+
+  await manage.click();
+  await expect(manage).toHaveAttribute("aria-pressed", "true");
+  await expect(preview).toBeHidden();
+  await setPlaygroundPrice(page, "Bela Lugosi", "0");
+  await expect(manageCard(page, "Bela Lugosi")).toContainText("$0.00");
+  await expect(page.getByRole("button", { name: /to cart$/ })).toHaveCount(0);
+  await showBuyerView(page);
   await expect(cartButtons).toHaveCount(1);
   await preview
     .getByRole("button", { name: "Add Bela Lugosi to cart" })
     .click();
-  await preview.getByRole("button", { name: "View request (1)" }).click();
-  await expect(
-    preview.getByText("$0.00", { exact: true }).last(),
-  ).toBeVisible();
-  await expect(preview).not.toContainText("Happy Returns");
+  const cart = await openBuyerRequest(page, 1);
+  await expect(cart).toContainText(/Subtotal:\s*\$0\.00/);
+  await expect(cart).toContainText("Bela Lugosi");
+  await expect(cart).not.toContainText("Happy Returns");
   await expectCheckoutCount(request, 0);
 });
 
@@ -815,29 +839,69 @@ test("a guest tries a buyer request on a phone and continues with the whole Play
   await page.getByRole("button", { name: "Add ready", exact: true }).click();
   const original = await readPlaygroundStorage(page);
   expect(original).toHaveLength(2);
-  await page.getByRole("button", { name: "Preview as buyer" }).click();
-  const preview = page.getByRole("dialog", { name: "Buyer preview" });
-  await expect(preview).not.toContainText(/West bed|East bed|A1|B1/);
+  const clearEmails = await request.delete(`${provider}/__emails`);
+  expect(clearEmails.ok()).toBe(true);
+  const preview = await showBuyerView(page);
+  const privateData = /West bed|East bed|A1|B1/;
+  await expect(preview).not.toContainText(privateData);
   await expect(preview).toContainText("Single fan");
-  const getLink = preview.getByRole("button", { name: "Get my catalog link" });
-  await expect(getLink).toBeInViewport({ ratio: 1 });
+  await expect(
+    page.getByRole("button", { name: "Get my catalog link" }),
+  ).toBeInViewport({ ratio: 1 });
   await expect(preview).not.toContainText(offerText);
-  const press = async (name: string) =>
-    preview.getByRole("button", { name, exact: true }).click();
-  await press("Add Happy Returns to cart");
-  await press("Add Bela Lugosi to cart");
-  const requestButton = preview.getByRole("button", {
-    name: "View request (2)",
-  });
-  await expect(requestButton).toBeInViewport({ ratio: 1 });
-  await requestButton.click();
-  await expect(preview.getByText("$24.00", { exact: true })).toBeVisible();
-  await press("Increase quantity for Happy Returns");
-  await expect(preview).toContainText("$32.00");
-  await press("Remove Bela Lugosi from cart");
-  await expect(preview).not.toContainText("Bela Lugosi");
-  await expect(preview.locator("input, textarea, form")).toHaveCount(0);
-  await expect(preview).not.toContainText(offerText);
+
+  const search = preview.getByPlaceholder("Search listings...");
+  const cards = preview.locator('[data-slot="catalog-listing-card"]');
+  await expect(cards).toHaveCount(2);
+  await search.fill("West bed");
+  await expect(cards).toHaveCount(0);
+  await search.fill("Happy");
+  await expect(cards).toHaveCount(1);
+  await preview.getByRole("button", { name: "View Happy Returns" }).click();
+  const details = page.getByRole("dialog", { name: "View Happy Returns" });
+  await expect(details).toContainText("Single fan");
+  await expect(details).not.toContainText(privateData);
+  await expect(
+    details.getByRole("link", { name: "Open listing page" }),
+  ).toHaveCount(0);
+  await details.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(search).toHaveValue("Happy");
+  await preview
+    .getByRole("button", { name: "Add Happy Returns to cart" })
+    .click();
+
+  await search.clear();
+  await expect(cards).toHaveCount(2);
+  await preview.getByRole("switch", { name: "Advanced" }).click();
+  await preview
+    .getByRole("textbox", { name: "Description", exact: true })
+    .fill("Double fan");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("Bela Lugosi");
+  await expect(page).toHaveURL("/playground");
+  await preview
+    .getByRole("button", { name: "Add Bela Lugosi to cart" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "View request (2)" }),
+  ).toBeInViewport({ ratio: 1 });
+  const cart = await openBuyerRequest(page, 2);
+  await expect(cart).toContainText(/Subtotal:\s*\$24\.00/);
+  await expect(cart).not.toContainText(privateData);
+  await cart
+    .getByRole("button", { name: "Increase quantity for Happy Returns" })
+    .click();
+  await expect(cart).toContainText(/Subtotal:\s*\$32\.00/);
+  await cart
+    .getByRole("button", { name: "Remove Bela Lugosi from cart" })
+    .click();
+  await expect(cart).not.toContainText("Bela Lugosi");
+  await expect(cart.locator("input, textarea, form")).toHaveCount(0);
+  await expect(
+    cart.getByRole("button", { name: /Send Message|Contact seller/i }),
+  ).toHaveCount(0);
+  await expect(cart).not.toContainText(offerText);
+  const getLink = cart.getByRole("button", { name: "Get my catalog link" });
   await expect(getLink).toBeInViewport({ ratio: 1 });
   await getLink.click();
   const { shareDialog, publish } = playgroundOffer(page);
@@ -845,14 +909,17 @@ test("a guest tries a buyer request on a phone and continues with the whole Play
   await page.keyboard.press("Escape");
   await expect(shareDialog).toHaveCount(0);
   await expect(getLink).toBeFocused();
-  await expect(preview).toContainText("$16.00");
-  await expect(preview).not.toContainText("Bela Lugosi");
+  await expect(cart).toContainText(/Subtotal:\s*\$16\.00/);
+  await expect(cart).not.toContainText("Bela Lugosi");
   await getLink.click();
   await expect(publish).toBeInViewport({ ratio: 1 });
   await expect(
     shareDialog.getByText("After checkout, choose what to publish."),
   ).toBeInViewport({ ratio: 1 });
   await expectCheckoutCount(request, 0);
+  const emails = await request.get(`${provider}/__emails`);
+  expect(emails.ok()).toBe(true);
+  expect(await emails.json()).toEqual([]);
   expect(
     await page.evaluate(() =>
       Object.keys(localStorage).filter((key) => key.startsWith("cart_")),
@@ -902,14 +969,8 @@ test("Playground skips sold-out rows by default from buyer preview through Pro i
   await input.getByRole("button", { name: "Check names", exact: true }).click();
   await page.getByRole("button", { name: "Add ready", exact: true }).click();
 
-  const { region, signIn } = playgroundOffer(page);
-  await region
-    .getByRole("button", { name: "Preview as buyer", exact: true })
-    .click();
-  const preview = page.getByRole("dialog", {
-    name: "Buyer preview",
-    exact: true,
-  });
+  const { signIn } = playgroundOffer(page);
+  const preview = await showBuyerView(page);
   await preview
     .getByRole("button", { name: "Add Happy Returns to cart", exact: true })
     .click();
@@ -920,7 +981,10 @@ test("Playground skips sold-out rows by default from buyer preview through Pro i
     }),
   ).toHaveCount(0);
   await expect(preview).not.toContainText(/Bela Lugosi|Sold out|Bed B4/);
-  await preview.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Manage", exact: true }).click();
+  await expect(page.getByRole("button", { name: /View request/ })).toHaveCount(
+    0,
+  );
 
   await signIn.click();
   await signInToPlayground(page, baseURL);
@@ -1210,10 +1274,7 @@ test("existing Pro skips payment and can go back to Playground without duplicati
     page,
     baseURL,
   );
-  const price = { name: "Price for Seedling A", exact: true };
-  await page.getByRole("button", price).click();
-  await page.getByRole("spinbutton", price).fill("14");
-  await page.getByRole("spinbutton", price).press("Enter");
+  await setPlaygroundPrice(page, "Seedling A", "14");
   await expect(review).toBeEnabled();
   await expect(
     page.getByText(/Your live catalog stays unchanged/),
@@ -1986,10 +2047,7 @@ test("a separate spreadsheet survives Playground reset, sign-in, checkout, editi
   const reviewUrl = page.url();
   await page.getByRole("link", { name: "Edit in Playground" }).click();
   await expect(page).toHaveURL("/playground");
-  const price = { name: "Price for Seedling Guard Check", exact: true };
-  await page.getByRole("button", price).click();
-  await page.getByRole("spinbutton", price).fill("16.50");
-  await page.getByRole("spinbutton", price).press("Enter");
+  await setPlaygroundPrice(page, "Seedling Guard Check", "16.50");
   await review.click();
   const publishListing = await expectPublishReview(page, 1);
   await expect(page).toHaveURL(reviewUrl);
@@ -2253,6 +2311,7 @@ test("a Pro member can save a club list and print a filtered sale card without p
 }) => {
   test.setTimeout(60_000);
   const { userId, review } = await openMemberPlayground(page, baseURL);
+  await expect(review).toBeEnabled();
   const existing = await db.listing.create({
     data: {
       userId,
@@ -2265,9 +2324,10 @@ test("a Pro member can save a club list and print a filtered sale card without p
     include: { lists: true },
   });
   await page.setViewportSize({ width: 390, height: 844 });
+  const saleName = "Club Flower (Double fan)";
   await checkPlaygroundCsv(
     page,
-    "Name,Price,Lists,Private note\nClub Flower,12,Club sale,East bed",
+    `Name,Price,Lists,Private note,Description,Cultivar reference ID\n${saleName},12,Club sale,East bed,Local pickup,playground-handoff-club-flower`,
   );
   await page.getByRole("button", { name: "Add ready", exact: true }).click();
   await expect(
@@ -2279,34 +2339,88 @@ test("a Pro member can save a club list and print a filtered sale card without p
     name: "Playground catalog preview",
   });
   await expect(preview).toContainText("Your live catalog stays unchanged.");
-  await expect(page.getByRole("main")).not.toContainText(
-    /upgrade|publish|sell your|get my catalog link|checkout|\/month|\/year|Sign in/i,
-  );
+  const salesOffer =
+    /upgrade|publish|sell your|get my catalog link|checkout|\/month|\/year|Sign in/i;
+  await expect(page.getByRole("main")).not.toContainText(salesOffer);
   const spreadsheet = page.waitForEvent("download");
   await preview.getByRole("button", { name: "Download spreadsheet" }).click();
   const [sheet] = await readExcelFile(await (await spreadsheet).path());
-  const row = sheet!.data.find((row) => row[0] === "Club Flower")!;
+  const row = sheet!.data.find((row) => row[0] === saleName)!;
   const header = sheet!.data[0]!;
+  expect(row[header.indexOf("Registered name")]).toBe("Club Flower");
   expect(row[header.indexOf("Lists")]).toBe("Club sale");
   expect(row[header.indexOf("Scape height (in)")]).toBe(27);
   expect(row).toContain("East bed");
   await preview
     .getByRole("button", { name: "Search and filters", exact: true })
     .click();
-  await page.getByPlaceholder("Search listings...").fill("Club Flower");
-  await preview
-    .getByRole("button", { name: "Print 1 filtered card", exact: true })
-    .click();
+  const search = preview.getByPlaceholder("Search listings...");
+  await search.fill("Club Flower");
+  const printOne = preview.getByRole("button", {
+    name: "Print 1 filtered card",
+    exact: true,
+  });
+  await expect(printOne).toBeEnabled();
+
+  const buyer = await showBuyerView(page);
+  await expect(page.getByRole("main")).not.toContainText(salesOffer);
+  await expect(review).toBeHidden();
+  await expect(
+    buyer.getByRole("heading", { name: "Seedling A" }),
+  ).toBeVisible();
+  await expect(buyer).toContainText("$12.00");
+  await expect(buyer).not.toContainText(/East bed|Keep for spring|\$37/);
+  await buyer.getByRole("button", { name: "For Sale", exact: true }).click();
+  await expect(buyer.getByRole("heading", { name: "Seedling A" })).toHaveCount(
+    0,
+  );
+  await buyer.getByRole("button", { name: `Add ${saleName} to cart` }).click();
+  const cart = await openBuyerRequest(page, 1);
+  await expect(cart).toContainText(/Subtotal:\s*\$12\.00/);
+  await expect(cart).not.toContainText(salesOffer);
+  await cart.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Manage", exact: true }).click();
+  await expect(search).toHaveValue("Club Flower");
+  await expect(review).toBeEnabled();
+  await printOne.click();
   const print = page.getByRole("region", { name: "Printable cards" });
   await expect(print.getByAltText("First page preview")).toBeVisible({
     timeout: 15000,
   });
   const download = page.waitForEvent("download");
   await print.getByRole("link", { name: "Download PDF", exact: true }).click();
-  const pdf = await readFile(await (await download).path(), "latin1");
-  expect(pdf.match(/\/Type \/Page\b/g)).toHaveLength(1);
-  expect(pdf).toContain("/Subtype /Image");
-  expect(pdf).not.toContain("East bed");
+  const pdf = await readFile(await (await download).path());
+  expect(pdf.toString("latin1")).toContain("/Subtype /Image");
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = getDocument({ data: new Uint8Array(pdf), useSystemFonts: true });
+  try {
+    const document = await task.promise;
+    expect(document.numPages).toBe(1);
+    const card = await document.getPage(1);
+    const { items } = await card.getTextContent();
+    const text = items.map((item) => ("str" in item ? item.str : "")).join(" ");
+    expect(text).toContain(saleName);
+    const { width, height } = card.getViewport({ scale: 1 });
+    const topRight = items.filter(
+      (item) =>
+        "str" in item &&
+        item.transform[4] > width / 2 &&
+        item.transform[5] > height / 2,
+    );
+    expect(topRight).toContainEqual(expect.objectContaining({ str: "$12.00" }));
+    const bottomLeft = items.filter(
+      (item) =>
+        "str" in item &&
+        item.transform[4] + item.width < width / 2 &&
+        item.transform[5] < height / 2,
+    );
+    expect(bottomLeft).toContainEqual(
+      expect.objectContaining({ str: "Local pickup" }),
+    );
+    expect(text).not.toMatch(/East bed|Keep for spring|Seedling A/);
+  } finally {
+    await task.destroy();
+  }
   await print.getByRole("button", { name: "Close printable cards" }).click();
   await page.goto("/dashboard/imports");
   await expect(

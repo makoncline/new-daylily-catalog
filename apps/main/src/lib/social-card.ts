@@ -2,6 +2,14 @@ export const SOCIAL_CARD_SIZE = {
   width: 1200,
   height: 630,
 } as const;
+export const CULTIVAR_SHEET_SIZE = {
+  width: SOCIAL_CARD_SIZE.width,
+  height: 800,
+} as const;
+export const CULTIVAR_NOTE_TOP_HEADER = "X-Cultivar-Note-Top";
+export const CULTIVAR_TEXT_LEFT = 56;
+export const CULTIVAR_TEXT_WIDTH = 490;
+
 const CULTIVAR_SOCIAL_CARD_VERSION = "8";
 
 const SOCIAL_CARD_KINDS = [
@@ -62,7 +70,9 @@ export function getSocialCardImageUrl({
 export function getCultivarShareImagePath(
   segment: string,
   variant: "share" | "print" = "share",
+  layout: "standalone" | "sheet" = "standalone",
 ) {
   const path = `/api/og/cultivar/${encodeURIComponent(segment)}?v=${CULTIVAR_SOCIAL_CARD_VERSION}`;
-  return variant === "print" ? `${path}&variant=print` : path;
+  const image = variant === "print" ? `${path}&variant=print` : path;
+  return layout === "sheet" ? `${image}&layout=sheet` : image;
 }
