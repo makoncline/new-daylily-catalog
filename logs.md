@@ -274,3 +274,9 @@ check current code before applying them.
 [2026-12-27] Cultivar image parity: Playground reads the search index. Public listings read current records. If the image rules change, rebuild a test index and check name matching and the photo filter with an older source image only. The image worker can still use that source.
 
 [2026-12-28] Cultivar card photos: Sharp computes statistics on the input image. Save the crop to a buffer before checking photo contrast. Text on a card with a missing photo can make a full-image check pass.
+
+[2026-12-28] V2 AHS duplicate names: The old delta generator proposed two references for Pink Sparkles. Check incoming names against each other and existing references before deciding which registration to link.
+
+[2026-12-28] AHS award transfers: An award can move between two cultivar IDs. Compare removals with additions by award and year before splitting an import. If one side needs review, hold both sides of the transfer and keep unrelated additions.
+
+[2026-12-28] AHS refresh verification: A saved snapshot had 49 award changes and three image URL changes with no timestamp change. Check full values and verify the exact approved result. A reference delete can detach listings and cascade to images with no foreign key error. Guard associations during recovery.

@@ -1,0 +1,53 @@
+[
+  {
+    "id": "104523",
+    "reason": "Skip the empty Pink Sparkles entry. Use the complete Waldrop entry 105351.",
+    "source": {
+      "post_title": "Pink Sparkles",
+      "post_id": "184256",
+      "primary_hybridizer_name": null,
+      "introduction_date": null,
+      "seedling_number": null,
+      "color": null,
+      "images_count": 0
+    },
+    "related": {
+      "id": "105351",
+      "post_title": "Pink Sparkles",
+      "primary_hybridizer_name": "William R Waldrop",
+      "seedling_number": "20-73"
+    }
+  },
+  {
+    "id": "33878",
+    "reason": "Keep Pink Kiss. Cinnamon Circle belongs to registration 16345.",
+    "current": {
+      "post_title": "Pink Kiss",
+      "link_normalized_name": "pink kiss"
+    },
+    "source": {
+      "post_title": "cinnamon circle",
+      "hybridizer_code_legacy": "Spalding-W.",
+      "introduction_date": "1973-01-01",
+      "seedling_number": "71-66"
+    },
+    "related": {
+      "id": "16345",
+      "post_title": "Cinnamon Circle",
+      "hybridizer_code_legacy": "Harris-Benz",
+      "introduction_date": "1988-01-01",
+      "seedling_number": "GL-MT-1"
+    }
+  },
+  {
+    "id": "104648",
+    "reason": "Keep cr-v2-ahs-104067 for For All the Children. Link it to 104648, retain 104067 as history and check the corrected image.",
+    "source": {
+      "post_title": "For All the Children",
+      "primary_hybridizer_name": "Sandy Holmes",
+      "seedling_number": "R891-5"
+    },
+    "referenceId": "cr-v2-ahs-104067",
+    "replaces": "104067"
+  }
+]

@@ -1,8 +1,10 @@
 // @vitest-environment node
 
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import {
-  copyFileSync,
+  existsSync,
+  writeFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -26,18 +28,8 @@ const SOURCE_FIELD_CONTRACT_PATH = path.join(
   APP_ROOT,
   "scripts/scrape/v2-ahs-source-field-contract.json",
 );
-const COMBINE_SCRIPT_PATH = path.join(
-  APP_ROOT,
-  "scripts/scrape/combine-pages-sqlite.sh",
-);
-const DELTA_SCRIPT_PATH = path.join(
-  APP_ROOT,
-  "scripts/generate-v2-ahs-cultivar-delta-sql.ts",
-);
-const IMPORT_SCRIPT_PATH = path.join(
-  APP_ROOT,
-  "scripts/apply-v2-ahs-cultivar-import.ts",
-);
+const SNAPSHOT_SCRIPT_PATH = path.join(APP_ROOT, "scripts/scrape/snapshot.mjs");
+const CLI = path.join(APP_ROOT, "scripts/ahs/cli.mjs");
 const SCHEMA_MIGRATION_PATH = path.join(
   APP_ROOT,
   "prisma/migrations/20260716203000_add_v2_ahs_source_classification_fields/migration.sql",
@@ -45,6 +37,7 @@ const SCHEMA_MIGRATION_PATH = path.join(
 
 interface RawPageFixture {
   data: {
+    total_count: number;
     results: Array<Record<string, unknown>>;
   };
 }
@@ -60,21 +53,26 @@ function readJson<T>(filePath: string): T {
   return JSON.parse(readFileSync(filePath, "utf8")) as T;
 }
 
-async function combineFixture(tempRoot: string) {
+async function combineFixture(
+  tempRoot: string,
+  fixture = readJson<RawPageFixture>(RAW_PAGE_FIXTURE_PATH),
+) {
   const pageDirectory = path.join(tempRoot, "pages");
   const combinedDbPath = path.join(tempRoot, "cultivars.db");
 
   mkdirSync(pageDirectory, { recursive: true });
-  copyFileSync(RAW_PAGE_FIXTURE_PATH, path.join(pageDirectory, "page_1.json"));
-
-  await execFileAsync("bash", [COMBINE_SCRIPT_PATH], {
-    cwd: path.dirname(COMBINE_SCRIPT_PATH),
-    env: {
-      ...process.env,
-      DB_FILE: combinedDbPath,
-      TEMP_DIR: pageDirectory,
-    },
-  });
+  writeFileSync(
+    path.join(pageDirectory, "page_1.json"),
+    JSON.stringify(fixture),
+  );
+  await execFileAsync(process.execPath, [
+    SNAPSHOT_SCRIPT_PATH,
+    "--dir",
+    pageDirectory,
+    "--output",
+    combinedDbPath,
+    "--offline",
+  ]);
 
   return combinedDbPath;
 }
@@ -143,6 +141,110 @@ function createPreMigrationProdDb(prodDbPath: string) {
 }
 
 describe("V2 AHS source ingestion", () => {
+  it("rejects incomplete, malformed or duplicate pages without publishing a database", async () => {
+    const tempRoot = mkdtempSync(path.join(tmpdir(), "v2-ahs-invalid-"));
+    const fixture = readJson<RawPageFixture>(RAW_PAGE_FIXTURE_PATH);
+    const first = fixture.data.results[0]!;
+    try {
+      fixture.data.results = Array.from({ length: 500 }, (_, i) => ({
+        ...first,
+        id: String(i + 1),
+      }));
+      fixture.data.total_count = 501;
+      await expect(combineFixture(tempRoot, fixture)).rejects.toThrow(
+        "Missing page 2",
+      );
+
+      const last = path.join(tempRoot, "pages/page_2.json");
+      writeFileSync(last, "{");
+      await expect(combineFixture(tempRoot, fixture)).rejects.toThrow("Page 2");
+      const finalPage = (row: Record<string, unknown>, total = 501) =>
+        writeFileSync(
+          last,
+          JSON.stringify({
+            success: true,
+            data: { total_count: total, results: [{ ...first, ...row }] },
+          }),
+        );
+      finalPage({ id: "501" }, 502);
+      await expect(combineFixture(tempRoot, fixture)).rejects.toThrow(
+        "total_count changed",
+      );
+      finalPage({ id: "1" });
+      await expect(combineFixture(tempRoot, fixture)).rejects.toThrow("UNIQUE");
+      finalPage({ id: "501", bud_count: "N/A" });
+      await expect(combineFixture(tempRoot, fixture)).rejects.toThrow(
+        "Invalid bud_count",
+      );
+      finalPage({ id: "501", undocumented: true });
+      await expect(combineFixture(tempRoot, fixture)).rejects.toThrow(
+        "Source fields changed",
+      );
+      expect(existsSync(path.join(tempRoot, "cultivars.db"))).toBe(false);
+
+      const color = `Multiple "quotes" and an apostrophe ' ; DROP TABLE cultivars;`;
+      finalPage({ id: "501", color });
+      const db = new DatabaseSync(await combineFixture(tempRoot, fixture), {
+        readOnly: true,
+      });
+      try {
+        expect(
+          db.prepare("SELECT color FROM cultivars WHERE id='501'").get()?.color,
+        ).toBe(color);
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(tempRoot, { force: true, recursive: true });
+    }
+  }, 20_000);
+
+  it("checks the first page again and resumes only valid saved pages", async () => {
+    const tempRoot = mkdtempSync(path.join(tmpdir(), "v2-ahs-resume-"));
+    try {
+      const stub = path.join(tempRoot, "stub.mjs");
+      const dir = path.join(tempRoot, "pages");
+      const output = path.join(tempRoot, "cultivars.db");
+      writeFileSync(
+        stub,
+        `
+        import { readFileSync } from "node:fs";
+        const row = JSON.parse(readFileSync(${JSON.stringify(RAW_PAGE_FIXTURE_PATH)})).data.results[0];
+        globalThis.fetch = async (url, { body }) => {
+          if (!body) return new Response('var cultivar_search_ajax = {"nonce":"abc"}');
+          const page = Number(body.get("page"));
+          console.log("Requested", page);
+          const results = Array.from({ length: page === 3 ? 1 : 500 }, (_, i) =>
+            ({ ...row, id: String((page - 1) * 500 + i + 1) }));
+          return Response.json({ success: true, data: { total_count: 1001, results } });
+        };
+      `,
+      );
+      const run = () =>
+        execFileAsync(process.execPath, [
+          "--import",
+          stub,
+          SNAPSHOT_SCRIPT_PATH,
+          "--dir",
+          dir,
+          "--output",
+          output,
+        ]);
+      await run();
+      rmSync(output);
+      writeFileSync(path.join(dir, "page_3.json"), "incomplete");
+      const { stdout } = await run();
+      expect(stdout.match(/Requested \d/g)).toEqual([
+        "Requested 1",
+        "Requested 3",
+        "Requested 1",
+      ]);
+      expect(existsSync(output)).toBe(true);
+    } finally {
+      rmSync(tempRoot, { force: true, recursive: true });
+    }
+  }, 20_000);
+
   it("accounts for and stores every captured cultivar-level source key", async () => {
     const fixture = readJson<RawPageFixture>(RAW_PAGE_FIXTURE_PATH);
     const contract = readJson<SourceFieldContract>(SOURCE_FIELD_CONTRACT_PATH);
@@ -196,8 +298,78 @@ describe("V2 AHS source ingestion", () => {
     }
   });
 
+  it("requires explicit identity decisions and guards a paired award move", async () => {
+    const run = randomUUID();
+    const dir = path.join(APP_ROOT, "local/ahs", run);
+    const tempRoot = mkdtempSync(path.join(tmpdir(), "v2-ahs-review-"));
+    try {
+      const baseline = path.join(tempRoot, "baseline.sqlite");
+      createPreMigrationProdDb(baseline);
+      const db = new DatabaseSync(baseline);
+      db.exec(readFileSync(SCHEMA_MIGRATION_PATH, "utf8"));
+      db.exec(`
+        CREATE TABLE Listing(id TEXT PRIMARY KEY,cultivarReferenceId TEXT);
+        CREATE TABLE ImageAsset(id TEXT PRIMARY KEY,cultivarReferenceId TEXT,kind TEXT,status TEXT);
+        INSERT INTO V2AhsCultivar (id,post_title,link_normalized_name,awards_json,updatedAt)
+        VALUES ('81276','Old Name','old name','[{"name":"DCS","year":"2023"}]',CURRENT_TIMESTAMP);
+        INSERT INTO CultivarReference (id,v2AhsCultivarId,normalizedName,updatedAt)
+        VALUES ('stable','81276','old name',CURRENT_TIMESTAMP);
+      `);
+      db.close();
+      const fixture = readJson<RawPageFixture>(RAW_PAGE_FIXTURE_PATH);
+      for (const row of fixture.data.results)
+        row.awards = row.id === "81276" ? [] : [{ name: "DCS", year: "2023" }];
+      await combineFixture(tempRoot, fixture);
+      const command = (action: string, ...args: string[]) =>
+        execFileAsync(process.execPath, [CLI, action, "--run", run, ...args]);
+      await command(
+        "review",
+        "--pages",
+        path.join(tempRoot, "pages"),
+        "--baseline",
+        baseline,
+      );
+      const file = path.join(dir, "selection.json");
+      const initial = readJson<{ report: string }>(file);
+      const select = (include: string[], renames: string[]) =>
+        writeFileSync(
+          file,
+          JSON.stringify({
+            ...initial,
+            include,
+            renames,
+            reason: "Review award transfer",
+          }),
+        );
+      select(["81276"], []);
+      await expect(command("rehearse")).rejects.toThrow("Explicit rename");
+      select(["81276"], ["81276"]);
+      await expect(command("rehearse")).rejects.toThrow(
+        "Partial award transfer",
+      );
+      select(["102174", "81276"], ["81276"]);
+      await command("rehearse");
+      const approved = new DatabaseSync(path.join(dir, "approved.sqlite"), {
+        readOnly: true,
+      });
+      expect(
+        approved
+          .prepare(
+            "SELECT normalizedName FROM CultivarReference WHERE id='stable'",
+          )
+          .get()?.normalizedName,
+      ).toBe("a different kinda buzz");
+      approved.close();
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+      rmSync(tempRoot, { force: true, recursive: true });
+    }
+  }, 20000);
+
   it("preserves flower_show and sculpted fields through combine, delta, import, and Prisma", async () => {
     const tempRoot = mkdtempSync(path.join(tmpdir(), "v2-ahs-refresh-"));
+    const run = randomUUID();
+    const runDir = path.join(APP_ROOT, "local/ahs", run);
     let prisma: PrismaClient | null = null;
 
     try {
@@ -230,48 +402,72 @@ describe("V2 AHS source ingestion", () => {
       const prodDbPath = path.join(tempRoot, "prod.sqlite");
       createPreMigrationProdDb(prodDbPath);
 
-      const deltaOutputPath = path.join(tempRoot, "delta");
-      await execFileAsync(
-        process.execPath,
-        [
-          DELTA_SCRIPT_PATH,
-          "--prod-db",
-          prodDbPath,
-          "--source-db",
-          combinedDbPath,
-          "--output-dir",
-          deltaOutputPath,
-        ],
-        { cwd: APP_ROOT },
-      );
-
-      const summary = readJson<{ counts: { newRows: number; rowsNeedingUpsert: number } }>(
-        path.join(deltaOutputPath, "summary.json"),
-      );
-      expect(summary.counts).toMatchObject({
-        newRows: 2,
-        rowsNeedingUpsert: 2,
-      });
-
       const migrationDb = new DatabaseSync(prodDbPath);
       migrationDb.exec(readFileSync(SCHEMA_MIGRATION_PATH, "utf8"));
-      migrationDb.close();
-
-      await execFileAsync(
-        process.execPath,
-        [
-          IMPORT_SCRIPT_PATH,
-          "--sqlite",
-          prodDbPath,
-          "--import-dir",
-          path.join(deltaOutputPath, "upsert"),
-        ],
-        { cwd: APP_ROOT },
+      migrationDb.exec(
+        "CREATE TABLE Listing(id TEXT PRIMARY KEY,cultivarReferenceId TEXT REFERENCES CultivarReference(id) ON DELETE SET NULL); CREATE TABLE ImageAsset(id TEXT PRIMARY KEY,cultivarReferenceId TEXT REFERENCES CultivarReference(id) ON DELETE CASCADE,kind TEXT,status TEXT);",
       );
-
+      migrationDb.close();
+      const command = (action: string, ...args: string[]) =>
+        execFileAsync(process.execPath, [CLI, action, "--run", run, ...args]);
+      await command(
+        "review",
+        "--pages",
+        path.join(tempRoot, "pages"),
+        "--baseline",
+        prodDbPath,
+      );
+      const selectionPath = path.join(runDir, "selection.json");
+      const selection = readJson<{ report: string }>(selectionPath);
+      await expect(command("rehearse")).rejects.toThrow();
+      writeFileSync(
+        selectionPath,
+        JSON.stringify({
+          ...selection,
+          groups: ["new"],
+          reason: "Add both fixture registrations",
+        }),
+      );
+      const { stdout } = await command("rehearse");
+      expect(stdout).toContain("reverse verified");
+      await expect(command("apply")).rejects.toThrow("Requires --production");
+      const approval = /approval: '([a-f0-9]+)'/.exec(stdout)?.[1] ?? "";
+      await expect(
+        command("apply", "--production", "--approve", approval),
+      ).rejects.toThrow("Offline rehearsals");
+      const approved = path.join(runDir, "approved.sqlite");
+      const exercise = `
+        import assert from "node:assert/strict";
+        import {readFileSync} from "node:fs";
+        import {createClient} from "@libsql/client";
+        import {transact} from "./scripts/ahs/transaction.cjs";
+        import {verify} from "./scripts/ahs/verify.mjs";
+        const dir=${JSON.stringify(runDir)};
+        const json=name=>JSON.parse(readFileSync(dir+"/"+name+".json"));
+        const file=dir+"/approved.sqlite";
+        const c=createClient({url:"file:"+file});
+        const count=async table=>(await c.execute("select count(*) from "+table)).rows[0][0];
+        const reverse=json("reverse");
+        await assert.rejects(transact(c,[...reverse,{sql:"select 0",expected:1}]));
+        assert.equal(await count("CultivarReference"),2);
+        await c.execute("insert into Listing select 'listing',id from CultivarReference limit 1");
+        await c.execute("insert into ImageAsset select 'img',id,'cultivar','ready' from CultivarReference limit 1");
+        await assert.rejects(transact(c,reverse),/mismatch/);
+        assert.equal(await count("ImageAsset"),1);
+        assert.equal(await count("Listing where cultivarReferenceId is not null"),1);
+        await c.execute("update V2AhsCultivar set color='incorrect'");
+        assert.throws(()=>verify(file,dir+"/baseline.sqlite",json("plan"),"forward"),/Incorrect V2AhsCultivar/);
+        await assert.rejects(transact(c,json("forward")));
+        c.close();
+      `;
+      await execFileAsync(process.execPath, [
+        "--input-type=module",
+        "-e",
+        exercise,
+      ]);
       prisma = new PrismaClient({
         adapter: new PrismaLibSql(
-          { url: `file:${prodDbPath}` },
+          { url: `file:${approved}` },
           { timestampFormat: "unixepoch-ms" },
         ),
       });
@@ -303,6 +499,7 @@ describe("V2 AHS source ingestion", () => {
       ]);
     } finally {
       await prisma?.$disconnect();
+      rmSync(runDir, { force: true, recursive: true });
       rmSync(tempRoot, { force: true, recursive: true });
     }
   }, 30_000);

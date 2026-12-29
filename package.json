@@ -6,6 +6,9 @@
   "packageManager": "pnpm@9.12.0",
   "scripts": {
     "main": "pnpm --filter @daylily-catalog/main",
+    "ahs:review": "node apps/main/scripts/ahs/cli.mjs review",
+    "ahs:rehearse": "node apps/main/scripts/ahs/cli.mjs rehearse",
+    "ahs:apply": "node apps/main/scripts/ahs/cli.mjs apply",
     "dev": "TURBO_CACHE_DIR=.turbo turbo run dev --filter=@daylily-catalog/main",
     "build": "TURBO_CACHE_DIR=.turbo turbo run build --filter=@daylily-catalog/main",
     "build:next": "TURBO_CACHE_DIR=.turbo turbo run build:next --filter=@daylily-catalog/main",

@@ -1,153 +1,136 @@
 ---
 name: v2-ahs-refresh
-description: Refresh daylilies.org V2 cultivar data in this repo. Use when fetching a fresh page snapshot, combining it into cultivars.db, generating delta SQL against the local prod copy, rehearsing locally, and only then applying to Turso if explicitly asked.
+description: Check daylilies.org for new or changed cultivars, review AHS data, rehearse or recover a selected refresh, and apply to Turso only with explicit production approval.
 ---
 
-# V2 AHS Refresh
+# V2 AHS refresh
 
-Use this workflow for ongoing `V2AhsCultivar` refreshes.
+Run from the repository root with Node 24.22.3 and pnpm. Use a new run name
+(letters, digits, underscores and hyphens). Keep the private run directory
+under `apps/main/local/ahs/NAME` out of Git. It contains member data.
+Use only one operator per run. Run `pnpm ahs:review --help` for a command
+summary. In a new checkout, first run `pnpm install --frozen-lockfile`.
+To test the workflow offline without a database or credentials, run
+`pnpm main exec vitest run tests/v2-ahs-refresh.integration.test.ts tests/ahs-review.test.ts tests/ahs-publish.test.ts`.
 
-Default stance:
-- use the local prod copy for analysis and rehearsal
-- do not touch Turso unless the user explicitly asks
-- review generated SQL before applying it anywhere
+## 1. Discover
 
-## Inputs
+For a local review, use the existing local production copy. For a fresh
+production comparison, use `--live` only with permission to read production.
+It takes a read-only backup through the running app on makon-dev-0. It needs
+SSH access, gzip, Bash and sqlite3. It does not change the shared local copy.
 
-- live source: `https://daylilies.org/search/` + `https://daylilies.org/wp-admin/admin-ajax.php`
-- local prod copy: `apps/main/prisma/local-prod-copy-daylily-catalog.db`
-- fresh scrape output DB: `apps/main/cultivars.db`
-- delta artifact dir: `apps/main/prisma/data-migrations/v2-ahs-cultivar-delta/`
-
-## Fetch
-
-Run from `apps/main/scripts/scrape` or use absolute paths. `TEMP_DIR` and `DB_FILE` are resolved from the current shell cwd, not the script file location.
-
-```bash
-cd apps/main/scripts/scrape
-TEMP_DIR=../../temp_pages_new ./fetch-pages.sh
+```sh
+pnpm ahs:review --run NAME
+pnpm ahs:review --run NAME --live --previous PREVIOUS_NAME
 ```
 
-What to check:
-- page 1 fetch succeeds and prints a nonce
-- the script prints `Start total_count` and `End total_count`
-- if those totals differ, the snapshot may be unstable; rerun the fetch
+Pick one command. The local default reads
+`apps/main/prisma/local-prod-copy-daylily-catalog.db`. Use `--baseline PATH`
+for another SQLite copy. If production is the goal, start with an authorized
+`--live` review. This still requires separate approval before writing.
+Previous reports are private to each checkout. List `apps/main/local/ahs/`
+and use `--previous` only if the earlier report is available. For an offline replay
+use `--pages PATH_TO_SAVED_PAGES --baseline PATH_TO_SQLITE` instead of
+`--live`. Only a run started with `--live` can go to production.
 
-Keep `PER_PAGE=500` unless the user asks to change it.
+AHS timestamps can miss award and photo changes. Fetch all 500-row pages.
+Rerun the same command after an interrupted fetch. It reuses validated
+pages for up to one hour if the first page and count still match. Use a
+fresh run if those checks fail, if IDs repeat or if page boundaries move.
+Review source format changes before updating the field contract. A stable
+total cannot rule out all mid-scrape edits.
 
-## Combine
+Read `summary.json` for change groups, common before/after pairs, listings
+and image counts, previous holds, exceptions, missing IDs and award moves.
+Inspect `report.json` for details, for example with
+`jq '.rows[] | select(.group=="identity")' report.json` in the run directory.
+Check affected grower listings first. Check repeated replacements as a
+group. Sample the actual records and test any changed vocabulary against
+app filters. For flower show discrepancies prefer the AHS search result and
+check the rendered registration. Check credits, lost values, trait reversals,
+photo reductions and paired awards. Preserve records missing from one snapshot.
 
-```bash
-cd apps/main/scripts/scrape
-TEMP_DIR=../../temp_pages_new DB_FILE=../../cultivars.db ./combine-pages-sqlite.sh
+Check `apps/main/scripts/ahs/exceptions.json` when a previous decision
+reopens. Skip the empty Pink Sparkles 104523. Use Waldrop 105351. Preserve
+Pink Kiss 33878 separately from Cinnamon Circle 16345. Keep the original
+For All the Children reference cr-v2-ahs-104067 linked to 104648, preserve
+the old registration and verify the corrected image. Reconsider decisions
+when the evidence changes.
+
+## 2. Select and rehearse
+
+Edit only `selection.json` in the run directory. Keep its report hash.
+Enter a reason. List approved groups in `groups`, individual IDs in
+`include`, and exclusions from groups in `hold`. IDs are strings. Everything
+else stays unchanged. If there are no changes, report that result and stop.
+For example, to select only reviewed clean new registrations, set
+`"groups": ["new"]` and give the reason. Link candidates and collisions
+still require individual review. Inspect labels, additions and new entries before
+selecting them. Never assume a group is safe by its name alone.
+
+- Select identity, exception and transfer records individually. Check
+  new names against each other and existing references. Check the hybridizer,
+  seedling and registration year before linking an old reference.
+- Add a normalized rename ID to `renames` only after reviewing the old URL
+  and planning redirects if needed. The public page key changes.
+- For a reviewed identity replacement, set `relinks[NEW_ID]` to the object
+  `{"referenceId":"EXISTING_REF","from":"OLD_ID","supersede":["OLD_IMAGE_ID"]}`.
+  List all ready cultivar image IDs. Use an empty array if there are none.
+- Apply both sides of award transfers together or hold both. To keep an
+  unrelated new award while holding the transferred award, use for example
+  `"omitAwards":{"61564":[{"name":"DCS","year":"2023"}]}`.
+
+```sh
+pnpm ahs:rehearse --run NAME
 ```
 
-Verify the combined DB:
+Check the counts, selected values, SQL in `forward.json` and `reverse.json`,
+and the local result in `approved.sqlite`. Rehearsal verifies every changed
+value, the held records, references, image and listing associations, integrity
+and foreign keys. It rehearses the inverse on the same disposable copy.
+Save both digests from the output. Give the user the proposed changes,
+exceptions, remaining risks and rehearsal results. Stop before production
+unless the user explicitly approves this production operation.
 
-```bash
-sqlite3 apps/main/cultivars.db "SELECT COUNT(*) AS row_count, COUNT(DISTINCT id) AS distinct_ids FROM cultivars;"
+## 3. Apply and verify
+
+```sh
+pnpm ahs:apply --run NAME --production --approve APPROVAL_DIGEST
 ```
 
-Expected:
-- `row_count == distinct_ids`
+The command restores a fresh backup before writing. It verifies the target
+and baseline, checks old values and associations in one write transaction,
+then reads back a fresh dump. Large payloads above the 24 MiB operator limit
+need separate reviewed runs. Keep related changes together. This is a local
+precaution to limit writer contention. Never fall back to chunked shell SQL.
 
-If combine reports an invalid page:
-- inspect the bad `page_*.json`
-- refetch that page
-- rerun combine
+After commit, the app syncs the replica and rebuilds search, then parentage.
+Check the publication receipt for fresh indexes, exact new matches, origin
+pages, grower listings, facets and public pages and images. Check exceptional
+records manually. Report any incomplete checks. Run the separate
+[image catch-up](../../../apps/main/docs/generated-cultivar-image-catchup.md)
+after the data is verified. Do not import a full snapshot to stage. Publish
+and sync the realistic seed separately if requested.
 
-## Delta Generation
+## Failure and recovery
 
-Pull a fresh prod copy first:
-
-```bash
-pnpm main env:dev bash scripts/db-backup.sh
-```
-
-Generate the delta against the actual deployed baseline:
-
-```bash
-pnpm main exec node scripts/generate-v2-ahs-cultivar-delta-sql.ts \
-  --prod-db prisma/local-prod-copy-daylily-catalog.db \
-  --source-db cultivars.db
-```
-
-This writes ignored artifacts under `apps/main/prisma/data-migrations/v2-ahs-cultivar-delta/`:
-- `upsert/` chunked one-line SQL for new and changed `V2AhsCultivar` rows
-- `link-new-cultivar-references.sql`
-- `verify.sql`
-- `review-linked-name-drift.sql`
-- `summary.json`
-
-Always inspect `summary.json` before applying anything.
-
-The generator intentionally ignores upstream `last_updated` as a reason to
-update a row. It reports `ignoredLastUpdatedOnlyRows` in `summary.json`, while
-still writing `last_updated` for rows that are new or have real data changes.
-
-## Local Rehearsal
-
-Rehearse on a disposable copy, not the prod copy itself:
-
-```bash
-cd apps/main
-
-cp prisma/local-prod-copy-daylily-catalog.db tests/.tmp/v2-delta-rehearsal.sqlite
-
-node scripts/apply-v2-ahs-cultivar-import.ts \
-  --sqlite tests/.tmp/v2-delta-rehearsal.sqlite \
-  --import-dir prisma/data-migrations/v2-ahs-cultivar-delta/upsert
-
-sqlite3 tests/.tmp/v2-delta-rehearsal.sqlite \
-  < prisma/data-migrations/v2-ahs-cultivar-delta/link-new-cultivar-references.sql
-
-sqlite3 tests/.tmp/v2-delta-rehearsal.sqlite \
-  < prisma/data-migrations/v2-ahs-cultivar-delta/verify.sql
-```
-
-If the delta also includes one-off cleanup SQL, rehearse that on a copy too.
-
-## Turso Apply
-
-Only do this when the user explicitly asks.
-
-```bash
-cd apps/main
-
-node scripts/apply-v2-ahs-cultivar-import.ts \
-  --db daylily-catalog \
-  --import-dir prisma/data-migrations/v2-ahs-cultivar-delta/upsert
-
-turso db shell daylily-catalog \
-  < prisma/data-migrations/v2-ahs-cultivar-delta/link-new-cultivar-references.sql
-
-turso db shell daylily-catalog \
-  < prisma/data-migrations/v2-ahs-cultivar-delta/verify.sql
-```
-
-Apply one-off cleanup SQL only when explicitly requested and after local rehearsal.
-
-## Stage
-
-Do not run the full 100k-row V2 import on stage.
-
-This repo uses `seeded-daylily-catalog` as stage. Refresh it by rebuilding the seeded local DB and syncing that seeded DB:
-
-```bash
-pnpm db:seed:publish
-pnpm db:seed:sync
-```
-
-## Known Limits
-
-- The public daylily search endpoint exposes `last_updated` in row payloads, but it does not support filtering or sorting by `last_updated`. Treat refreshes as fresh snapshots plus delta-vs-prod, not true incremental API syncs.
-- New or edited cultivars can shift alphabetical page boundaries while a scrape is running. The `start/end total_count` check is a stability signal, not a guarantee.
-- Some legacy `AhsListing` cultivars are genuinely absent from the V2/live site. Do not assume every missing V2 link is a normalization bug.
-- A 2026-07-16 comparison found that the WordPress `flower-show-section` taxonomy called `A Different Kinda Buzz` `Seedling`, while the rendered page and `cultivar_search` row called it `Large`. For `flower_show`, use the search payload and check a rendered page when the sources disagree.
-
-## References
-
-- `apps/main/scripts/scrape/fetch-pages.sh`
-- `apps/main/scripts/scrape/combine-pages-sqlite.sh`
-- `apps/main/scripts/generate-v2-ahs-cultivar-delta-sql.ts`
-- `apps/main/scripts/apply-v2-ahs-cultivar-import.ts`
+- Before commit, failure rolls back the transaction. A lost connection can
+  leave the result unknown. Keep all files. Never blindly replay a write
+  or remove a started marker. Compare a fresh dump against the rehearsal.
+- For an uncertain commit or failed publication, repeat the approved command
+  with `--publish-only`. It checks the full result before rebuilding indexes
+  and does not rerun SQL. If the result differs, stop and investigate.
+  Check the previous validated index and any active build before retrying.
+  Compare origin and public responses. If only the CDN is stale, purge only
+  affected URLs when authorized. See [search operations](../../../apps/main/docs/search-candidate-rollout.md).
+- For bad data, review the inverse and get separate explicit recovery approval.
+  Use `pnpm ahs:apply --run NAME --production --undo --approve RECOVERY_DIGEST`.
+  This reverses only this run. It refuses drift, including new listing or
+  image associations on changed references. If blocked, prepare and rehearse
+  a narrower correction to preserve later work. Verify public results again.
+  For a publication retry retain `--undo` and add `--publish-only`.
+- Keep the pre-write compressed dump, plan, commands, decisions and receipts
+  in private storage through the recovery window. Remove redundant local
+  copies. Never restore an entire production database over later member
+  edits as a routine rollback. See [backup recovery](../../../apps/main/docs/db-backup-readme.md).
