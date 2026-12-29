@@ -280,3 +280,7 @@ check current code before applying them.
 [2026-12-28] AHS award transfers: An award can move between two cultivar IDs. Compare removals with additions by award and year before splitting an import. If one side needs review, hold both sides of the transfer and keep unrelated additions.
 
 [2026-12-28] AHS refresh verification: A saved snapshot had 49 award changes and three image URL changes with no timestamp change. Check full values and verify the exact approved result. A reference delete can detach listings and cascade to images with no foreign key error. Guard associations during recovery.
+
+[2026-12-28] Cultivar image backlog: The worker automatically claims only pending rows. Keep the linked backlog check in sync with that query. Failed and rejected rows require an explicit ID and must not block unrelated work.
+
+[2026-12-28] AHS source placeholders: An HTTP 200 response can contain `404.html` or a one-pixel JPEG with substantial metadata. Decode the pixels and check dimensions before counting an AHS image as usable.

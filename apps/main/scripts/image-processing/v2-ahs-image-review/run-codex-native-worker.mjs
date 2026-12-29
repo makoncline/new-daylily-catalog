@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,10 +15,12 @@ import {
   prepareQueueDbForConcurrentWrites,
   updateStatus,
 } from "./review-db.mjs";
+import { InvalidImageError } from "./image-validation.mjs";
+import { findNewestPng, promoteImage } from "./promote-image.mjs";
+import { ensureSourceImage } from "./queue-backlog-source-images.ts";
 import { runRollingWorkerPool } from "./rolling-worker-pool.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
-const PROMOTE_SCRIPT = path.join(SCRIPT_DIR, "promote-codex-native-result.mjs");
 const BACKLOG_SCRIPT =
   process.env.CODEX_BACKLOG_SCRIPT ||
   path.join(SCRIPT_DIR, "queue-backlog-source-images.ts");
@@ -49,8 +51,8 @@ const CODEX_AUTH_PATH = path.resolve(
   process.env.CODEX_AUTH_PATH || path.join(os.homedir(), ".codex", "auth.json"),
 );
 const CODEX_BIN = process.env.CODEX_BIN || "codex";
-const DEFAULT_MODEL = process.env.CODEX_IMAGE_AGENT_MODEL || "gpt-5.6-luna";
-const DEFAULT_EFFORT = process.env.CODEX_IMAGE_AGENT_EFFORT || "high";
+const DEFAULT_MODEL = process.env.CODEX_IMAGE_AGENT_MODEL || "gpt-6-luna";
+const DEFAULT_EFFORT = process.env.CODEX_IMAGE_AGENT_EFFORT || "low";
 const NODE_SQLITE_ARGS = ["--disable-warning=ExperimentalWarning"];
 const USAGE_CHECK_DISABLED = process.env.CODEX_USAGE_CHECK_DISABLED === "1";
 const CLEAN_CODEX_FLAGS = [
@@ -117,7 +119,7 @@ function readPositiveInteger(name, fallback = null) {
 function parseArgs() {
   const id = readOption("--id");
   const limit = readPositiveInteger("--limit", id ? 1 : null);
-  const concurrency = readPositiveInteger("--concurrency", 10);
+  const concurrency = readPositiveInteger("--concurrency", 33);
 
   if (!limit) {
     throw new Error("Pass --limit <count> or --id <queue-id>");
@@ -516,21 +518,6 @@ function createUsageMonitor(intervalMs) {
   };
 }
 
-function findGeneratedPng(sessionId) {
-  const directory = path.join(GENERATED_IMAGES_ROOT, sessionId);
-  if (!fs.existsSync(directory)) return null;
-
-  return (
-    fs
-      .readdirSync(directory, { withFileTypes: true })
-      .filter((entry) => entry.isFile() && entry.name.endsWith(".png"))
-      .map((entry) => path.join(directory, entry.name))
-      .sort(
-        (left, right) => fs.statSync(right).mtimeMs - fs.statSync(left).mtimeMs,
-      )[0] ?? null
-  );
-}
-
 function createGenerationError(
   message,
   response,
@@ -707,7 +694,7 @@ function getQueueStatusSummary() {
   }
 }
 
-function recoverMappedOutputs(staleAfterMs) {
+async function recoverMappedOutputs(staleAfterMs) {
   const database = openQueueDb();
   let rows;
 
@@ -727,6 +714,7 @@ function recoverMappedOutputs(staleAfterMs) {
   }
 
   let recovered = 0;
+  let failed = 0;
   let preserved = 0;
   let reset = 0;
 
@@ -737,14 +725,17 @@ function recoverMappedOutputs(staleAfterMs) {
         ? row.codexNativeAgentId
         : null;
 
+    const updatedAtMs = Date.parse(String(row.updatedAt));
+    const ageMs = Date.now() - updatedAtMs;
+    const fresh = Number.isFinite(updatedAtMs) && ageMs < staleAfterMs;
     if (sessionId) {
-      const imagePath = findGeneratedPng(sessionId);
+      const imagePath = findNewestPng(sessionId, GENERATED_IMAGES_ROOT);
 
       if (!imagePath) {
         log(`recovery no image id=${id} session=${sessionId}`);
       } else {
         try {
-          promote(id, sessionId);
+          await promoteImage(id, sessionId, imagePath);
           recovered += 1;
           log(
             `recovered id=${id} session=${sessionId} image=yes source=${imagePath}`,
@@ -753,18 +744,24 @@ function recoverMappedOutputs(staleAfterMs) {
         } catch (error) {
           const message =
             error instanceof Error ? error.message : String(error);
-          log(
-            `recovery promotion failed id=${id} session=${sessionId} error=${message}`,
-          );
-          preserved += 1;
+          if (error instanceof InvalidImageError && !fresh) {
+            updateStatus(id, "failed", { lastError: message });
+            failed += 1;
+            log(
+              `recovery failed id=${id} session=${sessionId} error=${message}`,
+            );
+          } else {
+            preserved += 1;
+            log(
+              `recovery preserved id=${id} session=${sessionId} error=${message}`,
+            );
+          }
           continue;
         }
       }
     }
 
-    const updatedAtMs = Date.parse(String(row.updatedAt));
-    const ageMs = Date.now() - updatedAtMs;
-    if (Number.isFinite(updatedAtMs) && ageMs < staleAfterMs) {
+    if (fresh) {
       preserved += 1;
       log(
         `recovery preserved id=${id} session=${sessionId ?? "none"} ageSeconds=${Math.round(ageMs / 1_000)} retryAfterSeconds=${Math.ceil((staleAfterMs - ageMs) / 1_000)}`,
@@ -783,22 +780,7 @@ function recoverMappedOutputs(staleAfterMs) {
     );
   }
 
-  return { preserved, recovered, reset };
-}
-
-function promote(id, sessionId) {
-  return execFileSync(
-    process.execPath,
-    [...NODE_SQLITE_ARGS, PROMOTE_SCRIPT, "--id", id, "--agent", sessionId],
-    {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        CODEX_GENERATED_IMAGES_ROOT: GENERATED_IMAGES_ROOT,
-      },
-      maxBuffer: 2 * 1024 * 1024,
-    },
-  );
+  return { failed, preserved, recovered, reset };
 }
 
 function terminate(child, signal = "SIGTERM") {
@@ -921,7 +903,7 @@ function generate(item, args, activeChildren) {
       forceKill = setTimeout(() => terminate(child, "SIGKILL"), 5_000);
     }, args.timeoutMs);
 
-    child.on("close", (code, signal) => {
+    child.on("close", async (code, signal) => {
       const rejectGeneration = (error) => {
         error.durationMs = Date.now() - startedAt;
         error.codexUsage = usage;
@@ -934,7 +916,7 @@ function generate(item, args, activeChildren) {
       if (stdoutBuffer) consumeLine(stdoutBuffer);
 
       if (sessionId) {
-        const imagePath = findGeneratedPng(sessionId);
+        const imagePath = findNewestPng(sessionId, GENERATED_IMAGES_ROOT);
 
         if (!imagePath) {
           if (pendingError) {
@@ -961,7 +943,7 @@ function generate(item, args, activeChildren) {
         }
 
         try {
-          promote(item.id, sessionId);
+          await promoteImage(item.id, sessionId, imagePath);
           resolve({
             durationMs: Date.now() - startedAt,
             id: item.id,
@@ -976,7 +958,7 @@ function generate(item, args, activeChildren) {
             error.codexResponse = responses.join("\n\n");
             error.codexDiagnostics = diagnostics.join("\n\n");
             error.imageCreated = true;
-            error.recoverableImage = true;
+            error.recoverableImage = !(error instanceof InvalidImageError);
             error.sessionId = sessionId;
             rejectGeneration(error);
             return;
@@ -1038,7 +1020,7 @@ async function main() {
   logProdCopyAge();
   prepareQueueDbForConcurrentWrites();
   log(`queue initial ${getQueueStatusSummary()}`);
-  const recovery = recoverMappedOutputs(args.timeoutMs);
+  const recovery = await recoverMappedOutputs(args.timeoutMs);
   log(`queue afterRecovery ${getQueueStatusSummary()}`);
   const activeChildren = new Map();
   const runStartedAt = Date.now();
@@ -1109,6 +1091,9 @@ async function main() {
 
   const processItem = async (item, getSchedulerState) => {
     try {
+      await ensureSourceImage(item.id, item.originalPath);
+      if (getSchedulerState().forceStopping)
+        throw new Error("Worker interrupted");
       const result = await generate(item, args, activeChildren);
       promoted += 1;
       completed += 1;
@@ -1145,7 +1130,12 @@ async function main() {
       completed += 1;
       recordMetrics(error?.durationMs, error?.codexUsage);
 
-      const status = error?.recoverableImage ? "processing" : "failed";
+      const status =
+        error instanceof InvalidImageError && !error.imageCreated
+          ? "source_invalid"
+          : error?.recoverableImage
+            ? "processing"
+            : "failed";
       try {
         updateStatus(item.id, status, { lastError: message });
       } catch (databaseError) {
@@ -1240,7 +1230,7 @@ async function main() {
   }
   log(`queue finish ${getQueueStatusSummary()}`);
   log(
-    `worker finished attempted=${schedulerResult.attempted} completed=${completed} promoted=${promoted} recovered=${recovery.recovered} recoveryPreserved=${recovery.preserved} recoveryReset=${recovery.reset} failed=${failed} interrupted=${interrupted} stopReason=${schedulerResult.stopReason ?? "complete"} successRate=${completed === 0 ? "0.0" : ((promoted / completed) * 100).toFixed(1)}% runLog=${RUN_LOG_PATH} eventsLog=${RUN_EVENTS_PATH}`,
+    `worker finished attempted=${schedulerResult.attempted} completed=${completed} promoted=${promoted} recovered=${recovery.recovered} recoveryPreserved=${recovery.preserved} recoveryReset=${recovery.reset} recoveryFailed=${recovery.failed} failed=${failed} interrupted=${interrupted} stopReason=${schedulerResult.stopReason ?? "complete"} successRate=${completed === 0 ? "0.0" : ((promoted / completed) * 100).toFixed(1)}% runLog=${RUN_LOG_PATH} eventsLog=${RUN_EVENTS_PATH}`,
   );
   removeWorkerState();
   process.removeListener("exit", removeWorkerState);
