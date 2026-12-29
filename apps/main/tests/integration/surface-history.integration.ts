@@ -118,6 +118,12 @@ for (const [device, viewport] of [
           await page.getByRole("button", { name: "Toggle Sidebar" }).click();
         }
         await nextLink.click();
+        await expect(
+          page.getByRole("heading", {
+            name: nextFamily === "lists" ? "Lists" : "Listings",
+            exact: true,
+          }),
+        ).toBeVisible({ timeout: 15_000 });
         await expect(page).toHaveURL(`/dashboard/${nextFamily}`);
         await page.goBack();
         await expect(page).toHaveURL(editorUrl);

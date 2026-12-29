@@ -1981,16 +1981,19 @@ test("a completed import opens and copies the saved public catalog for a buyer",
         : route.abort(),
     );
     await prepare(page, 2);
-    await expect(view).toHaveCount(0);
-    await expect(copy).toHaveCount(0);
-    await updateSlug("import-public-garden");
     const publish = page.getByRole("button", { name: "Import 2 listings" });
     await expect(publish).toBeInViewport({ ratio: 1 });
-    await publish.click();
     await expect(view).toHaveCount(0);
-    await page
-      .getByRole("button", { name: "Import listings", exact: true })
-      .click();
+    await expect(copy).toHaveCount(0);
+    await publish.click();
+    const confirmImport = page.getByRole("button", {
+      name: "Import listings",
+      exact: true,
+    });
+    await expect(confirmImport).toBeEnabled();
+    await expect(view).toHaveCount(0);
+    await updateSlug("import-public-garden");
+    await confirmImport.click();
     const path = await publicImportPath(view, "import-public-garden");
     const startOver = page.getByRole("button", {
       name: "Start over",
