@@ -140,9 +140,9 @@ function createPreMigrationProdDb(prodDbPath: string) {
   db.close();
 }
 
-describe("V2 AHS source ingestion", () => {
+describe("AHS source ingestion", () => {
   it("rejects incomplete, malformed or duplicate pages without publishing a database", async () => {
-    const tempRoot = mkdtempSync(path.join(tmpdir(), "v2-ahs-invalid-"));
+    const tempRoot = mkdtempSync(path.join(tmpdir(), "ahs-invalid-"));
     const fixture = readJson<RawPageFixture>(RAW_PAGE_FIXTURE_PATH);
     const first = fixture.data.results[0]!;
     try {
@@ -200,7 +200,7 @@ describe("V2 AHS source ingestion", () => {
   }, 20_000);
 
   it("checks the first page again and resumes only valid saved pages", async () => {
-    const tempRoot = mkdtempSync(path.join(tmpdir(), "v2-ahs-resume-"));
+    const tempRoot = mkdtempSync(path.join(tmpdir(), "ahs-resume-"));
     try {
       const stub = path.join(tempRoot, "stub.mjs");
       const dir = path.join(tempRoot, "pages");
@@ -270,7 +270,7 @@ describe("V2 AHS source ingestion", () => {
       expect(ignored.reason).not.toBe("");
     }
 
-    const tempRoot = mkdtempSync(path.join(tmpdir(), "v2-ahs-contract-"));
+    const tempRoot = mkdtempSync(path.join(tmpdir(), "ahs-contract-"));
 
     try {
       const combinedDbPath = await combineFixture(tempRoot);
@@ -301,7 +301,7 @@ describe("V2 AHS source ingestion", () => {
   it("requires explicit identity decisions and guards a paired award move", async () => {
     const run = randomUUID();
     const dir = path.join(APP_ROOT, "local/ahs", run);
-    const tempRoot = mkdtempSync(path.join(tmpdir(), "v2-ahs-review-"));
+    const tempRoot = mkdtempSync(path.join(tmpdir(), "ahs-review-"));
     try {
       const baseline = path.join(tempRoot, "baseline.sqlite");
       createPreMigrationProdDb(baseline);
@@ -367,7 +367,7 @@ describe("V2 AHS source ingestion", () => {
   }, 20000);
 
   it("preserves flower_show and sculpted fields through combine, delta, import, and Prisma", async () => {
-    const tempRoot = mkdtempSync(path.join(tmpdir(), "v2-ahs-refresh-"));
+    const tempRoot = mkdtempSync(path.join(tmpdir(), "ahs-refresh-"));
     const run = randomUUID();
     const runDir = path.join(APP_ROOT, "local/ahs", run);
     let prisma: PrismaClient | null = null;

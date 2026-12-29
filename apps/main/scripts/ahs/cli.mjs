@@ -48,7 +48,7 @@ if (opts.help) {
    pnpm ahs:rehearse --run NAME
 3. Only after explicit production approval for this rehearsal
    pnpm ahs:apply --run NAME --production --approve APPROVAL_DIGEST
-   See .codex/skills/v2-ahs-refresh/SKILL.md for decisions, publication retries and recovery.`);
+   See .codex/skills/ahs-refresh/SKILL.md for decisions, publication retries and recovery.`);
   process.exit(0);
 }
 const root = path.resolve(import.meta.dirname, "../../local/ahs");

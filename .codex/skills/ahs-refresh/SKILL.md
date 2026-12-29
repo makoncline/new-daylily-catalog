@@ -1,9 +1,9 @@
 ---
-name: v2-ahs-refresh
+name: ahs-refresh
 description: Check daylilies.org for new or changed cultivars, review AHS data, rehearse or recover a selected refresh, and apply to Turso only with explicit production approval.
 ---
 
-# V2 AHS refresh
+# AHS refresh
 
 Run from the repository root with Node 24.22.3 and pnpm. Use a new run name
 (letters, digits, underscores and hyphens). Keep the private run directory
@@ -11,7 +11,7 @@ under `apps/main/local/ahs/NAME` out of Git. It contains member data.
 Use only one operator per run. Run `pnpm ahs:review --help` for a command
 summary. In a new checkout, first run `pnpm install --frozen-lockfile`.
 To test the workflow offline without a database or credentials, run
-`pnpm main exec vitest run tests/v2-ahs-refresh.integration.test.ts tests/ahs-review.test.ts tests/ahs-publish.test.ts`.
+`pnpm main exec vitest run tests/ahs-refresh.integration.test.ts tests/ahs-review.test.ts tests/ahs-publish.test.ts`.
 
 ## 1. Discover
 

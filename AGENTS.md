@@ -67,7 +67,7 @@ caller-owned and cannot use `--disposable`. The seed is production-derived.
 Keep it out of Git and public evidence.
 
 Use [database migration steps](apps/main/docs/db-migration.md) for schema and
-data changes, [V2 AHS refresh](.codex/skills/v2-ahs-refresh/SKILL.md) for
+data changes, [AHS refresh](.codex/skills/ahs-refresh/SKILL.md) for
 cultivar updates, and [image catch-up](apps/main/docs/generated-cultivar-image-catchup.md)
 for generated cultivar images. Use [VPS deployment](apps/main/docs/deploy-vps.md)
 and [production container smoke](apps/main/docs/prod-like-local-docker-smoke.md)

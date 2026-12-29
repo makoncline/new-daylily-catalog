@@ -148,15 +148,9 @@ pnpm main exec node scripts/image-processing/v2-ahs-image-review/cleanup-importe
 The script leaves `review.sqlite` intact as the durable completion log and
 writes a cleanup manifest under the review data root.
 
-## Related V2 Data Refresh
+## AHS refresh
 
-For newly added or changed V2 cultivar source data, use the V2 AHS refresh
-workflow instead:
-
-```text
-.codex/skills/v2-ahs-refresh/SKILL.md
-```
-
-That process fetches daylilies.org data, builds `apps/main/cultivars.db`,
-generates delta SQL against `apps/main/prisma/local-prod-copy-daylily-catalog.db`,
-and pauses for human review before applying SQL to Turso.
+Use the [ahs-refresh skill](../../../.codex/skills/ahs-refresh/SKILL.md) to
+check for new or changed cultivars. Review and rehearse the selected changes.
+Get explicit approval before writing to production. Verify the refresh before
+starting image catch-up.
