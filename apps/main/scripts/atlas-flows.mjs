@@ -520,6 +520,10 @@ export const ATLAS_FLOWS = [
           path: "src/app/catalog-importer/preview/preview-screen.tsx",
         },
         {
+          label: "Measure anonymous Playground and shared preview actions",
+          path: "src/app/catalog-importer/preview/events.ts",
+        },
+        {
           label: "Validate and expire private price sheets",
           path: "src/server/catalog-importer/preview.ts",
         },
@@ -530,6 +534,10 @@ export const ATLAS_FLOWS = [
         {
           label: "Browser-only workspace and catalog changes",
           path: "src/app/(public)/playground/_components/temp-list-client.tsx",
+        },
+        {
+          label: "Saved Playground listings and cross-tab updates",
+          path: "src/app/(public)/playground/_lib/temp-list-store.ts",
         },
         {
           label: "Cultivar examples with a preview before adding",
@@ -720,6 +728,7 @@ export const ATLAS_FLOWS = [
         "Every public Create your catalog link opens /playground directly. Keep buyer links, the example catalog and For growers. Track the destination without starting signup or payment.",
         "Only /temp-list redirects to /playground. Keep the workspace out of navigation and the sitemap. Mark it noindex. Editing the Playground never changes an account.",
         "Read shared links with a same-origin POST. Keep access codes out of telemetry and storage. Open directly in Playground, preserve edits on return and ask before replacing a different catalog.",
+        "Count prepared actions only for confirmed guests with a current handoff marker and matching saved listings. Send only the preview ID and stage. Keep the marker for checkout.",
         "Show the same price list image on every Playground link preview. Keep catalog data and access codes out of the HTML and response headers.",
         "Read the original browser list. Save edits and unfinished reviews locally. Keep failed additions available for retry. Block writes to unreadable storage until explicit reset. Never overwrite a different tab’s newer save.",
         "Ask before replacing a review. Show added flowers right away, keep unfinished rows separate and allow the next sheet without another upload. Block checkout if the review cannot be saved.",

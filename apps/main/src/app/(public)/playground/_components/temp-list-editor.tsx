@@ -61,6 +61,7 @@ export function TempListEditor({
   viewerState,
   selectedCount,
   guest,
+  trackPrepared,
   onSignIn,
   checkoutDisabled,
   onSave,
@@ -74,6 +75,7 @@ export function TempListEditor({
   viewerState: ReturnType<typeof usePlaygroundViewer>["state"];
   selectedCount?: number;
   guest: boolean;
+  trackPrepared: ReturnType<typeof usePlaygroundViewer>["trackPrepared"];
   checkoutDisabled: boolean;
   onSignIn: () => void;
   onSave: (
@@ -277,6 +279,7 @@ export function TempListEditor({
                   disabled={checkoutDisabled || !name?.trim()}
                   hasPrices={price != null}
                   guest={guest}
+                  trackPrepared={trackPrepared}
                   onSignIn={
                     viewerState === "anonymous" && !dirty ? onSignIn : undefined
                   }

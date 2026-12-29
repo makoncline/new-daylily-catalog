@@ -24,6 +24,7 @@ export function PlaygroundShareDialog({
   photos,
   dirty,
   guest,
+  trackPrepared,
   hasPrices,
   disabled,
   onPublish,
@@ -34,6 +35,7 @@ export function PlaygroundShareDialog({
   photos?: boolean;
   dirty?: boolean;
   guest: boolean;
+  trackPrepared?: (stage: "playground_offer_viewed") => void;
   hasPrices: boolean;
   disabled: boolean;
   onPublish: () => void;
@@ -44,7 +46,9 @@ export function PlaygroundShareDialog({
   return (
     <Dialog
       onOpenChange={(open) => {
-        if (open && guest) {
+        if (!open) return;
+        trackPrepared?.("playground_offer_viewed");
+        if (guest) {
           if (photos) trackPlaygroundStage("playground_photos_clicked");
           trackPlaygroundStage("playground_offer_viewed");
         }

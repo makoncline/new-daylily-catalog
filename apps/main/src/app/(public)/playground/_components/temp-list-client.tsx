@@ -314,7 +314,7 @@ export function TempListClient() {
   const [resetTarget, setResetTarget] = useState<TempListing[] | null>(null);
   const catalogRef = useRef<HTMLElement>(null);
   const reviewRef = useRef<HTMLElement>(null);
-  const viewer = usePlaygroundViewer(listings.length > 0);
+  const viewer = usePlaygroundViewer(listings);
   const starting = !listings.length && !reviewSummary;
   const hasMixedReview =
     readyCount !== uniqueReview.length ||
@@ -1034,6 +1034,7 @@ export function TempListClient() {
           viewerState={viewer.state}
           selectedCount={(checkedIds ?? editing.scopeIds)?.size}
           guest={viewer.isOrganicGuest(rows)}
+          trackPrepared={viewer.trackPrepared}
           onSignIn={viewer.signIn}
           checkoutDisabled={
             !!storageError ||

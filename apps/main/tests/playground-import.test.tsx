@@ -64,7 +64,7 @@ import { resetQueryClient } from "@/trpc/query-client";
 function PlaygroundImport(
   props: Omit<React.ComponentProps<typeof ListingActions>, "viewer">,
 ) {
-  const viewer = usePlaygroundViewer();
+  const viewer = usePlaygroundViewer(getTempListSnapshot().listings);
   return <ListingActions {...props} viewer={viewer} />;
 }
 
@@ -78,7 +78,10 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
 }));
 vi.mock("@/lib/analytics/posthog", () => ({ capturePosthogEvent: capture }));
-vi.mock("@/app/catalog-importer/preview/events", () => ({
+vi.mock("@/app/catalog-importer/preview/events", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/app/catalog-importer/preview/events")
+  >()),
   trackPlaygroundStage,
   trackPlaygroundReady,
 }));
@@ -144,6 +147,8 @@ afterEach(async () => {
   sessionStorage.clear();
   await del(CATALOG_IMPORT_DRAFT_STORAGE_KEY);
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  history.replaceState(null, "", "/");
 });
 
 describe("Playground import draft preparation", () => {
@@ -542,6 +547,8 @@ describe("Continuing from Playground", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
+        if (url === "/catalog-importer/preview/events")
+          return new Response(null, { status: 204 });
         if (url === "/api/catalog-importer/viewer-state")
           return viewerState
             ? Response.json({ viewerState })
@@ -984,6 +991,128 @@ describe("Continuing from Playground", () => {
 
   const priced = { ...unmatchedListing, price: 12.39 };
   const priceLabel = { name: `Price for ${priced.name}` };
+
+  function preparedCopy() {
+    vi.stubEnv("NODE_ENV", "production");
+    history.replaceState(null, "", "/playground");
+    const id = crypto.randomUUID();
+    sessionStorage.setItem(
+      "catalog-preview:ready",
+      JSON.stringify({ id, expires: Date.now() + 60_000 }),
+    );
+    return { id, listing: { ...priced, id: `preview-${id}-1` } };
+  }
+
+  function preparedActions() {
+    return vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => url === "/catalog-importer/preview/events")
+      .map(([, init]) => JSON.parse(String(init?.body)) as unknown);
+  }
+
+  it("measures a guest's prepared copy after a price edit without counting organic steps", async () => {
+    const { id, listing } = preparedCopy();
+    const user = renderPlayground([listing]);
+    await screen.findByRole("button", getLink);
+    await user.click(screen.getByRole("button", priceLabel));
+    fireEvent.change(screen.getByRole("spinbutton", priceLabel), {
+      target: { value: "28" },
+    });
+    await user.keyboard("{Enter}");
+    expect(getTempListSnapshot().listings[0]?.price).toBe(28);
+
+    const print = screen.getByRole("button", { name: "Print cards" });
+    await user.click(print);
+    expect(print).toHaveAttribute("aria-expanded", "true");
+    expect(preparedActions()).toEqual([
+      { preview_id: id, stage: "playground_print_opened" },
+    ]);
+    await user.click(print);
+    await user.click(screen.getByRole("button", { name: "Catalog options" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: "Download spreadsheet" }),
+    );
+    const buyer = await showBuyerView(user);
+    await user.click(
+      within(buyer).getByRole("button", {
+        name: `Add ${listing.name} to cart`,
+      }),
+    );
+    const request = await openBuyerRequest(user, 1);
+    await user.click(within(request).getByRole("button", getLink));
+    const offer = await screen.findByRole("dialog", shareDialog);
+    await user.click(within(offer).getByRole("button", publish));
+    await waitFor(() => expect(push).toHaveBeenCalledOnce());
+    expect(preparedActions()).toEqual(
+      [
+        "playground_print_opened",
+        "playground_download_clicked",
+        "playground_buyer_preview",
+        "playground_request_viewed",
+        "playground_offer_viewed",
+        "playground_pro_clicked",
+      ].map((stage) => ({ preview_id: id, stage })),
+    );
+    expect(trackPlaygroundStage).not.toHaveBeenCalled();
+    expect(trackPlaygroundReady).toHaveBeenCalledOnce();
+  });
+
+  it.each(["pro", "signed_in_nonpro", null])(
+    "keeps prepared actions anonymous-only for %s",
+    async (viewer) => {
+      const { listing } = preparedCopy();
+      const user = renderPlayground([listing], viewer);
+      await waitFor(() =>
+        expect(screen.queryByText("Checking your account…")).toBeNull(),
+      );
+      await user.click(screen.getByRole("button", { name: "Print cards" }));
+      await showBuyerView(user);
+      expect(preparedActions()).toEqual([]);
+      expect(trackPlaygroundStage).not.toHaveBeenCalled();
+    },
+  );
+
+  it("checks the whole saved list even for a single selected card", async () => {
+    const { listing } = preparedCopy();
+    const user = renderPlayground([
+      listing,
+      { ...priced, id: "local", name: "Other" },
+    ]);
+    await screen.findByRole("button", getLink);
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select " + listing.name }),
+    );
+    await user.click(screen.getByRole("button", { name: "Print 1 card" }));
+    await user.click(screen.getByRole("button", { name: "Buyer view (1)" }));
+    expect(preparedActions()).toEqual([]);
+    expect(trackPlaygroundStage).not.toHaveBeenCalled();
+  });
+
+  it("skips a stale click before another tab’s storage event arrives", async () => {
+    const { listing } = preparedCopy();
+    const user = renderPlayground([listing]);
+    await screen.findByRole("button", getLink);
+    const print = screen.getByRole("button", { name: "Print cards" });
+    localStorage.setItem(TEMP_LIST_STORAGE_KEY, JSON.stringify([priced]));
+    await user.click(print);
+    expect(preparedActions()).toEqual([]);
+  });
+
+  it("stops attributing actions when another tab edits the same copy", async () => {
+    const { listing } = preparedCopy();
+    const user = renderPlayground([listing]);
+    await screen.findByRole("button", getLink);
+    const newValue = JSON.stringify([{ ...listing, price: 42 }]);
+    act(() => {
+      localStorage.setItem(TEMP_LIST_STORAGE_KEY, newValue);
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: TEMP_LIST_STORAGE_KEY, newValue }),
+      );
+    });
+    expect(getTempListSnapshot().listings[0]?.price).toBe(42);
+    await showBuyerView(user);
+    expect(preparedActions()).toEqual([]);
+  });
 
   it("measures photo interest without sending listing data or starting an import on sign-in", async () => {
     vi.stubGlobal("scrollTo", vi.fn());
