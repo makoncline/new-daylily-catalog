@@ -319,6 +319,7 @@ export function syncQueue() {
       }
 
       const existing = existingStmt.get(id);
+      if (existing?.status === "source_invalid") continue;
       const editedPath = editedFiles.get(id) ?? null;
       let nextStatus = editedPath ? "review" : "pending";
 
@@ -411,6 +412,7 @@ export function getCounts() {
       legacy: 0,
       rejected: 0,
       failed: 0,
+      sourceInvalid: 0,
     };
 
     for (const row of rows) {
@@ -426,6 +428,7 @@ export function getCounts() {
       if (status === "legacy") result.legacy = count;
       if (status === "rejected") result.rejected = count;
       if (status === "failed") result.failed = count;
+      if (status === "source_invalid") result.sourceInvalid = count;
     }
 
     return result;

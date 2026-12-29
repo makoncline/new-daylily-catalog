@@ -39,6 +39,7 @@ function renderCounts(counts) {
     ["Review", counts.review],
     ["Processing", counts.processing],
     ["Failed", counts.failed],
+    ["Invalid source", counts.sourceInvalid],
     ["Approved", counts.approved],
   ];
 

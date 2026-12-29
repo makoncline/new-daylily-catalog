@@ -4,8 +4,10 @@ import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
+import { InvalidImageError, validateSourceImage } from "./image-validation.mjs";
 import {
   ensureSchema,
   openQueueDb,
@@ -18,6 +20,7 @@ interface BacklogRow {
   id: string;
   postTitle: string | null;
   imageUrl: string;
+  fallbackUrl?: string;
   sourceKind: "v2" | "legacy";
 }
 
@@ -27,7 +30,6 @@ interface ParsedArgs {
   mode: "backlog" | "catchup";
 }
 
-const CLAIMABLE_STATUSES = ["pending", "processing", "failed", "rejected"];
 const RETRIES = 3;
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -83,6 +85,20 @@ function toOptionalString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+function toBacklogRow(row: Record<string, unknown>): BacklogRow {
+  const v2 = toOptionalString(row.image_url);
+  const legacy = toOptionalString(row.legacy_url);
+  const imageUrl = v2 ?? legacy;
+  if (!imageUrl) throw new InvalidImageError("No source URL");
+  return {
+    id: String(row.id),
+    postTitle: toOptionalString(row.post_title),
+    imageUrl,
+    sourceKind: v2 ? "v2" : "legacy",
+    ...(v2 && legacy && v2 !== legacy ? { fallbackUrl: legacy } : {}),
+  };
+}
+
 export function selectBacklogRows(
   database: DatabaseSync,
   excludedIds: ReadonlySet<string>,
@@ -98,14 +114,7 @@ export function selectBacklogRows(
             NULLIF(ahs."name", ''),
             NULLIF(cr."normalizedName", '')
           ) AS "post_title",
-          COALESCE(
-            NULLIF(v2."image_url", ''),
-            NULLIF(ahs."ahsImageUrl", '')
-          ) AS "image_url",
-          CASE
-            WHEN NULLIF(v2."image_url", '') IS NOT NULL THEN 'v2'
-            ELSE 'legacy'
-          END AS "source_kind"
+          v2."image_url", ahs."ahsImageUrl" AS "legacy_url"
         FROM "CultivarReference" cr
         LEFT JOIN "V2AhsCultivar" v2
           ON v2."id" = cr."v2AhsCultivarId"
@@ -145,12 +154,7 @@ export function selectBacklogRows(
     const id = String(row.id);
     if (excludedIds.has(id)) continue;
 
-    selected.push({
-      id,
-      postTitle: toOptionalString(row.post_title),
-      imageUrl: String(row.image_url),
-      sourceKind: row.source_kind === "legacy" ? "legacy" : "v2",
-    });
+    selected.push(toBacklogRow(row));
 
     if (selected.length >= limit) break;
   }
@@ -173,14 +177,7 @@ export function selectCatchupRows(
             NULLIF(ahs."name", ''),
             NULLIF(cr."normalizedName", '')
           ) AS "post_title",
-          COALESCE(
-            NULLIF(v2."image_url", ''),
-            NULLIF(ahs."ahsImageUrl", '')
-          ) AS "image_url",
-          CASE
-            WHEN NULLIF(v2."image_url", '') IS NOT NULL THEN 'v2'
-            ELSE 'legacy'
-          END AS "source_kind"
+          v2."image_url", ahs."ahsImageUrl" AS "legacy_url"
         FROM "CultivarReference" cr
         JOIN "Listing" l
           ON l."cultivarReferenceId" = cr."id"
@@ -210,12 +207,7 @@ export function selectCatchupRows(
     const id = String(row.id);
     if (excludedIds.has(id)) continue;
 
-    selected.push({
-      id,
-      postTitle: toOptionalString(row.post_title),
-      imageUrl: String(row.image_url),
-      sourceKind: row.source_kind === "legacy" ? "legacy" : "v2",
-    });
+    selected.push(toBacklogRow(row));
 
     if (limit !== null && selected.length >= limit) break;
   }
@@ -228,25 +220,17 @@ function readQueueState() {
 
   try {
     ensureSchema(database);
-    const existingIds = new Set(
-      database
-        .prepare(`SELECT "id" FROM "v2_image_review_queue"`)
-        .all()
-        .map((row) => String(row.id)),
+    const existingIds = new Set<string>();
+    const pendingIds: string[] = [];
+    const rows = database.prepare(
+      'SELECT "id", "status" FROM "v2_image_review_queue"',
     );
-    const placeholders = CLAIMABLE_STATUSES.map(() => "?").join(", ");
-    const claimableIds = database
-      .prepare(
-        `
-          SELECT "id"
-          FROM "v2_image_review_queue"
-          WHERE "status" IN (${placeholders})
-        `,
-      )
-      .all(...CLAIMABLE_STATUSES)
-      .map((row) => String(row.id));
-
-    return { claimableIds, existingIds };
+    for (const row of rows.iterate()) {
+      const id = String(row.id);
+      existingIds.add(id);
+      if (row.status === "pending") pendingIds.push(id);
+    }
+    return { pendingIds, existingIds };
   } finally {
     database.close();
   }
@@ -318,6 +302,10 @@ async function downloadImage(url: string, outputPath: string): Promise<void> {
     });
 
     if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      if ([403, 404, 410].includes(response.status)) {
+        throw new InvalidImageError(`HTTP ${response.status}`);
+      }
       throw new Error(`HTTP ${response.status}`);
     }
 
@@ -325,6 +313,7 @@ async function downloadImage(url: string, outputPath: string): Promise<void> {
       Readable.fromWeb(response.body as WebReadableStream),
       fs.createWriteStream(temporaryPath),
     );
+    await validateSourceImage(temporaryPath);
     fs.renameSync(temporaryPath, outputPath);
   } finally {
     clearTimeout(timeout);
@@ -332,61 +321,103 @@ async function downloadImage(url: string, outputPath: string): Promise<void> {
   }
 }
 
+class SourceUnavailableError extends Error {}
+
 async function downloadWithRetries(
-  row: BacklogRow,
+  id: string,
+  url: string,
   outputPath: string,
-): Promise<string | null> {
-  for (let attempt = 1; attempt <= RETRIES; attempt += 1) {
+): Promise<Error | null> {
+  for (let attempt = 1; ; attempt += 1) {
     try {
-      await downloadImage(row.imageUrl, outputPath);
+      await downloadImage(url, outputPath);
       return null;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-
-      if (attempt === RETRIES) return message;
-
+      if (!(error instanceof Error) || "path" in error) throw error;
+      if (error instanceof InvalidImageError || attempt === RETRIES)
+        return error;
       console.warn(
-        `[v2-image-queue] retry=${attempt}/${RETRIES} id=${row.id} error=${message}`,
+        `[v2-image-queue] retry=${attempt}/${RETRIES} id=${id} error=${error.message}`,
       );
+      await delay(250 * attempt);
     }
   }
-
-  return "Download failed";
 }
 
-function insertQueueRow(row: BacklogRow, originalPath: string): void {
-  const database = openQueueDb();
-  const now = new Date().toISOString();
-
+function lookupSource(id: string): BacklogRow {
+  const database = new DatabaseSync(PROD_COPY_DB_PATH, { readOnly: true });
   try {
-    ensureSchema(database);
-    database
+    const row = database
       .prepare(
         `
-          INSERT OR IGNORE INTO "v2_image_review_queue" (
-            "id",
-            "postTitle",
-            "originalPath",
-            "editedPath",
-            "status",
-            "attempts",
-            "lastError",
-            "promptVersion",
-            "createdAt",
-            "updatedAt"
-          ) VALUES (?, ?, ?, NULL, 'pending', 0, NULL, NULL, ?, ?)
-        `,
+      SELECT cr.id, v2.image_url, ahs.ahsImageUrl AS legacy_url
+      FROM CultivarReference cr
+      LEFT JOIN V2AhsCultivar v2 ON v2.id = cr.v2AhsCultivarId
+      LEFT JOIN AhsListing ahs ON ahs.id = cr.ahsId
+      WHERE cr.id = ?
+    `,
       )
-      .run(row.id, row.postTitle, originalPath, now, now);
+      .get(id);
+    if (!row) throw new InvalidImageError(`No source record for ${id}`);
+    return toBacklogRow(row);
   } finally {
     database.close();
   }
 }
 
-function insertSourceInvalidRow(
+export async function ensureSourceImage(
+  id: string,
+  originalPath: string,
+  row?: BacklogRow,
+): Promise<void> {
+  if (fs.existsSync(originalPath)) {
+    try {
+      await validateSourceImage(originalPath);
+      return;
+    } catch (error) {
+      if (!(error instanceof InvalidImageError)) throw error;
+      console.warn(
+        `[v2-image-queue] invalid cache id=${id} error=${error.message}`,
+      );
+    }
+  }
+
+  if (
+    path.dirname(originalPath) !== ORIGINALS_DIR ||
+    path.parse(originalPath).name !== id
+  ) {
+    throw new Error(`Refusing to replace an unexpected source path for ${id}`);
+  }
+  const { imageUrl, fallbackUrl, sourceKind } = row ?? lookupSource(id);
+  fs.mkdirSync(ORIGINALS_DIR, { recursive: true });
+  const primaryError = await downloadWithRetries(id, imageUrl, originalPath);
+  if (!primaryError) return;
+
+  let message = `${sourceKind}: ${primaryError.message}`;
+  let invalid = primaryError instanceof InvalidImageError;
+  if (fallbackUrl) {
+    console.warn(
+      `[v2-image-queue] trying legacy id=${id} v2Error=${primaryError.message}`,
+    );
+    const legacyError = await downloadWithRetries(
+      id,
+      fallbackUrl,
+      originalPath,
+    );
+    if (!legacyError) return;
+    message += `, legacy: ${legacyError.message}`;
+    invalid = invalid && legacyError instanceof InvalidImageError;
+  }
+
+  if (invalid) throw new InvalidImageError(message);
+  throw new SourceUnavailableError(message);
+}
+
+function insertQueueRow(
   row: BacklogRow,
   originalPath: string,
-  error: string,
+  status: "pending" | "source_invalid" | "failed",
+  error: string | null = null,
 ): void {
   const database = openQueueDb();
   const now = new Date().toISOString();
@@ -407,10 +438,10 @@ function insertSourceInvalidRow(
             "promptVersion",
             "createdAt",
             "updatedAt"
-          ) VALUES (?, ?, ?, NULL, 'source_invalid', 0, ?, NULL, ?, ?)
+          ) VALUES (?, ?, ?, NULL, ?, 0, ?, NULL, ?, ?)
         `,
       )
-      .run(row.id, row.postTitle, originalPath, error, now, now);
+      .run(row.id, row.postTitle, originalPath, status, error, now, now);
   } finally {
     database.close();
   }
@@ -418,7 +449,7 @@ function insertSourceInvalidRow(
 
 async function main() {
   const args = parseArgs();
-  const { claimableIds, existingIds } = readQueueState();
+  const { pendingIds, existingIds } = readQueueState();
 
   const prodDatabase = new DatabaseSync(PROD_COPY_DB_PATH, {
     open: true,
@@ -428,14 +459,11 @@ async function main() {
 
   try {
     if (args.mode === "backlog") {
-      const linkedClaimableIds = findLinkedCultivarIds(
-        prodDatabase,
-        claimableIds,
-      );
+      const linkedPendingIds = findLinkedCultivarIds(prodDatabase, pendingIds);
 
-      if (linkedClaimableIds.length > 0) {
+      if (linkedPendingIds.length > 0) {
         throw new Error(
-          `Refusing to add backlog while ${linkedClaimableIds.length} linked-listing queue rows remain.`,
+          `Refusing to add backlog while ${linkedPendingIds.length} linked-listing queue rows remain.`,
         );
       }
     }
@@ -458,7 +486,6 @@ async function main() {
     return;
   }
 
-  fs.mkdirSync(ORIGINALS_DIR, { recursive: true });
   const originals = mapOriginalsById();
   let queued = 0;
   let failed = 0;
@@ -468,20 +495,27 @@ async function main() {
     const outputPath =
       existingPath ??
       path.join(ORIGINALS_DIR, `${row.id}${getFileExtension(row.imageUrl)}`);
-    const error = existingPath
-      ? null
-      : await downloadWithRetries(row, outputPath);
-
-    if (error) {
+    try {
+      await ensureSourceImage(row.id, outputPath, row);
+    } catch (error) {
+      if (
+        !(
+          error instanceof InvalidImageError ||
+          error instanceof SourceUnavailableError
+        )
+      )
+        throw error;
+      const status =
+        error instanceof InvalidImageError ? "source_invalid" : "failed";
       failed += 1;
-      insertSourceInvalidRow(row, outputPath, error);
+      insertQueueRow(row, outputPath, status, error.message);
       console.warn(
-        `[v2-image-queue] source_invalid id=${row.id} title=${row.postTitle ?? ""} error=${error}`,
+        `[v2-image-queue] ${status} id=${row.id} title=${row.postTitle ?? ""} error=${error}`,
       );
       continue;
     }
 
-    insertQueueRow(row, outputPath);
+    insertQueueRow(row, outputPath, "pending");
     queued += 1;
     console.log(
       `[v2-image-queue] queued id=${row.id} title=${row.postTitle ?? ""}`,

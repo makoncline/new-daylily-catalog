@@ -5,6 +5,12 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
+import {
+  createTestPng,
+  createQueueDatabase,
+  createWorkerFixture,
+} from "./helpers/codex-native-worker-fixture";
+
 const appRoot = process.cwd();
 const scriptRoot = path.join(
   appRoot,
@@ -92,7 +98,7 @@ describe("Codex-native image agent mapping", () => {
     );
   });
 
-  it("refuses a mismatched agent before promoting the recorded output", () => {
+  it("refuses a mismatched agent before promoting the recorded output", async () => {
     const temporaryRoot = fs.mkdtempSync(
       path.join(os.tmpdir(), "codex-image-mapping-"),
     );
@@ -115,7 +121,8 @@ describe("Codex-native image agent mapping", () => {
     fs.mkdirSync(path.dirname(wrongOutput), { recursive: true });
     fs.mkdirSync(reviewRoot, { recursive: true });
     fs.writeFileSync(originalPath, "original");
-    fs.writeFileSync(correctOutput, "correct-output");
+    const png = await createTestPng();
+    fs.writeFileSync(correctOutput, png);
     fs.writeFileSync(wrongOutput, "wrong-output");
 
     const database = new DatabaseSync(databasePath);
@@ -183,8 +190,13 @@ describe("Codex-native image agent mapping", () => {
     );
 
     expect(
-      fs.readFileSync(path.join(reviewRoot, "edited", "cr-test.png"), "utf8"),
-    ).toBe("correct-output");
+      fs
+        .readFileSync(path.join(reviewRoot, "edited", "cr-test.png"))
+        .equals(png),
+    ).toBe(true);
+    expect(
+      fs.existsSync(path.join(reviewRoot, "codex-native-candidates")),
+    ).toBe(false);
 
     const verifiedDatabase = new DatabaseSync(databasePath, {
       readOnly: true,
@@ -201,4 +213,43 @@ describe("Codex-native image agent mapping", () => {
       codexNativeAgentId: "agent-correct",
     });
   });
+});
+
+it("checks explicit PNGs before replacing an edited image", async () => {
+  const { dataRoot, databasePath, reviewRoot, temporaryRoot } =
+    createWorkerFixture("codex-explicit-");
+  temporaryRoots.push(temporaryRoot);
+  const database = createQueueDatabase(databasePath);
+  database.exec(`
+    INSERT INTO v2_image_review_queue (id,originalPath,status,createdAt,updatedAt)
+    VALUES ('cr-test','original.jpg','pending','now','now');
+  `);
+  database.close();
+  const source = path.join(temporaryRoot, "generated.png");
+  const edited = path.join(reviewRoot, "edited", "cr-test.png");
+  const promote = () =>
+    spawnSync(
+      process.execPath,
+      [
+        path.join(scriptRoot, "promote-codex-native-result.mjs"),
+        "--id",
+        "cr-test",
+        "--src",
+        source,
+      ],
+      {
+        encoding: "utf8",
+        env: { ...process.env, V2_AHS_IMAGE_REVIEW_DATA_ROOT: dataRoot },
+      },
+    );
+  const png = await createTestPng();
+  fs.writeFileSync(source, png);
+  const result = promote();
+  expect(result.status, result.stderr).toBe(0);
+  fs.writeFileSync(source, png.subarray(0, Math.floor(png.length / 2)));
+  expect(promote().status).toBe(1);
+  expect(fs.readFileSync(edited).equals(png)).toBe(true);
+  expect(fs.existsSync(path.join(reviewRoot, "codex-native-candidates"))).toBe(
+    false,
+  );
 });

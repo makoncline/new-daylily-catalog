@@ -1,22 +1,18 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
+import { setImmediate } from "node:timers/promises";
+import {
+  DATA_ROOT,
+  ORIGINALS_DIR,
+  PROD_COPY_DB_PATH,
+  REVIEW_DB_PATH,
+  REVIEW_EDITED_DIR,
+  REVIEW_ROOT,
+} from "./review-db.mjs";
 
-const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
-const APP_ROOT = path.resolve(SCRIPT_DIR, "../../..");
-const DATA_ROOT = path.resolve(
-  process.env.V2_AHS_IMAGE_REVIEW_DATA_ROOT ||
-    path.join(os.homedir(), "daylily-catalog-image-processing"),
-);
-const REVIEW_ROOT = path.join(DATA_ROOT, "v2-ahs-image-review");
-const REVIEW_DB_PATH = path.join(REVIEW_ROOT, "review.sqlite");
-const PROD_COPY_DB_PATH = path.join(
-  APP_ROOT,
-  "prisma",
-  "local-prod-copy-daylily-catalog.db",
-);
+const WORKER_LOCK = path.join(REVIEW_ROOT, "codex-native-worker.lock");
+const IMAGE_HOME = path.join(REVIEW_ROOT, "codex-image-home");
 const CANDIDATES_DIR = path.join(REVIEW_ROOT, "codex-native-candidates");
 const MANIFESTS_DIR = path.join(REVIEW_ROOT, "manifests");
 
@@ -95,37 +91,67 @@ function readImportedRows() {
     return database
       .prepare(
         `
-          SELECT "id", "originalPath", "editedPath"
-          FROM "v2_image_review_queue"
+          SELECT * FROM (
+            SELECT "id", "originalPath", "editedPath", "status",
+              CASE WHEN COUNT(*) OVER (PARTITION BY "codexNativeAgentId") = 1
+                THEN "codexNativeAgentId" END AS "agentId"
+            FROM "v2_image_review_queue"
+          )
           WHERE "status" = 'imported'
           ORDER BY "id" ASC
         `,
       )
-      .all()
-      .map((row) => ({
-        id: String(row.id),
-        originalPath:
-          typeof row.originalPath === "string" ? row.originalPath : null,
-        editedPath: typeof row.editedPath === "string" ? row.editedPath : null,
-      }));
+      .all();
   } finally {
     database.close();
   }
 }
 
-function isInsideDataRoot(filePath) {
-  const resolvedRoot = path.resolve(DATA_ROOT);
-  const resolvedPath = path.resolve(filePath);
+// Resolve the configured root once. Never follow symlinks below it.
+const realRoot = fs.realpathSync(DATA_ROOT);
+
+function isLocalPath(filePath) {
+  const relative = path.relative(DATA_ROOT, filePath);
   return (
-    resolvedPath === resolvedRoot ||
-    resolvedPath.startsWith(`${resolvedRoot}${path.sep}`)
+    !relative.startsWith("..") &&
+    !path.isAbsolute(relative) &&
+    fs.realpathSync(filePath) === path.join(realRoot, relative)
   );
+}
+
+function collectWorkerFiles(owners, filesByPath) {
+  for (const kind of ["generated", "session"]) {
+    const root = path.join(
+      IMAGE_HOME,
+      kind === "generated" ? "generated_images" : "sessions",
+    );
+    if (!fs.existsSync(root) || !isLocalPath(root)) continue;
+    for (const entry of fs.readdirSync(root, {
+      recursive: true,
+      withFileTypes: true,
+    })) {
+      if (!entry.isFile()) continue;
+      const agentId =
+        kind === "generated"
+          ? path.dirname(entry.parentPath) === root &&
+            entry.name.endsWith(".png") &&
+            path.basename(entry.parentPath)
+          : /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl$/.exec(
+              entry.name,
+            )?.[1];
+      const id = owners.get(agentId);
+      if (!id) continue;
+      const filePath = path.join(entry.parentPath, entry.name);
+      filesByPath.set(filePath, { id, kind, path: filePath });
+    }
+  }
 }
 
 function collectFiles({ includeOriginals }) {
   const coveredIds = readCoveredIds();
   const importedRows = readImportedRows();
   const filesByPath = new Map();
+  const owners = new Map();
   let skippedUncovered = 0;
 
   for (const row of importedRows) {
@@ -134,30 +160,32 @@ function collectFiles({ includeOriginals }) {
       continue;
     }
 
+    if (path.basename(row.id) !== row.id) continue;
+    if (row.agentId) owners.set(row.agentId, row.id);
+
     const entries = [
-      ["edited", row.editedPath],
-      ["candidate", path.join(CANDIDATES_DIR, `${row.id}-codex-native.png`)],
+      ["edited", row.editedPath, REVIEW_EDITED_DIR],
+      [
+        "candidate",
+        path.join(CANDIDATES_DIR, `${row.id}-codex-native.png`),
+        CANDIDATES_DIR,
+      ],
     ];
 
     if (includeOriginals) {
-      entries.push(["original", row.originalPath]);
+      entries.push(["original", row.originalPath, ORIGINALS_DIR]);
     }
 
-    for (const [kind, filePath] of entries) {
-      if (!filePath || !isInsideDataRoot(filePath)) {
+    for (const [kind, filePath, dir] of entries) {
+      if (typeof filePath !== "string" || path.dirname(filePath) !== dir)
         continue;
-      }
-
-      const resolvedPath = path.resolve(filePath);
-      if (!filesByPath.has(resolvedPath)) {
-        filesByPath.set(resolvedPath, {
-          id: row.id,
-          kind,
-          path: resolvedPath,
-        });
-      }
+      if (kind !== "candidate" && path.parse(filePath).name !== row.id)
+        continue;
+      filesByPath.set(filePath, { id: row.id, kind, path: filePath });
     }
   }
+
+  collectWorkerFiles(owners, filesByPath);
 
   return {
     files: [...filesByPath.values()],
@@ -170,9 +198,9 @@ function collectFiles({ includeOriginals }) {
 function fileSize(filePath) {
   try {
     const stat = fs.statSync(filePath);
-    return stat.isFile() ? stat.size : 0;
+    return stat.isFile() && isLocalPath(filePath) ? stat.size : null;
   } catch {
-    return 0;
+    return null;
   }
 }
 
@@ -191,7 +219,12 @@ function humanBytes(bytes) {
 
 function writeManifestHeader(manifestPath) {
   fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
-  fs.writeFileSync(manifestPath, "deletedAt\tid\tkind\tbytes\tpath\n", "utf8");
+  if (!isLocalPath(MANIFESTS_DIR)) {
+    throw new Error("Unsafe manifests directory");
+  }
+  fs.writeFileSync(manifestPath, "deletedAt\tid\tkind\tbytes\tpath\n", {
+    flag: "wx",
+  });
 }
 
 function appendManifestRow(manifestPath, row) {
@@ -203,13 +236,12 @@ function appendManifestRow(manifestPath, row) {
   );
 }
 
-function main() {
-  const options = parseArgs();
+async function cleanup(options) {
   const { files, importedRows, coveredImportedRows, skippedUncovered } =
     collectFiles(options);
   const existingFiles = files
     .map((file) => ({ ...file, bytes: fileSize(file.path) }))
-    .filter((file) => file.bytes > 0);
+    .filter((file) => file.bytes !== null);
   const totalBytes = existingFiles.reduce((sum, file) => sum + file.bytes, 0);
 
   console.log(`[cleanup-imported-artifacts] reviewDb=${REVIEW_DB_PATH}`);
@@ -245,6 +277,12 @@ function main() {
   let deletedBytes = 0;
 
   for (const file of existingFiles) {
+    // Let pending stop signals run between synchronous deletion batches.
+    if (deletedFiles % 50 === 0) await setImmediate();
+    if (process.exitCode) break;
+    if (!isLocalPath(file.path)) {
+      throw new Error(`Unsafe cleanup path: ${file.path}`);
+    }
     appendManifestRow(manifestPath, {
       deletedAt: timestamp,
       id: file.id,
@@ -252,7 +290,7 @@ function main() {
       bytes: file.bytes,
       path: file.path,
     });
-    fs.rmSync(file.path, { force: true });
+    fs.unlinkSync(file.path);
     deletedFiles += 1;
     deletedBytes += file.bytes;
   }
@@ -264,4 +302,40 @@ function main() {
   );
 }
 
-main();
+const options = parseArgs();
+if (!options.apply) {
+  await cleanup(options);
+} else {
+  if (!isLocalPath(REVIEW_ROOT)) throw new Error("Unsafe review root");
+  // Use the worker's PID lock so it cannot start during cleanup.
+  const owner = JSON.stringify({
+    pid: process.pid,
+    runId: `cleanup-${process.pid}`,
+  });
+  process.on("SIGINT", () => {
+    process.exitCode = 130;
+  });
+  process.on("SIGTERM", () => {
+    process.exitCode = 143;
+  });
+  const temporaryLock = `${WORKER_LOCK}.${process.pid}`;
+  // Publish a complete lock. The worker treats a partially written lock as stale.
+  fs.writeFileSync(temporaryLock, owner, { flag: "wx" });
+  try {
+    fs.linkSync(temporaryLock, WORKER_LOCK);
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    throw new Error(
+      `Cleanup blocked. Check the worker lock at ${WORKER_LOCK}. Remove it only after confirming its owner has stopped.`,
+    );
+  } finally {
+    fs.unlinkSync(temporaryLock);
+  }
+  try {
+    await cleanup(options);
+  } finally {
+    if (fs.readFileSync(WORKER_LOCK, "utf8") === owner) {
+      fs.unlinkSync(WORKER_LOCK);
+    }
+  }
+}

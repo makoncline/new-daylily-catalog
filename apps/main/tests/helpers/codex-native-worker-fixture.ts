@@ -3,6 +3,16 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import sharp from "sharp";
+
+export function createTestPng(shade = 170, width = 320, height = 256) {
+  const pixels = Buffer.alloc(width * height * 3);
+  pixels.fill(shade, Math.floor(pixels.length / 2));
+  return sharp(pixels, { raw: { width, height, channels: 3 } })
+    .png()
+    .toBuffer();
+}
+
 export function createWorkerFixture(prefix: string) {
   const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   const dataRoot = path.join(temporaryRoot, "data");

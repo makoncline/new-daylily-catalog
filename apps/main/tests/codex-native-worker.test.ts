@@ -5,9 +5,11 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   createQueueDatabase,
+  createTestPng,
   createWorkerFixture,
 } from "./helpers/codex-native-worker-fixture";
 
+const testPng = await createTestPng();
 const appRoot = process.cwd();
 const scriptRoot = path.join(
   appRoot,
@@ -25,6 +27,8 @@ function createWorkerEnv(
   return {
     ...process.env,
     CODEX_AUTH_PATH: authPath,
+    CODEX_IMAGE_AGENT_MODEL: "",
+    CODEX_IMAGE_AGENT_EFFORT: "",
     ...overrides,
   } as NodeJS.ProcessEnv;
 }
@@ -71,7 +75,7 @@ describe("Codex-native image worker", () => {
     ).toBe(true);
   });
 
-  it("keeps concurrent queue rows mapped and promotes without lock failures", () => {
+  it("keeps concurrent queue rows mapped and promotes without lock failures", async () => {
     const {
       dataRoot,
       databasePath,
@@ -85,18 +89,18 @@ describe("Codex-native image worker", () => {
     const relativeDataRoot = path.relative(appRoot, dataRoot);
     const ids = Array.from({ length: 9 }, (_, index) => `item-${index + 1}`);
     for (const id of ids) {
-      fs.writeFileSync(path.join(originalsRoot, `${id}.jpg`), `${id}-source`);
+      fs.writeFileSync(
+        path.join(originalsRoot, `${id}.jpg`),
+        await createTestPng(120 + ids.indexOf(id)),
+      );
     }
-    fs.writeFileSync(
-      path.join(originalsRoot, "stranded.jpg"),
-      "stranded-source",
-    );
+    fs.writeFileSync(path.join(originalsRoot, "stranded.jpg"), testPng);
     fs.mkdirSync(path.join(generatedRoot, "session-recovered"), {
       recursive: true,
     });
     fs.writeFileSync(
       path.join(generatedRoot, "session-recovered", "result.png"),
-      "recovered-output",
+      testPng,
     );
     fs.writeFileSync(
       fakeCodexPath,
@@ -141,7 +145,7 @@ console.log(JSON.stringify({ type: "thread.started", thread_id: sessionId }));
 await new Promise((resolve) => setTimeout(resolve, 20));
 const outputDir = path.join(process.env.CODEX_GENERATED_IMAGES_ROOT, sessionId);
 fs.mkdirSync(outputDir, { recursive: true });
-fs.writeFileSync(path.join(outputDir, "result.png"), \`\${id}-output\`);
+fs.copyFileSync(process.argv[imageIndex + 1], path.join(outputDir, "result.png"));
 console.log(JSON.stringify({
   type: "turn.completed",
   usage: {
@@ -245,12 +249,19 @@ console.log(JSON.stringify({
 
     for (const id of ids) {
       expect(
-        fs.readFileSync(path.join(reviewRoot, "edited", `${id}.png`), "utf8"),
-      ).toBe(`${id}-output`);
+        fs
+          .readFileSync(path.join(reviewRoot, "edited", `${id}.png`))
+          .equals(fs.readFileSync(path.join(originalsRoot, `${id}.jpg`))),
+      ).toBe(true);
     }
     expect(
-      fs.readFileSync(path.join(reviewRoot, "edited", "recovered.png"), "utf8"),
-    ).toBe("recovered-output");
+      fs
+        .readFileSync(path.join(reviewRoot, "edited", "recovered.png"))
+        .equals(testPng),
+    ).toBe(true);
+    expect(
+      fs.existsSync(path.join(reviewRoot, "codex-native-candidates")),
+    ).toBe(false);
 
     const verifiedDatabase = new DatabaseSync(databasePath, {
       readOnly: true,
@@ -329,7 +340,7 @@ console.log(JSON.stringify({
     } = createWorkerFixture("codex-native-worker-usage-");
     temporaryRoots.push(temporaryRoot);
     const usageCounterPath = path.join(temporaryRoot, "usage-counter");
-    fs.writeFileSync(path.join(originalsRoot, "usage.jpg"), "source");
+    fs.writeFileSync(path.join(originalsRoot, "usage.jpg"), testPng);
     fs.writeFileSync(
       fakeCodexPath,
       `#!/usr/bin/env node
@@ -378,7 +389,7 @@ if (process.argv.includes("app-server")) {
   console.log(JSON.stringify({ type: "thread.started", thread_id: sessionId }));
   const outputDir = path.join(process.env.CODEX_GENERATED_IMAGES_ROOT, sessionId);
   fs.mkdirSync(outputDir, { recursive: true });
-  fs.writeFileSync(path.join(outputDir, "result.png"), "output");
+  fs.copyFileSync(process.argv[imageIndex + 1], path.join(outputDir, "result.png"));
   console.log(JSON.stringify({
     type: "turn.completed",
     usage: {
@@ -462,10 +473,10 @@ if (process.argv.includes("app-server")) {
     } = createWorkerFixture("codex-native-backlog-worker-");
     temporaryRoots.push(temporaryRoot);
     const prodDatabasePath = path.join(temporaryRoot, "prod.sqlite");
-    fs.writeFileSync(path.join(originalsRoot, "linked.jpg"), "linked-source");
-    fs.writeFileSync(path.join(originalsRoot, "failed.jpg"), "failed-source");
-    fs.writeFileSync(path.join(originalsRoot, "catchup.jpg"), "catchup-source");
-    fs.writeFileSync(path.join(originalsRoot, "backlog.jpg"), "backlog-source");
+    fs.writeFileSync(path.join(originalsRoot, "linked.jpg"), testPng);
+    fs.writeFileSync(path.join(originalsRoot, "failed.jpg"), testPng);
+    fs.writeFileSync(path.join(originalsRoot, "catchup.jpg"), testPng);
+    fs.writeFileSync(path.join(originalsRoot, "backlog.jpg"), testPng);
 
     fs.writeFileSync(
       fakeCodexPath,
@@ -480,7 +491,7 @@ console.log(JSON.stringify({ type: "thread.started", thread_id: sessionId }));
 await new Promise((resolve) => setTimeout(resolve, id === "linked" ? 300 : 20));
 const outputDir = path.join(process.env.CODEX_GENERATED_IMAGES_ROOT, sessionId);
 fs.mkdirSync(outputDir, { recursive: true });
-fs.writeFileSync(path.join(outputDir, "result.png"), \`\${id}-output\`);
+fs.copyFileSync(process.argv[imageIndex + 1], path.join(outputDir, "result.png"));
 `,
     );
     fs.chmodSync(fakeCodexPath, 0o755);
@@ -643,7 +654,7 @@ database.close();
       temporaryRoot,
     } = createWorkerFixture("codex-native-no-image-");
     temporaryRoots.push(temporaryRoot);
-    fs.writeFileSync(path.join(originalsRoot, "no-image.jpg"), "source");
+    fs.writeFileSync(path.join(originalsRoot, "no-image.jpg"), testPng);
     fs.writeFileSync(
       fakeCodexPath,
       `#!/usr/bin/env node
@@ -693,6 +704,7 @@ console.log(JSON.stringify({
       path.join(runDirectory, runFiles.find((file) => file.endsWith(".log"))!),
       "utf8",
     );
+    expect(runLog).toContain("concurrency=33 model=gpt-6-luna effort=low");
     expect(runLog).toContain("image=no");
     expect(runLog).toContain(
       "no-image response id=no-image: I could not create this image.",
@@ -715,11 +727,11 @@ console.log(JSON.stringify({
       )
       .trim()
       .split("\n")
-      .map((line) => JSON.parse(line));
+      .map((line): unknown => JSON.parse(line));
     expect(events).toContainEqual(
       expect.objectContaining({
         queueId: "no-image",
-        event: expect.objectContaining({ type: "item.completed" }),
+        event: expect.objectContaining({ type: "item.completed" }) as unknown,
       }),
     );
   });
@@ -740,7 +752,7 @@ console.log(JSON.stringify({
     for (let index = 1; index <= 8; index += 1) {
       fs.writeFileSync(
         path.join(originalsRoot, `control-${index}.jpg`),
-        "source",
+        testPng,
       );
     }
     fs.writeFileSync(
@@ -756,7 +768,7 @@ console.log(JSON.stringify({ type: "thread.started", thread_id: sessionId }));
 await new Promise((resolve) => setTimeout(resolve, 1_500));
 const outputDir = path.join(process.env.CODEX_GENERATED_IMAGES_ROOT, sessionId);
 fs.mkdirSync(outputDir, { recursive: true });
-fs.writeFileSync(path.join(outputDir, "result.png"), "output");
+fs.copyFileSync(process.argv[imageIndex + 1], path.join(outputDir, "result.png"));
 `,
     );
     fs.chmodSync(fakeCodexPath, 0o755);
@@ -807,12 +819,15 @@ console.log(\`[v2-image-queue] mode=\${mode} selected=0\`);
       { env, stdio: ["ignore", "pipe", "pipe"] },
     );
 
-    const waitForState = async (predicate: (state: any) => boolean) => {
+    type WorkerState = { desiredConcurrency: number; active: number };
+    const waitForState = async (predicate: (state: WorkerState) => boolean) => {
       const deadline = Date.now() + 10_000;
       while (Date.now() < deadline) {
         if (fs.existsSync(statePath)) {
-          const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
-          if (predicate(state)) return state;
+          const state = JSON.parse(
+            fs.readFileSync(statePath, "utf8"),
+          ) as WorkerState;
+          if (predicate(state)) return;
         }
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
@@ -891,7 +906,7 @@ console.log(\`[v2-image-queue] mode=\${mode} selected=0\`);
       temporaryRoot,
     } = createWorkerFixture("codex-native-interrupted-");
     temporaryRoots.push(temporaryRoot);
-    fs.writeFileSync(path.join(originalsRoot, "interrupted.jpg"), "source");
+    fs.writeFileSync(path.join(originalsRoot, "interrupted.jpg"), testPng);
     fs.writeFileSync(
       fakeCodexPath,
       `#!/usr/bin/env node
@@ -994,4 +1009,200 @@ setInterval(() => {}, 1_000);
     expect(runLog).toContain("failed=0 interrupted=1");
     expect(runLog).not.toContain("no-image response id=interrupted");
   });
+});
+
+it("keeps invalid output out of review during generation and restart recovery", async () => {
+  const {
+    databasePath,
+    dataRoot,
+    fakeCodexPath,
+    generatedRoot,
+    originalsRoot,
+    reviewRoot,
+    temporaryRoot,
+  } = createWorkerFixture("invalid-generation-");
+  temporaryRoots.push(temporaryRoot);
+  const original = path.join(originalsRoot, "test.png");
+  fs.writeFileSync(original, testPng);
+  const queue = createQueueDatabase(databasePath);
+  queue.exec(`
+    INSERT INTO v2_image_review_queue (id,originalPath,status,codexNativeAgentId,createdAt,updatedAt)
+    VALUES ('fresh','${original}','pending',NULL,'now','now'),
+           ('blank','${original}','processing','blank-session','now','now'),
+           ('empty','${original}','processing','empty-session','now','now'),
+           ('tiny','${original}','processing','tiny-session','now','now');
+  `);
+  for (const [id, png] of [
+    ["blank", await createTestPng(1)],
+    ["empty", Buffer.alloc(0)],
+    ["tiny", await createTestPng(200, 32, 32)],
+  ] as const) {
+    const dir = path.join(generatedRoot, `${id}-session`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "result.png"), png);
+  }
+  fs.writeFileSync(
+    fakeCodexPath,
+    `#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+console.log(JSON.stringify({type:"thread.started",thread_id:"fresh-session"}));
+const dir = path.join(process.env.CODEX_GENERATED_IMAGES_ROOT,"fresh-session");
+fs.mkdirSync(dir, {recursive:true});
+fs.writeFileSync(path.join(dir,"result.png"), "corrupt");
+`,
+    { mode: 0o755 },
+  );
+  try {
+    const output = execFileSync(
+      process.execPath,
+      [path.join(scriptRoot, "run-codex-native-worker.mjs"), "--id", "fresh"],
+      {
+        env: createWorkerEnv(temporaryRoot, {
+          CODEX_BIN: fakeCodexPath,
+          CODEX_GENERATED_IMAGES_ROOT: generatedRoot,
+          CODEX_USAGE_CHECK_DISABLED: "1",
+          V2_AHS_IMAGE_REVIEW_DATA_ROOT: dataRoot,
+        }),
+      },
+    );
+    expect(output.toString()).toContain("recoveryFailed=3");
+    const rows = queue
+      .prepare(
+        "SELECT id,status,lastError,editedPath FROM v2_image_review_queue ORDER BY id",
+      )
+      .all();
+    expect(rows.map((row) => row.id)).toEqual([
+      "blank",
+      "empty",
+      "fresh",
+      "tiny",
+    ]);
+    for (const row of rows) {
+      expect(row.status).toBe("failed");
+      expect(row.editedPath).toBeNull();
+    }
+    expect(rows[0]?.lastError).toContain("blank");
+    expect(rows[1]?.lastError).toContain("non-empty");
+    expect(rows[2]?.lastError).toContain("decode");
+    expect(rows[3]?.lastError).toContain("32x32");
+    expect(fs.readdirSync(path.join(reviewRoot, "edited"))).toEqual([]);
+  } finally {
+    queue.close();
+  }
+});
+
+it("stops an already queued placeholder before starting a generation", async () => {
+  const {
+    databasePath,
+    dataRoot,
+    fakeCodexPath,
+    originalsRoot,
+    temporaryRoot,
+  } = createWorkerFixture("bad-cache-");
+  temporaryRoots.push(temporaryRoot);
+  const original = path.join(originalsRoot, "cr-bad.png");
+  fs.writeFileSync(original, "404.html");
+  const queue = createQueueDatabase(databasePath);
+  queue
+    .prepare(
+      `
+    INSERT INTO v2_image_review_queue (id,originalPath,status,createdAt,updatedAt)
+    VALUES ('cr-bad',?,'pending','now','now')
+  `,
+    )
+    .run(original);
+  const prodPath = path.join(temporaryRoot, "prod.sqlite");
+  const prod = new DatabaseSync(prodPath);
+  const bad = await createTestPng(0, 1, 1);
+  prod.exec(`
+    CREATE TABLE CultivarReference (id TEXT, v2AhsCultivarId TEXT, ahsId TEXT);
+    CREATE TABLE V2AhsCultivar (id TEXT, image_url TEXT);
+    CREATE TABLE AhsListing (id TEXT, ahsImageUrl TEXT);
+    INSERT INTO CultivarReference VALUES ('cr-bad','v2','legacy');
+    INSERT INTO V2AhsCultivar VALUES ('v2','data:text/plain,404.html');
+    INSERT INTO AhsListing VALUES ('legacy','data:image/png;base64,${bad.toString("base64")}');
+  `);
+  prod.close();
+  try {
+    execFileSync(
+      process.execPath,
+      [path.join(scriptRoot, "run-codex-native-worker.mjs"), "--id", "cr-bad"],
+      {
+        env: createWorkerEnv(temporaryRoot, {
+          CODEX_BIN: fakeCodexPath,
+          CODEX_USAGE_CHECK_DISABLED: "1",
+          V2_AHS_IMAGE_REVIEW_DATA_ROOT: dataRoot,
+          V2_AHS_PROD_COPY_DB_PATH: prodPath,
+        }),
+      },
+    );
+    const row = queue
+      .prepare("SELECT status,lastError FROM v2_image_review_queue")
+      .get();
+    expect(row?.status).toBe("source_invalid");
+    expect(row?.lastError).toContain("v2: Cannot decode");
+    expect(row?.lastError).toContain("legacy: Unusable source image");
+  } finally {
+    queue.close();
+  }
+});
+
+it("keeps a fresh session mapped until its incomplete PNG can be recovered", () => {
+  const {
+    databasePath,
+    dataRoot,
+    fakeCodexPath,
+    generatedRoot,
+    temporaryRoot,
+  } = createWorkerFixture("inflight-recovery-");
+  temporaryRoots.push(temporaryRoot);
+  const queue = createQueueDatabase(databasePath);
+  const run = () =>
+    execFileSync(
+      process.execPath,
+      [
+        path.join(scriptRoot, "run-codex-native-worker.mjs"),
+        "--id",
+        "inflight",
+      ],
+      {
+        encoding: "utf8",
+        env: createWorkerEnv(temporaryRoot, {
+          CODEX_BIN: fakeCodexPath,
+          CODEX_GENERATED_IMAGES_ROOT: generatedRoot,
+          CODEX_USAGE_CHECK_DISABLED: "1",
+          V2_AHS_IMAGE_REVIEW_DATA_ROOT: dataRoot,
+        }),
+      },
+    );
+  try {
+    queue
+      .prepare(
+        `
+      INSERT INTO v2_image_review_queue (id,originalPath,status,codexNativeAgentId,createdAt,updatedAt)
+      VALUES ('inflight','unused.jpg','processing','inflight-session','now',?)
+    `,
+      )
+      .run(new Date().toISOString());
+    const result = path.join(generatedRoot, "inflight-session", "result.png");
+    fs.mkdirSync(path.dirname(result), { recursive: true });
+    const row = () =>
+      queue
+        .prepare("SELECT status,codexNativeAgentId FROM v2_image_review_queue")
+        .get();
+    for (const partial of [Buffer.alloc(0), testPng.subarray(0, 100)]) {
+      fs.writeFileSync(result, partial);
+      expect(run()).toContain("recoveryPreserved=1");
+      expect(row()).toEqual({
+        status: "processing",
+        codexNativeAgentId: "inflight-session",
+      });
+    }
+    fs.writeFileSync(result, testPng);
+    expect(run()).toContain("recovered=1");
+    expect(row()?.status).toBe("review");
+  } finally {
+    queue.close();
+  }
 });
