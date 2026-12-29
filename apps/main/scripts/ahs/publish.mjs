@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { runApp } from "./remote.mjs";
 
 // Sent to the running app so that only its replica owner performs the sync.
-async function publishOrigin({ expectedCount, targets, samples, committedAt }) {
+async function publishOrigin({ expectedCount, targets, samples }) {
   const assert = require("node:assert/strict");
   const fs = require("node:fs");
   const { execFileSync } = require("node:child_process");
@@ -16,12 +16,17 @@ async function publishOrigin({ expectedCount, targets, samples, committedAt }) {
     assert(response.ok, path + " returned " + response.status);
     return response.json();
   }
-  const build = await api("/api/internal/search-candidate", {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + process.env.SEARCH_INDEX_CANDIDATE_TOKEN,
-    },
-  });
+  const rebuild = () =>
+    api("/api/internal/search-candidate", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + process.env.SEARCH_INDEX_CANDIDATE_TOKEN,
+      },
+    });
+  // POST joins an existing build, which may have synced before the commit.
+  const started = Date.now();
+  if ((await api("/api/v1/status")).searchIndex.refreshing) await rebuild();
+  const build = await rebuild();
   assert.equal(build.quickCheck, "ok");
   assert.equal(
     build.cultivars,
@@ -35,7 +40,20 @@ async function publishOrigin({ expectedCount, targets, samples, committedAt }) {
 
   const lock = "/data/search/public-parentage.sqlite.refresh.lock";
   const root = process.cwd().endsWith("/apps/main") ? "." : "apps/main";
-  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid }), { flag: "wx" });
+  try {
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid }), {
+      flag: "wx",
+    });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    const age = Math.floor((Date.now() - fs.statSync(lock).mtimeMs) / 60000);
+    throw new Error(
+      "Parentage lock is " +
+        age +
+        " minutes old. Check the running build before retrying. " +
+        lock,
+    );
+  }
   try {
     execFileSync(
       process.execPath,
@@ -54,8 +72,8 @@ async function publishOrigin({ expectedCount, targets, samples, committedAt }) {
     "Indexes unavailable or stale",
   );
   assert(
-    Date.parse(searchIndex.builtAt) >= Date.parse(committedAt),
-    "Search predates import",
+    Date.parse(searchIndex.builtAt) >= started,
+    "Search predates publication",
   );
   assert(
     Date.parse(parentageIndex.builtAt) >= Date.parse(searchIndex.builtAt),
@@ -93,12 +111,14 @@ async function publishOrigin({ expectedCount, targets, samples, committedAt }) {
   );
 
   const pages = [];
-  for (const { name, referenceId } of targets
-    .slice(0, 2)
-    .concat(samples.slice(0, 5))) {
+  for (const expected of targets.filter((t) => t.traits).concat(samples)) {
+    const { name, referenceId } = expected;
+    const term = encodeURIComponent(name);
     const query =
-      "/api/v1/cultivars/search?cultivarName=" +
-      encodeURIComponent(name) +
+      "/api/v1/cultivars/search?q=" +
+      term +
+      "&cultivarName=" +
+      term +
       "&limit=48&listingLimit=0";
     const data = await api(query);
     const row = data.results.find(
@@ -108,6 +128,42 @@ async function publishOrigin({ expectedCount, targets, samples, committedAt }) {
       row?.name === name && row.canonicalUrl,
       "Missing search result for " + name,
     );
+    if (expected.traits) {
+      assert.equal(
+        row.v2AhsCultivarId,
+        expected.cultivarId,
+        "Wrong registration for " + name,
+      );
+      assert.equal(
+        row.source.updatedAt,
+        expected.updatedAt,
+        "Stale source for " + name,
+      );
+      for (const [key, value] of Object.entries(expected.traits))
+        assert.deepEqual(
+          row.traits[key],
+          value,
+          "Wrong " + key + " for " + name,
+        );
+      if ("assetId" in expected) {
+        assert.equal(
+          row.imageAsset?.id ?? null,
+          expected.assetId,
+          "Wrong image asset for " + name,
+        );
+        assert.equal(
+          row.imageUrl,
+          expected.imageUrl,
+          "Wrong relink image for " + name,
+        );
+      } else if (!row.imageAsset) {
+        assert.equal(
+          row.imageUrl,
+          expected.fallback,
+          "Wrong source image for " + name,
+        );
+      }
+    }
     if (row.traits.parentage)
       assert(row.parentageTree?.tree, "Missing parentage for " + name);
     const path = new URL(row.canonicalUrl).pathname;
@@ -126,6 +182,9 @@ async function publishOrigin({ expectedCount, targets, samples, committedAt }) {
       referenceId,
       name,
       imageUrl: row.imageUrl,
+      assetId: row.imageAsset?.id ?? null,
+      cultivarId: row.v2AhsCultivarId,
+      updatedAt: row.source.updatedAt,
       traits: row.traits,
     });
   }
@@ -151,7 +210,8 @@ export async function publish(input, run = runApp) {
   const { pages, ...report } = result;
   const base = "https://daylilycatalog.com";
   let images = 0;
-  for (const { path, query, referenceId, name, traits, imageUrl } of pages) {
+  for (const sample of pages) {
+    const { path, query, referenceId, name, traits, imageUrl } = sample;
     const hint =
       "Origin passed. Check the CDN cache for " +
       path +
@@ -168,6 +228,9 @@ export async function publish(input, run = runApp) {
         (item) => item.cultivarReferenceId === referenceId,
       );
       assert.equal(row?.name, name);
+      assert.equal(row.v2AhsCultivarId, sample.cultivarId);
+      assert.equal(row.source.updatedAt, sample.updatedAt);
+      assert.equal(row.imageAsset?.id ?? null, sample.assetId);
       assert.deepEqual(row.traits, traits);
       assert.equal(row.imageUrl, imageUrl);
       const page = await fetch(base + path, {

@@ -366,6 +366,140 @@ describe("AHS source ingestion", () => {
     }
   }, 20000);
 
+  it("backs up before scraping and writes directly to Turso even when publication fails", async () => {
+    const run = randomUUID();
+    const dir = path.join(APP_ROOT, "local/ahs", run);
+    const root = mkdtempSync(path.join(tmpdir(), "ahs-operator-"));
+    const file = (name: string) => path.join(root, name);
+    try {
+      createPreMigrationProdDb(file("remote.db"));
+      const db = new DatabaseSync(file("remote.db"));
+      db.exec(readFileSync(SCHEMA_MIGRATION_PATH, "utf8"));
+      db.exec(`
+        CREATE TABLE Listing(id TEXT PRIMARY KEY,cultivarReferenceId TEXT);
+        CREATE TABLE ImageAsset(id TEXT PRIMARY KEY,cultivarReferenceId TEXT,kind TEXT,status TEXT);
+        INSERT INTO V2AhsCultivar (id,post_title,updatedAt) VALUES ('unindexed','No key',CURRENT_TIMESTAMP);
+        INSERT INTO CultivarReference (id,v2AhsCultivarId,updatedAt) VALUES ('unindexed','unindexed',CURRENT_TIMESTAMP);
+      `);
+      db.close();
+      writeFileSync(
+        file("turso"),
+        `#!/bin/sh
+case "$*" in
+  "db show daylily-catalog --url") echo libsql://daylily-catalog-test.turso.io ;;
+  "db shell daylily-catalog .dump")
+    test -e "$ROOT/ready" || { echo "backup unavailable" >&2; exit 1; }
+    exec sqlite3 "$ROOT/remote.db" .dump ;;
+  *) exit 1 ;;
+esac
+`,
+        { mode: 0o700 },
+      );
+      writeFileSync(
+        file("ssh"),
+        `#!/bin/sh
+case "$*" in
+  *"fixture-vps "*) ;;
+  *) exit 1 ;;
+esac
+cat > "$ROOT/origin.js"
+if grep -q 'publishOrigin' "$ROOT/origin.js"; then exit 1; fi
+exec node "$ROOT/origin.js"
+`,
+        { mode: 0o700 },
+      );
+      writeFileSync(
+        file("services.mjs"),
+        `
+        import { registerHooks } from "node:module";
+        import { readFileSync, writeFileSync } from "node:fs";
+        globalThis.fetch = async (url, {body}) => {
+          writeFileSync(process.env.ROOT+"/requested","yes");
+          return new Response(body ? readFileSync(process.env.FIXTURE) : 'var cultivar_search_ajax = {"nonce":"abc"}');
+        };
+        registerHooks({resolve(id, context, next) {
+          if(id === "@libsql/client" && context.parentURL.endsWith("/ahs/remote.mjs"))
+            return {shortCircuit:true,url:new URL("client.mjs",import.meta.url).href};
+          return next(id,context);
+        }});
+      `,
+      );
+      writeFileSync(
+        file("client.mjs"),
+        `
+        import {createRequire} from "node:module";
+        import assert from "node:assert/strict";
+        export function createClient({url, authToken}){
+          assert.equal(url, "libsql://daylily-catalog-test.turso.io");
+          assert.equal(authToken, "fixture");
+          return createRequire(process.env.CLI)("@libsql/client").createClient({url:"file:"+process.env.ROOT+"/remote.db"});
+        }
+      `,
+      );
+      const env = {
+        PATH: root + ":" + process.env.PATH,
+        NODE_ENV: "test" as const,
+        ROOT: root,
+        CLI,
+        FIXTURE: RAW_PAGE_FIXTURE_PATH,
+        NODE_OPTIONS: '--import "' + file("services.mjs") + '"',
+        TURSO_DATABASE_AUTH_TOKEN: "fixture",
+        SEARCH_INDEX_CANDIDATE_TOKEN: "fixture",
+        DAYLILY_VPS_SSH_HOST: "fixture-vps",
+        DATABASE_URL: "libsql://daylily-catalog-wrong.turso.io",
+      };
+      const command = (action: string, ...args: string[]) =>
+        execFileAsync(process.execPath, [CLI, action, "--run", run, ...args], {
+          env,
+        });
+      await expect(command("review", "--live")).rejects.toThrow(
+        "backup unavailable",
+      );
+      expect(existsSync(file("requested"))).toBe(false);
+      writeFileSync(file("ready"), "yes");
+      await command("review", "--live");
+      expect(existsSync(file("origin.js"))).toBe(false);
+      const selection = path.join(dir, "selection.json");
+      writeFileSync(
+        selection,
+        JSON.stringify({
+          ...readJson<object>(selection),
+          groups: ["new"],
+          reason: "fixture registrations",
+        }),
+      );
+      const { stdout } = await command("rehearse");
+      expect(stdout).toContain("expectedCount: 2");
+      const approval = /approval: '([a-f0-9]+)'/.exec(stdout)![1]!;
+      const undo = /recoveryApproval: '([a-f0-9]+)'/.exec(stdout)![1]!;
+      const apply = (...args: string[]) =>
+        command("apply", "--production", "--approve", ...args);
+      await expect(apply(approval)).rejects.toThrow("Wrong origin");
+      expect(existsSync(path.join(dir, "forward.started"))).toBe(false);
+      env.DATABASE_URL = "libsql://daylily-catalog-test.turso.io";
+      await expect(apply(approval)).rejects.toThrow("Data already committed");
+      expect(existsSync(path.join(dir, "forward.receipt"))).toBe(true);
+      expect(readFileSync(file("origin.js"), "utf8")).not.toContain(
+        "INSERT INTO",
+      );
+      await expect(apply(approval)).rejects.toThrow("Already attempted");
+      await expect(apply(approval, "--publish-only")).rejects.toThrow(
+        "Data already committed",
+      );
+      await expect(apply(undo, "--undo")).rejects.toThrow(
+        "Data already committed",
+      );
+      const restored = new DatabaseSync(file("remote.db"), { readOnly: true });
+      expect(restored.prepare("SELECT id FROM V2AhsCultivar").all()).toEqual([
+        { id: "unindexed" },
+      ]);
+      restored.close();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30000);
+
   it("preserves flower_show and sculpted fields through combine, delta, import, and Prisma", async () => {
     const tempRoot = mkdtempSync(path.join(tmpdir(), "ahs-refresh-"));
     const run = randomUUID();

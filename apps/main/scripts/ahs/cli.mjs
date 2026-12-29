@@ -17,7 +17,7 @@ import { review } from "./review.mjs";
 import { prepare } from "./plan.mjs";
 import { buildCommands } from "./sql.mjs";
 import { integrity, verify } from "./verify.mjs";
-import { backup, commit, runner } from "./remote.mjs";
+import { backup, checkOrigin, commit, runner } from "./remote.mjs";
 import { transact } from "./transaction.cjs";
 
 process.umask(0o077);
@@ -43,10 +43,12 @@ if (opts.help) {
   console.log(`Run from the repository root. Use the same NAME for all three steps.
 1. pnpm ahs:review --run NAME [--previous OLD_NAME] [--live | --baseline SQLITE] [--pages DIRECTORY]
    Default review needs the local production copy. Use --live for an authorized read-only backup.
+   Live backup uses the authenticated Turso CLI, Bash, gzip and sqlite3 on this machine.
    Saved pages and local baselines are for offline rehearsal only.
 2. Inspect apps/main/local/ahs/NAME/summary.json and report.json. Edit selection.json.
    pnpm ahs:rehearse --run NAME
 3. Only after explicit production approval for this rehearsal
+   Set DAYLILY_VPS_SSH_HOST for publication. Supply TURSO_DATABASE_AUTH_TOKEN for writes.
    pnpm ahs:apply --run NAME --production --approve APPROVAL_DIGEST
    See .codex/skills/ahs-refresh/SKILL.md for decisions, publication retries and recovery.`);
   process.exit(0);
@@ -113,6 +115,13 @@ async function discover() {
       "Missing local baseline. Set --baseline PATH_TO_SQLITE or use --live with permission to read production.",
     );
   assert(!existsSync(source), "Start a fresh run after a completed download");
+  let host = null;
+  if (opts.live) {
+    // An interrupted download can leave a baseline from an earlier attempt.
+    rmSync(baseline, { force: true });
+    rmSync(baseline + ".sql.gz", { force: true });
+    host = backup(baseline);
+  }
   execFileSync(
     process.execPath,
     [
@@ -125,9 +134,7 @@ async function discover() {
     ],
     { stdio: "inherit" },
   );
-  let host = null;
-  if (opts.live) host = backup(baseline);
-  else {
+  if (!opts.live) {
     const original = new DatabaseSync(input, { readOnly: true });
     try {
       await copyDatabase(original, baseline);
@@ -273,15 +280,17 @@ async function apply() {
       !existsSync(file(started)),
       "Already attempted. Check state with --publish-only.",
     );
+    checkOrigin(plan.host);
     const before = file(side + "-before-" + Date.now() + ".sqlite");
     backup(before, plan.host);
     verify(before, baseline, plan, opposite);
-    writeFileSync(
-      file(started),
-      JSON.stringify({ approval, startedAt: new Date().toISOString() }),
-      { flag: "wx" },
+    const receipt = await commit(JSON.parse(sql), plan.host, () =>
+      writeFileSync(
+        file(started),
+        JSON.stringify({ approval, startedAt: new Date().toISOString() }),
+        { flag: "wx" },
+      ),
     );
-    const receipt = commit(JSON.parse(sql), plan.host);
     write(side + ".receipt", receipt);
     console.log("Committed", side, receipt);
   }
@@ -290,11 +299,9 @@ async function apply() {
   const after = file(side + "-after-" + Date.now() + ".sqlite");
   backup(after, plan.host);
   verify(after, baseline, plan, side);
-  const committedAt = existsSync(file(side + ".receipt"))
-    ? read(side + ".receipt").committedAt
-    : attempt.startedAt;
+  checkOrigin(plan.host);
   const { publish } = await import("./publish.mjs");
-  const result = await publish({ ...plan[side], committedAt });
+  const result = await publish(plan[side]);
   write(side + ".published", result);
   console.log("Readback and publication verified", result);
 }

@@ -10,19 +10,23 @@ Run from the repository root with Node 24.22.3 and pnpm. Use a new run name
 under `apps/main/local/ahs/NAME` out of Git. It contains member data.
 Use only one operator per run. Run `pnpm ahs:review --help` for a command
 summary. In a new checkout, first run `pnpm install --frozen-lockfile`.
-To test the workflow offline without a database or credentials, run
+To test offline, install Bash, gzip and sqlite3. No credentials or production copy are needed. Run
 `pnpm main exec vitest run tests/ahs-refresh.integration.test.ts tests/ahs-review.test.ts tests/ahs-publish.test.ts`.
 
 ## 1. Discover
 
 For a local review, use the existing local production copy. For a fresh
 production comparison, use `--live` only with permission to read production.
-It takes a read-only backup through the running app on makon-dev-0. It needs
-SSH access, gzip, Bash and sqlite3. It does not change the shared local copy.
+Use an authenticated Turso CLI on the operator machine with access to
+`daylily-catalog`. The CLI reads the database URL and runs
+`turso db shell daylily-catalog .dump`. This step needs Bash, gzip and sqlite3.
+It restores and checks a private copy before requesting any AHS pages.
+If backup fails, fix access and retry the same command. Review requires no
+SSH connection and leaves the shared local copy unchanged.
 
 ```sh
 pnpm ahs:review --run NAME
-pnpm ahs:review --run NAME --live --previous PREVIOUS_NAME
+pnpm ahs:review --run NAME --live
 ```
 
 Pick one command. The local default reads
@@ -30,7 +34,7 @@ Pick one command. The local default reads
 for another SQLite copy. If production is the goal, start with an authorized
 `--live` review. This still requires separate approval before writing.
 Previous reports are private to each checkout. List `apps/main/local/ahs/`
-and use `--previous` only if the earlier report is available. For an offline replay
+and add `--previous PREVIOUS_NAME` only if the earlier report is available. For an offline replay
 use `--pages PATH_TO_SAVED_PAGES --baseline PATH_TO_SQLITE` instead of
 `--live`. Only a run started with `--live` can go to production.
 
@@ -95,20 +99,31 @@ unless the user explicitly approves this production operation.
 
 ## 3. Apply and verify
 
+Keep the Turso CLI signed in. Set `DAYLILY_VPS_SSH_HOST` to the SSH
+destination of the production Daylily VPS. It needs non-interactive Docker
+Compose access in `/srv/stacks/daylilycatalog`. SSH checks the origin and
+publishes indexes. The operator machine sends the transaction directly to
+Turso with `TURSO_DATABASE_AUTH_TOKEN`. Use the existing production
+credential only for the approved write. On the Mac, use the
+[Daylily production environment](../../../apps/main/docs/deploy-vps.md#production-values-and-updates).
+
 ```sh
-pnpm ahs:apply --run NAME --production --approve APPROVAL_DIGEST
+op run --environment kbms3dbpzhwvwiicxcnuh64uoa -- pnpm ahs:apply --run NAME --production --approve APPROVAL_DIGEST
 ```
 
-The command restores a fresh backup before writing. It verifies the target
-and baseline, checks old values and associations in one write transaction,
+The command checks the app database host against the rehearsal and restores
+a fresh backup before writing. It verifies the baseline, checks old
+values and associations in one write transaction,
 then reads back a fresh dump. Large payloads above the 24 MiB operator limit
 need separate reviewed runs. Keep related changes together. This is a local
 precaution to limit writer contention. Never fall back to chunked shell SQL.
 
 After commit, the app syncs the replica and rebuilds search, then parentage.
-Check the publication receipt for fresh indexes, exact new matches, origin
-pages, grower listings, facets and public pages and images. Check exceptional
-records manually. Report any incomplete checks. Run the separate
+The command requests another sync if a build was already running. It checks
+sampled updates, identity changes and restored data against the rehearsal
+before comparing the origin with the public site. Check the receipt for
+fresh indexes, exact new matches, pages, grower listings, facets and images.
+Check exceptional records manually. Report any incomplete checks. Run the separate
 [image catch-up](../../../apps/main/docs/generated-cultivar-image-catchup.md)
 after the data is verified. Do not import a full snapshot to stage. Publish
 and sync the realistic seed separately if requested.
@@ -119,13 +134,15 @@ and sync the realistic seed separately if requested.
   leave the result unknown. Keep all files. Never blindly replay a write
   or remove a started marker. Compare a fresh dump against the rehearsal.
 - For an uncertain commit or failed publication, repeat the approved command
-  with `--publish-only`. It checks the full result before rebuilding indexes
+  with `--publish-only`. The retry needs the Turso CLI and SSH host only.
+  It checks the full result before rebuilding indexes
   and does not rerun SQL. If the result differs, stop and investigate.
   Check the previous validated index and any active build before retrying.
   Compare origin and public responses. If only the CDN is stale, purge only
   affected URLs when authorized. See [search operations](../../../apps/main/docs/search-candidate-rollout.md).
 - For bad data, review the inverse and get separate explicit recovery approval.
-  Use `pnpm ahs:apply --run NAME --production --undo --approve RECOVERY_DIGEST`.
+  Use the same production credential wrapper with
+  `pnpm ahs:apply --run NAME --production --undo --approve RECOVERY_DIGEST`.
   This reverses only this run. It refuses drift, including new listing or
   image associations on changed references. If blocked, prepare and rehearse
   a narrower correction to preserve later work. Verify public results again.

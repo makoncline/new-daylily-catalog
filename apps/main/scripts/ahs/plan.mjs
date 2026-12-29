@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { z } from "zod";
+import { indexedCountSql } from "./sql.mjs";
 import { COMPARABLE_COLUMNS, normalizeCultivarName } from "./columns.mjs";
 
 const ids = z.array(z.string().min(1)).default([]);
@@ -72,10 +73,63 @@ export function prepare(db, report, selection) {
   const ready = db.prepare(
     "select * from ImageAsset where cultivarReferenceId=? and kind='cultivar' and status='ready' order by id",
   );
+  // Search exposes the greater of the two SQLite timestamps, cast to text.
+  const sourceDate = db.prepare(
+    "select cast(max(coalesce(?, '1970-01-01'), coalesce(?, '1970-01-01')) as text) as value",
+  );
+  const sqliteDate = (value) =>
+    Number.isInteger(value) ? BigInt(value) : value;
+  function sample(reference, cultivar, relinkAssets) {
+    const text = (value) => value?.trim() || null;
+    const target = {
+      referenceId: reference.id,
+      name: cultivar.post_title.trim(),
+      cultivarId: cultivar.id,
+      updatedAt: sourceDate.get(
+        sqliteDate(reference.updatedAt),
+        sqliteDate(cultivar.updatedAt),
+      ).value,
+      fallback: text(cultivar.image_url),
+      traits: {
+        color: text(cultivar.color),
+        parentage: text(cultivar.parentage),
+        flowerShow: text(cultivar.flower_show),
+        hybridizer:
+          text(cultivar.primary_hybridizer_name) ||
+          text(cultivar.hybridizer_code_legacy),
+        bloomSizeIn: cultivar.bloom_size_in,
+        scapeHeightIn: cultivar.scape_height_in,
+        budCount: cultivar.bud_count,
+        ploidy: text(cultivar.ploidy_names),
+        awards: JSON.parse(cultivar.awards_json ?? "[]")
+          .filter((a) => a.name)
+          .map(({ name, year, award_url }) => ({
+            name,
+            year: year == null ? null : String(year) || null,
+            url: award_url || null,
+          })),
+      },
+    };
+    if (relinkAssets) {
+      const first = relinkAssets.length
+        ? db
+            .prepare(
+              `SELECT * FROM ImageAsset WHERE cultivarReferenceId=? AND kind='cultivar' AND status='ready' ORDER BY "order", createdAt LIMIT 1`,
+            )
+            .get(reference.id)
+        : null;
+      const image = text(first?.displayUrl) || text(first?.originalUrl);
+      target.assetId = image ? first.id : null;
+      target.imageUrl = image || target.fallback;
+    }
+    return target;
+  }
   const names = new Set(),
     touchedRefs = new Set(),
     targets = [],
-    samples = [];
+    samples = [],
+    priorSamples = [],
+    priorTargets = [];
   const awardSets = new Map();
   for (const { id, isNew, group } of chosen) {
     assert(group !== "exception" || relinks[id], "Standing hold on " + id);
@@ -143,16 +197,15 @@ export function prepare(db, report, selection) {
           [...link.supersede].sort(),
           "Review existing image IDs for " + id,
         );
+        priorTargets.push(sample(ref, read.get(ref.v2AhsCultivarId), assets));
         for (const asset of assets)
           changes.ImageAsset.push([
             asset,
             { ...asset, status: "superseded", updatedAt: now },
           ]);
       } else assert(!relinks[id], "Unexpected relink " + id);
-      changes.CultivarReference.push([
-        ref ?? null,
-        { ...reference, v2AhsCultivarId: id, updatedAt: timestamp },
-      ]);
+      reference = { ...reference, v2AhsCultivarId: id, updatedAt: timestamp };
+      changes.CultivarReference.push([ref ?? null, reference]);
     } else {
       assert(
         current &&
@@ -161,11 +214,11 @@ export function prepare(db, report, selection) {
           !relinks[id],
         "Review existing reference " + id,
       );
-      if (rename)
-        changes.CultivarReference.push([
-          current,
-          { ...current, normalizedName: name, updatedAt: timestamp },
-        ]);
+      if (rename) {
+        priorTargets.push(sample(current, old));
+        reference = { ...current, normalizedName: name, updatedAt: timestamp };
+        changes.CultivarReference.push([current, reference]);
+      }
     }
     assert(
       !touchedRefs.has(reference.id),
@@ -173,10 +226,16 @@ export function prepare(db, report, selection) {
     );
     touchedRefs.add(reference.id);
     changes.V2AhsCultivar.push([old, next]);
-    const target = { name: next.post_title, referenceId: reference.id };
-    if (relinks[id] || rename) targets.unshift(target);
-    else if (isNew) targets.push(target);
-    else if (samples.length < 4) samples.push(target);
+    if (isNew || rename) {
+      targets.push(
+        relinks[id] || rename || targets.length < 2
+          ? sample(reference, next, relinks[id] ? [] : undefined)
+          : { name: next.post_title.trim(), referenceId: reference.id },
+      );
+    } else if (samples.length < 4) {
+      samples.push(sample(reference, next));
+      priorSamples.push(sample(reference, old));
+    }
   }
   for (const { name, year, removed, added } of report.awardTransfers) {
     const moved = [...removed, ...added].map((id) => {
@@ -191,35 +250,25 @@ export function prepare(db, report, selection) {
       "Partial award transfer: " + name + " " + year,
     );
   }
-  const count = db
-    .prepare(
-      "select count(*) n from CultivarReference where v2AhsCultivarId is not null",
-    )
-    .get().n;
+  const count = db.prepare(indexedCountSql).get().n;
   const expectedCount =
     count +
     changes.CultivarReference.filter(([old]) => !old?.v2AhsCultivarId).length;
   const controls = db
     .prepare(
-      "select v.post_title as name,c.id as referenceId from CultivarReference c join V2AhsCultivar v on v.id=c.v2AhsCultivarId join Listing l on l.cultivarReferenceId=c.id where v.post_title is not null group by c.id order by c.id limit 12",
+      "select trim(v.post_title) as name,c.id as referenceId from CultivarReference c join V2AhsCultivar v on v.id=c.v2AhsCultivarId join Listing l on l.cultivarReferenceId=c.id where c.normalizedName is not null and trim(v.post_title) <> '' group by c.id order by c.id limit 12",
     )
     .all()
     .filter((x) => !touchedRefs.has(x.referenceId))
     .slice(0, 2);
-  const priorTargets = changes.CultivarReference.flatMap(([old]) =>
-    old?.v2AhsCultivarId
-      ? [
-          {
-            referenceId: old.id,
-            name: read.get(old.v2AhsCultivarId).post_title,
-          },
-        ]
-      : [],
-  );
   return {
     changes,
     held: report.rows.filter((r) => !selected.has(r.id)).map((r) => r.id),
     forward: { expectedCount, targets, samples: [...controls, ...samples] },
-    reverse: { expectedCount: count, targets: priorTargets, samples: controls },
+    reverse: {
+      expectedCount: count,
+      targets: priorTargets,
+      samples: [...controls, ...priorSamples],
+    },
   };
 }

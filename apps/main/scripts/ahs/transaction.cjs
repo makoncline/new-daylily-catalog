@@ -10,10 +10,14 @@ async function transact(client, commands) {
     for (let i = 0; i < commands.length; ) {
       const start = i;
       let bytes = 0;
-      while (i < commands.length && bytes < 850000) {
-        const current = commands[i++];
+      while (i < commands.length) {
+        const current = commands[i];
         assert(current);
-        bytes += Buffer.byteLength(current.sql);
+        const size = Buffer.byteLength(JSON.stringify(current.sql));
+        assert(size <= 850000, "SQL statement exceeds the batch limit");
+        if (bytes + size > 850000) break;
+        bytes += size;
+        i++;
       }
       const chunk = commands.slice(start, i);
       const results = await tx.batch(chunk.map((x) => x.sql));

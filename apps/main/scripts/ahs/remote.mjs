@@ -1,83 +1,115 @@
-import { execFileSync } from "node:child_process";
-import { openSync, closeSync, readFileSync, existsSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-import { integrity } from "./verify.mjs";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync, existsSync, rmSync, renameSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { createClient } from "@libsql/client";
+import { transact } from "./transaction.cjs";
+import { integrity } from "./verify.mjs";
 
-const app = [
-  "-o",
-  "BatchMode=yes",
-  "makon-dev-0",
-  "cd /srv/stacks/daylilycatalog && docker compose exec -T app node -",
-];
-const target = `
- const url=new URL(process.env.DATABASE_URL);
- if(url.protocol!=='libsql:' || !/^daylily-catalog-[a-z0-9-]+(?:\\.aws-[a-z0-9-]+)?\\.turso\\.io$/.test(url.hostname)) throw Error("Wrong production database");
- const authToken=process.env.TURSO_DATABASE_AUTH_TOKEN;
- if(!authToken)throw Error("Missing database credential");
- const hostId=require("node:crypto").createHash("sha256").update(url.hostname).digest("hex");
-`;
+const database = "daylily-catalog";
 
-export function runApp(code, input) {
-  const script = `(async()=>{const input=JSON.parse(${JSON.stringify(JSON.stringify(input ?? null))});\n${code}\n})().catch(e=>{console.error(e.code||e.name, String(e.message).replace(/\\S+:\\/\\/\\S+/g,'[url]').slice(0,200));process.exitCode=1})`;
-  return JSON.parse(
-    execFileSync("ssh", app, {
-      input: script,
-      maxBuffer: 16 * 1024 * 1024,
-      encoding: "utf8",
-    }),
+function target(expectedHost) {
+  const raw = execFileSync("turso", ["db", "show", database, "--url"], {
+    encoding: "utf8",
+  }).trim();
+  const url = new URL(raw);
+  assert(
+    ["libsql:", "https:"].includes(url.protocol) &&
+      /^daylily-catalog-[a-z0-9-]+(?:\.aws-[a-z0-9-]+)?\.turso\.io$/.test(
+        url.hostname,
+      ),
+    "Unexpected Turso database",
   );
+  const host = createHash("sha256").update(url.hostname).digest("hex");
+  if (expectedHost)
+    assert.equal(host, expectedHost, "Different Turso database");
+  return { host, url: "libsql://" + url.hostname };
 }
 
 export function backup(file, expectedHost) {
-  const host =
-    expectedHost ??
-    runApp(target + "console.log(JSON.stringify(hostId))", null);
-  assert(!existsSync(file), "Use a new backup path");
-  const path = file + ".sql.gz";
-  const fd = openSync(path, "wx", 0o600);
+  const { host } = target(expectedHost);
+  const archive = file + ".sql.gz";
+  assert(!existsSync(file) && !existsSync(archive), "Use a new backup path");
+  const temp = file + ".tmp";
   try {
-    const script = `(async()=>{${target}
-   if(hostId!==${JSON.stringify(host)})throw Error("Wrong host");
-   const res=await fetch("https://"+url.hostname+"/dump",{headers:{Authorization:"Bearer "+authToken},redirect:"error"});
-   if(!res.ok)throw Error("Dump failed");
-   await require("node:stream/promises").pipeline(res.body,require("node:zlib").createGzip(),process.stdout)
-  })().catch(e=>{console.error(e.name);process.exitCode=1})`;
-    execFileSync("ssh", app, { input: script, stdio: ["pipe", fd, "inherit"] });
+    execFileSync("bash", [
+      "-e",
+      "-o",
+      "pipefail",
+      "-c",
+      'turso db shell "$1" .dump | gzip > "$2.gz"\ngzip -dc "$2.gz" | sqlite3 -bail "$2"',
+      "backup",
+      database,
+      temp,
+    ]);
+    const db = new DatabaseSync(temp, { readOnly: true });
+    try {
+      integrity(db);
+      db.prepare("SELECT id FROM V2AhsCultivar LIMIT 1").get();
+    } finally {
+      db.close();
+    }
+    renameSync(temp + ".gz", archive);
+    renameSync(temp, file);
+    return host;
   } finally {
-    closeSync(fd);
+    rmSync(temp, { force: true });
+    rmSync(temp + ".gz", { force: true });
   }
-  execFileSync("bash", [
-    "-o",
-    "pipefail",
-    "-c",
-    'gzip -dc "$1" | sqlite3 -bail "$2"',
-    "restore",
-    path,
-    file,
-  ]);
-  const db = new DatabaseSync(file, { readOnly: true });
-  try {
-    integrity(db);
-  } finally {
-    db.close();
-  }
-  return host;
 }
 
 export const runner = readFileSync(
   new URL("transaction.cjs", import.meta.url),
   "utf8",
 );
-export function commit(commands, host) {
-  return runApp(
-    target +
-      runner +
-      `
- if(hostId!==input.host)throw Error("Different database host");
- const client=require('@libsql/client').createClient({url:url.href,authToken});
- try{await transact(client,input.commands);console.log(JSON.stringify({committedAt:new Date().toISOString()}))}finally{client.close()}
- `,
-    { commands, host },
+
+export function runApp(code, input) {
+  const sshHost = process.env.DAYLILY_VPS_SSH_HOST;
+  assert(
+    sshHost && !sshHost.startsWith("-"),
+    "Set DAYLILY_VPS_SSH_HOST for publication",
   );
+  const script = `(async()=>{const input=${JSON.stringify(input)};\n${code}\n})().catch(e=>{console.error(e.code||e.name, String(e.message).replace(/\\S+:\\/\\/\\S+/g,'[url]').slice(0,200));process.exitCode=1})`;
+  return JSON.parse(
+    execFileSync(
+      "ssh",
+      [
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=15",
+        sshHost,
+        "cd /srv/stacks/daylilycatalog && docker compose exec -T app node -",
+      ],
+      { input: script, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" },
+    ),
+  );
+}
+
+export function checkOrigin(host) {
+  runApp(
+    `
+    const url = new URL(process.env.DATABASE_URL);
+    const db = require("node:crypto").createHash("sha256").update(url.hostname).digest("hex");
+    if (db !== input || !process.env.SEARCH_INDEX_CANDIDATE_TOKEN) throw Error("Wrong origin or missing search configuration");
+    console.log("true");
+  `,
+    host,
+  );
+}
+
+export async function commit(commands, host, markStarted) {
+  const { url } = target(host);
+  const authToken = process.env.TURSO_DATABASE_AUTH_TOKEN;
+  assert(authToken, "Supply TURSO_DATABASE_AUTH_TOKEN for the approved write");
+  const client = createClient({ url, authToken });
+  try {
+    await client.execute("SELECT 1");
+    markStarted();
+    await transact(client, commands);
+    return { committedAt: new Date().toISOString() };
+  } finally {
+    client.close();
+  }
 }

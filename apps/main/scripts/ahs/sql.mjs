@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { toSqlValue as literal } from "./columns.mjs";
 
+export const indexedCountSql = `SELECT count(*) AS n FROM CultivarReference c
+  JOIN V2AhsCultivar v ON v.id = c.v2AhsCultivarId
+  WHERE c.normalizedName IS NOT NULL AND c.id > ''`;
+
 function tuple(values) {
   assert(
     !values.some((v) => v === undefined || String(v).includes("\0")),
@@ -66,13 +70,13 @@ export function buildCommands(db, plan, undo) {
   const commands = [];
   const check = (sql, expected) => commands.push({ sql, expected });
   const refIds = plan.changes.CultivarReference.map(([, r]) => r.id);
-  if (refIds.length) {
+  for (let i = 0; i < refIds.length; i += 1000) {
     for (const table of ["Listing", "ImageAsset"]) {
       const sql =
         "SELECT id,cultivarReferenceId FROM " +
         table +
         " WHERE cultivarReferenceId IN " +
-        tuple(refIds) +
+        tuple(refIds.slice(i, i + 1000)) +
         " ORDER BY id";
       commands.push({ sql, links: db.prepare(sql).all() });
     }
@@ -91,17 +95,17 @@ export function buildCommands(db, plan, undo) {
     }
   }
   const publication = undo ? plan.reverse : plan.forward;
-  check(
-    "SELECT count(*) FROM CultivarReference WHERE v2AhsCultivarId IS NOT NULL",
-    publication.expectedCount,
-  );
+  check(indexedCountSql, publication.expectedCount);
   if (!undo) {
     const ids = plan.changes.V2AhsCultivar.map(([, r]) => r.id);
-    check(
-      "SELECT count(*) FROM V2AhsCultivar v JOIN CultivarReference c ON c.v2AhsCultivarId=v.id AND c.normalizedName=v.link_normalized_name WHERE v.id IN " +
-        tuple(ids),
-      ids.length,
-    );
+    for (let i = 0; i < ids.length; i += 1000) {
+      const batch = ids.slice(i, i + 1000);
+      check(
+        "SELECT count(*) FROM V2AhsCultivar v JOIN CultivarReference c ON c.v2AhsCultivarId=v.id AND c.normalizedName=v.link_normalized_name WHERE v.id IN " +
+          tuple(batch),
+        batch.length,
+      );
+    }
   }
   return commands;
 }
