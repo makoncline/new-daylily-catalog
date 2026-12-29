@@ -8,13 +8,16 @@ import {
 } from "./e2e-ci-groups.mjs";
 
 const [groupArgument, ...playwrightArguments] = process.argv.slice(2);
-const group = getE2eCiGroup(groupArgument ?? "");
 const appRoot = path.resolve(import.meta.dirname, "..");
-validateE2eCiGroups({ appRoot });
+const { assigned } = validateE2eCiGroups({ appRoot });
+const files =
+  groupArgument === "all"
+    ? assigned
+    : e2eCiGroups[getE2eCiGroup(groupArgument ?? "")];
 
 const result = spawnSync(
   process.platform === "win32" ? "pnpm.cmd" : "pnpm",
-  ["exec", "playwright", "test", ...e2eCiGroups[group], ...playwrightArguments],
+  ["exec", "playwright", "test", ...files, ...playwrightArguments],
   { cwd: appRoot, env: process.env, stdio: "inherit" },
 );
 if (result.error) throw result.error;

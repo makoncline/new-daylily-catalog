@@ -1,4 +1,5 @@
 // @vitest-environment node
+import assert from "node:assert/strict";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -6,10 +7,7 @@ import {
   toTempPreviewRow,
 } from "@/app/(public)/playground/_lib/temp-list";
 import { generateTempCatalogPdf } from "@/app/(public)/playground/_lib/temp-list-downloads";
-import {
-  CULTIVAR_NOTE_TOP_HEADER,
-  getCultivarShareImagePath,
-} from "@/lib/social-card";
+import { CULTIVAR_NOTE_TOP_HEADER } from "@/lib/social-card";
 
 const happyReturns = {
   cultivarReferenceId: "cr-happy-returns",
@@ -73,10 +71,18 @@ it("prints sale details in list order without private notes", async () => {
     onProgress: vi.fn(),
     signal,
   });
-  expect(fetchCard).toHaveBeenCalledExactlyOnceWith(
-    getCultivarShareImagePath("happy-returns", "print", "sheet"),
-    { signal },
-  );
+  expect(fetchCard).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+    signal,
+  });
+  const request = fetchCard.mock.calls[0]?.[0];
+  assert(typeof request === "string");
+  const [path, query] = request.split("?");
+  expect(path).toBe("/api/og/cultivar/happy-returns");
+  expect([...new URLSearchParams(query)].sort()).toEqual([
+    ["layout", "sheet"],
+    ["v", expect.stringMatching(/^\d+$/)],
+    ["variant", "print"],
+  ]);
 
   const task = getDocument({
     data: await pdf.arrayBuffer(),

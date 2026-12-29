@@ -54,12 +54,12 @@ jobs:
         run: pnpm main exec vitest run --shard=${{ matrix.shard }}/2
 
   full-app-integration:
-    name: Full-app integration tests (shard ${{ matrix.shard }}/3)
+    name: Full-app integration tests (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Enable corepack
         run: corepack enable
@@ -76,7 +76,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: playwright-shell-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Use Ubuntu package archive
         run: printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt
       - name: Install Playwright system dependencies
@@ -84,27 +84,23 @@ jobs:
         run: pnpm main exec playwright install-deps chromium
       - name: Install Playwright browser
         if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm main exec playwright install chromium
+        run: pnpm main exec playwright install --only-shell chromium
       - name: Run full-app integration tests
-        run: node apps/main/scripts/run-integration-local.mjs --shard=${{ matrix.shard }}/3
+        run: node apps/main/scripts/run-integration-local.mjs --project=shard-${{ matrix.shard }}
       - name: Upload Playwright artifacts
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: full-app-integration-artifacts-${{ matrix.shard }}-of-3
+          name: full-app-integration-artifacts-${{ matrix.shard }}-of-4
           path: |
             apps/main/tests/.tmp/integration-results
             apps/main/tests/.tmp/integration-server.log
 
   e2e:
-    name: Connected E2E tests (group ${{ matrix.group }}/3)
+    name: Connected E2E tests
     runs-on: ubuntu-24.04
     if: github.event.pull_request.head.repo.fork != true
     environment: preview
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [1, 2, 3]
     env:
       SKIP_ENV_VALIDATION: "1"
       DATABASE_URL: "file:./prisma/local-dev.sqlite"
@@ -133,7 +129,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: playwright-shell-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Use Ubuntu package archive
         run: printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt
       - name: Install Playwright system dependencies
@@ -141,16 +137,16 @@ jobs:
         run: pnpm main exec playwright install-deps chromium
       - name: Install Playwright browser
         if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm main exec playwright install chromium
+        run: pnpm main exec playwright install --only-shell chromium
       - name: Install sqlite3
-        run: sudo apt-get update && sudo apt-get install -y sqlite3
+        run: sudo apt-get install -y sqlite3
       - name: Run connected E2E group
-        run: pnpm main env:dev node scripts/run-e2e-ci-group.mjs ${{ matrix.group }}
+        run: pnpm main env:dev node scripts/run-e2e-ci-group.mjs all
       - name: Upload Playwright artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-artifacts-${{ matrix.group }}-of-3
+          name: playwright-artifacts
           path: |
             apps/main/test-results
             apps/main/playwright-report
