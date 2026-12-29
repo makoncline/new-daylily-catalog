@@ -59,6 +59,7 @@ export function TempListEditor({
   storageError,
   onClose,
   viewerState,
+  selectedCount,
   guest,
   onSignIn,
   checkoutDisabled,
@@ -71,6 +72,7 @@ export function TempListEditor({
   storageError: string | null;
   onClose: () => void;
   viewerState: ReturnType<typeof usePlaygroundViewer>["state"];
+  selectedCount?: number;
   guest: boolean;
   checkoutDisabled: boolean;
   onSignIn: () => void;
@@ -270,6 +272,7 @@ export function TempListEditor({
               ) : (
                 <PlaygroundShareDialog
                   photos
+                  selectedCount={selectedCount}
                   dirty={dirty}
                   disabled={checkoutDisabled || !name?.trim()}
                   hasPrices={price != null}
@@ -349,10 +352,9 @@ export function TempListEditor({
               aria-label="Imported columns"
               className="flex flex-col gap-3"
             >
-              <h3 className="font-semibold">Imported columns</h3>
-              <p className="text-muted-foreground text-sm">
-                Kept in your spreadsheet download.
-              </p>
+              <h3 className="font-semibold">
+                Imported columns (download only)
+              </h3>
               <dl className="grid grid-cols-2 gap-2 text-sm">
                 {draft.extraFields.map(({ label, value }) => (
                   <div key={label} className="contents">
@@ -384,10 +386,7 @@ export function TempListEditor({
             </Button>
           ) : null}
         </FieldGroup>
-        <div className="bg-background sticky bottom-0 z-30 flex items-center justify-between gap-3 border-t py-3">
-          <p className="text-muted-foreground text-sm">
-            Changes stay in Playground.
-          </p>
+        <div className="bg-background sticky bottom-0 z-30 flex items-center justify-end gap-3 border-t py-3">
           <Button type="submit" disabled={!name?.trim()}>
             Save Changes
           </Button>

@@ -54,6 +54,7 @@ function getImportSource(draft: CatalogImporterDraft | null) {
 export interface PlaygroundReviewState {
   saved: CatalogImporterDraft | null;
   isCurrent: () => boolean;
+  forStorage?: (active: CatalogImporterDraft) => CatalogImporterDraft;
 }
 
 export function useCatalogImporterSession(
@@ -116,15 +117,17 @@ export function useCatalogImporterSession(
           );
           return false;
         }
+        const toSave =
+          draft && review?.forStorage ? review.forStorage(draft) : draft;
         const result = await replaceCatalogImporterDraft(
-          draft,
+          toSave,
           savedDraft.current,
         );
         if (!draft && sessionRef.current === nextSession) {
           if (result === "saved") setSession(nextSession);
           else sessionRef.current = previous;
         }
-        if (result === "saved") savedDraft.current = draft ?? null;
+        if (result === "saved") savedDraft.current = toSave ?? null;
         setStorageWarning(
           result === "changed"
             ? changedMessage

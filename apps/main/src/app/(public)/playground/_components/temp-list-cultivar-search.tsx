@@ -9,7 +9,7 @@ import { CultivarOption } from "./cultivar-option";
 import { useQuery } from "@tanstack/react-query";
 import { useDebouncedCallback } from "use-debounce";
 import { Button } from "@/components/ui/button";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Check, Search, X } from "lucide-react";
 import {
   InputGroup,
@@ -19,7 +19,10 @@ import {
 } from "@/components/ui/input-group";
 import { PlaygroundExamples } from "./playground-examples";
 import { getQueryClient } from "@/trpc/query-client";
-import type { CultivarMatchCandidate } from "@/lib/catalog-importer";
+import {
+  parseCatalogPriceAmount,
+  type CultivarMatchCandidate,
+} from "@/lib/catalog-importer";
 import type { CultivarSearchResponse } from "@/app/(public)/cultivars/_components/cultivar-search-page-client";
 import { getCandidateMeta } from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
 
@@ -52,6 +55,73 @@ export function clearFlowerLink() {
   window.history.replaceState(null, "", url);
 }
 
+function LinkedFlowerForm({
+  cultivar,
+  disabled,
+  onAdd,
+}: {
+  cultivar: CultivarMatchCandidate;
+  disabled: boolean;
+  onAdd: (price: number | null) => void;
+}) {
+  const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const [invalid, setInvalid] = useState(false);
+
+  return (
+    <form
+      className="grid min-w-0 gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (disabled || !input.current) return;
+        const value = input.current.value.trim();
+        const price = parseCatalogPriceAmount(value);
+        if (value && price === null) {
+          setInvalid(true);
+          input.current.focus();
+          return;
+        }
+        onAdd(price);
+      }}
+    >
+      <Field orientation="horizontal" data-invalid={invalid}>
+        <FieldLabel htmlFor={id}>Your price (optional)</FieldLabel>
+        <InputGroup className="h-11 w-32">
+          <InputGroupAddon aria-hidden="true">$</InputGroupAddon>
+          <InputGroupInput
+            id={id}
+            ref={input}
+            inputMode="decimal"
+            autoComplete="off"
+            disabled={disabled}
+            aria-invalid={invalid}
+            aria-describedby={invalid ? `${id}-error` : undefined}
+            onChange={() => setInvalid(false)}
+          />
+        </InputGroup>
+      </Field>
+      {invalid && (
+        <FieldError id={`${id}-error`}>
+          Enter 0 or a price like 12.50.
+        </FieldError>
+      )}
+      <CultivarOption
+        type="submit"
+        cultivar={cultivar}
+        disabled={disabled}
+        aria-label={`Add ${cultivar.displayName}`}
+      >
+        {[getCandidateMeta(cultivar), getTempMeasurements(cultivar)]
+          .filter(Boolean)
+          .join(" · ")}
+        <span className="text-primary mt-1 block text-sm font-semibold">
+          Add to catalog
+        </span>
+      </CultivarOption>
+    </form>
+  );
+}
+
 export function TempListCultivarSearch({
   disabled,
   onSelect,
@@ -63,7 +133,11 @@ export function TempListCultivarSearch({
   showExamples?: boolean;
   linkedIds?: ReadonlySet<string>;
   disabled: boolean;
-  onSelect: (cultivar: CultivarMatchCandidate, example?: boolean) => void;
+  onSelect: (
+    cultivar: CultivarMatchCandidate,
+    example?: boolean,
+    price?: number | null,
+  ) => void;
 }) {
   const searchId = useId();
   const params = useSearchParams();
@@ -141,6 +215,8 @@ export function TempListCultivarSearch({
     getQueryClient(),
   );
   const normalizedName = normalizeCultivarName(name);
+  const linkedFlower =
+    reference && !linkedIds?.has(reference) ? search.data?.[0] : undefined;
   const canKeepName =
     !reference &&
     name.length > 0 &&
@@ -279,6 +355,7 @@ export function TempListCultivarSearch({
           role="group"
           aria-label="Cultivar results"
           onKeyDown={(event) => {
+            if (event.target instanceof HTMLInputElement) return;
             if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
@@ -298,57 +375,60 @@ export function TempListCultivarSearch({
             else buttons[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
           }}
         >
-          {onAddUnlinked ? (
-            <p
-              role="status"
-              className="text-muted-foreground text-sm sm:col-span-2"
-            >
-              {search.data.every((flower) =>
-                linkedIds?.has(flower.cultivarReferenceId),
-              )
-                ? search.data.length === 1
-                  ? "This flower is already in your catalog."
-                  : "All matches are already in your catalog."
-                : reference
-                  ? "Add this flower, then set your price."
-                  : `${search.data.length} ${search.data.length === 1 ? "match" : "matches"}. Select a flower to add it.`}
-            </p>
-          ) : null}
-          {search.data.map((cultivar) => (
-            <CultivarOption
-              key={cultivar.cultivarReferenceId}
-              cultivar={cultivar}
+          {linkedFlower ? (
+            <LinkedFlowerForm
+              key={linkedFlower.cultivarReferenceId}
+              cultivar={linkedFlower}
               disabled={disabled}
-              aria-label={
-                linkedIds?.has(cultivar.cultivarReferenceId)
-                  ? `${cultivar.displayName} already in catalog`
-                  : `${onAddUnlinked ? "Add" : "Link"} ${cultivar.displayName}`
-              }
-              aria-disabled={linkedIds?.has(cultivar.cultivarReferenceId)}
-              onClick={() => {
-                if (linkedIds?.has(cultivar.cultivarReferenceId)) return;
-                onSelect(cultivar, example);
+              onAdd={(price) => {
+                onSelect(linkedFlower, false, price);
                 resetSearch();
               }}
-            >
-              {linkedIds?.has(cultivar.cultivarReferenceId) ? (
-                <span className="text-primary flex items-center gap-1">
-                  <Check aria-hidden="true" /> In your catalog
-                </span>
-              ) : reference ? (
-                <>
-                  {[getCandidateMeta(cultivar), getTempMeasurements(cultivar)]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  <span className="text-primary mt-1 block text-sm font-semibold">
-                    Add to catalog
-                  </span>
-                </>
-              ) : (
-                getCandidateMeta(cultivar)
-              )}
-            </CultivarOption>
-          ))}
+            />
+          ) : (
+            <>
+              {onAddUnlinked ? (
+                <p
+                  role="status"
+                  className="text-muted-foreground text-sm sm:col-span-2"
+                >
+                  {search.data.every((flower) =>
+                    linkedIds?.has(flower.cultivarReferenceId),
+                  )
+                    ? search.data.length === 1
+                      ? "This flower is already in your catalog."
+                      : "All matches are already in your catalog."
+                    : `${search.data.length} ${search.data.length === 1 ? "match" : "matches"}. Select a flower to add it.`}
+                </p>
+              ) : null}
+              {search.data.map((cultivar) => (
+                <CultivarOption
+                  key={cultivar.cultivarReferenceId}
+                  cultivar={cultivar}
+                  disabled={disabled}
+                  aria-label={
+                    linkedIds?.has(cultivar.cultivarReferenceId)
+                      ? `${cultivar.displayName} already in catalog`
+                      : `${onAddUnlinked ? "Add" : "Link"} ${cultivar.displayName}`
+                  }
+                  aria-disabled={linkedIds?.has(cultivar.cultivarReferenceId)}
+                  onClick={() => {
+                    if (linkedIds?.has(cultivar.cultivarReferenceId)) return;
+                    onSelect(cultivar, example);
+                    resetSearch();
+                  }}
+                >
+                  {linkedIds?.has(cultivar.cultivarReferenceId) ? (
+                    <span className="text-primary flex items-center gap-1">
+                      <Check aria-hidden="true" /> In your catalog
+                    </span>
+                  ) : (
+                    getCandidateMeta(cultivar)
+                  )}
+                </CultivarOption>
+              ))}
+            </>
+          )}
         </div>
       ) : null}
     </div>

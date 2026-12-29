@@ -5,7 +5,10 @@ import { useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { getCatalogImporterMembershipPath } from "@/lib/catalog-importer-membership";
-import { startPlaygroundPublication } from "@/app/(public)/playground/_lib/playground-publication";
+import {
+  savedPlaygroundSelection,
+  startPlaygroundPublication,
+} from "@/app/(public)/playground/_lib/playground-publication";
 import {
   subscribeToTempList,
   getTempListSnapshot,
@@ -25,18 +28,30 @@ export function PlaygroundSource({
     getTempListServerSnapshot,
   );
   const router = useRouter();
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const canImport = listings.length > 0 && !storageError;
   if (!canImport && !member) return null;
+  const selection = canImport ? savedPlaygroundSelection() : undefined;
+  const count = selection?.length ?? listings.length;
   function open() {
     try {
+      if (
+        JSON.stringify(selection) !== JSON.stringify(savedPlaygroundSelection())
+      ) {
+        setError("Your selection changed. Check it in Playground.");
+        return;
+      }
       router.push(
         getCatalogImporterMembershipPath(
           startPlaygroundPublication({ fresh: restart }),
         ),
       );
-    } catch {
-      setError(true);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not open Playground. Check your browser storage and try again.",
+      );
     }
   }
   return (
@@ -45,7 +60,7 @@ export function PlaygroundSource({
         <Button type="button" variant="outline" onClick={open}>
           {restart
             ? "Start a new review"
-            : `Import from Playground · ${listings.length.toLocaleString()} ${listings.length === 1 ? "listing" : "listings"}`}
+            : `Import from Playground · ${count.toLocaleString()} ${selection ? "selected " : ""}${count === 1 ? "listing" : "listings"}`}
         </Button>
       )}
       {member && (
@@ -60,11 +75,7 @@ export function PlaygroundSource({
           )}
         </>
       )}
-      {error && (
-        <p role="alert">
-          Could not open Playground. Check your browser storage and try again.
-        </p>
-      )}
+      {error && <p role="alert">{error}</p>}
     </div>
   );
 }

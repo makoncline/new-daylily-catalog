@@ -28,6 +28,7 @@ export function PlaygroundBuyerPreview({
   duplicates,
   guest,
   toolbar,
+  scopeAction,
   share,
   error,
 }: {
@@ -35,6 +36,7 @@ export function PlaygroundBuyerPreview({
   duplicates: number;
   guest: boolean;
   toolbar: ReactNode;
+  scopeAction?: ReactNode;
   share: ReactNode;
   error: string | null;
 }) {
@@ -108,11 +110,11 @@ export function PlaygroundBuyerPreview({
       {duplicates > 0 && (
         <p className="text-muted-foreground text-sm">
           {duplicates.toLocaleString()}{" "}
-          {duplicates === 1 ? "listing needs" : "listings need"} review before
-          publishing.
+          {duplicates === 1 ? "duplicate needs" : "duplicates need"} review
+          before publishing.
         </p>
       )}
-      <CatalogSearchHeading title="Your catalog">
+      <CatalogSearchHeading title="Your catalog" action={scopeAction}>
         <CatalogContact
           showTopButton
           itemCount={count}

@@ -23,7 +23,7 @@ describe("CatalogSearchHeader", () => {
     expect(screen.getByRole("heading")).toHaveTextContent(/^Daylily Catalog$/);
   });
 
-  it("renders garden name, search subheading, and top contact CTA", () => {
+  it("renders garden name and top contact CTA without search filler", () => {
     render(
       <CatalogSearchHeader
         profile={{
@@ -37,8 +37,8 @@ describe("CatalogSearchHeader", () => {
       screen.getByRole("heading", { name: "Seeded Daylily Garden" }),
     ).toBeVisible();
     expect(
-      screen.getByText("Search and filter listings from this garden."),
-    ).toBeVisible();
+      screen.queryByText("Search and filter listings from this garden."),
+    ).toBeNull();
     expect(
       screen.getByRole("button", { name: /Contact Seller/i }),
     ).toBeVisible();

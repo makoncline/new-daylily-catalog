@@ -124,7 +124,7 @@ it("defaults to single search, adds a selected result without another lookup, an
   fireEvent.click(screen.getByRole("button", { name: "Check names" }));
   const keep = await screen.findAllByRole("button", { name: "Keep unlinked" });
   keep.forEach((button) => fireEvent.click(button));
-  fireEvent.click(screen.getByRole("button", { name: "Add ready" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add 2 flowers" }));
   await waitFor(() =>
     expect(
       screen.getByRole("list", { name: "Saved flowers" }),
@@ -236,14 +236,14 @@ it.each([
     const saved = localStorage.getItem("daylily-catalog:temp-review");
     const { unmount } = render(<TempListClient />);
     expect(screen.getByRole("button", { name: "Check names" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Add ready" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add 1 flower" })).toBeDisabled();
     fireEvent.click(
       screen.getByRole("button", { name: "Use private notes as names" }),
     );
-    expect(screen.getByRole("button", { name: "Add ready" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Add 1 flower" })).toBeEnabled();
     unmount();
     render(<TempListClient />);
-    expect(screen.getByRole("button", { name: "Add ready" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add 1 flower" })).toBeDisabled();
     expect(localStorage.getItem("daylily-catalog:temp-review")).toBe(saved);
   },
 );

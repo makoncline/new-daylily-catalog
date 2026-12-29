@@ -203,7 +203,7 @@ it("rejects broken Playground replacements without changing a saved review", asy
     expect(localStorage.getItem("daylily-catalog:temp-review")).toEqual(saved);
     expect(request).not.toHaveBeenCalled();
   }
-  fireEvent.click(screen.getByRole("button", { name: "Add ready" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add 3 flowers" }));
   await waitFor(() =>
     expect(getTempListSnapshot().listings).toMatchObject(expected),
   );

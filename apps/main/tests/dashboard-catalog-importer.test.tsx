@@ -573,7 +573,7 @@ describe("DashboardCatalogImporter", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Import 201 listings" }),
     );
-    fireEvent.change(screen.getByLabelText("Garden name (optional)"), {
+    fireEvent.change(screen.getByLabelText("Public garden name (optional)"), {
       target: { value: " Cedar Hill " },
     });
     fireEvent.click(screen.getByRole("button", { name: "Import listings" }));
@@ -654,7 +654,7 @@ describe("DashboardCatalogImporter", () => {
     const show = () => <DashboardCatalogImporter initialDraft={draft} />;
     const { rerender } = render(show());
     fireEvent.click(screen.getByRole("button", { name: "Import 1 listing" }));
-    fireEvent.change(screen.getByLabelText(/Garden name/), {
+    fireEvent.change(screen.getByLabelText(/Public garden name/), {
       target: { value: "Cedar Hill" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Import listings" }));
@@ -926,7 +926,7 @@ describe("DashboardCatalogImporter", () => {
     expect(screen.getByRole("alertdialog")).toHaveTextContent(
       "Only priced flowers have an Add to cart button.",
     );
-    expect(screen.getByLabelText(/Garden name/)).toBeVisible();
+    expect(screen.getByLabelText(/Public garden name/)).toBeVisible();
     expect(mocks.importRows).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Import listings" }));
     await screen.findByRole("link", { name: "View public catalog" });
@@ -977,7 +977,7 @@ describe("DashboardCatalogImporter", () => {
     expect(screen.getByRole("alertdialog")).toHaveTextContent(
       "We’ll add your selection to “Spring sale”. Exact matches are reused.",
     );
-    expect(screen.queryByLabelText(/Garden name/)).toBeNull();
+    expect(screen.queryByLabelText(/Public garden name/)).toBeNull();
     expect(mocks.importRows).not.toHaveBeenCalled();
   });
 
@@ -997,7 +997,9 @@ describe("DashboardCatalogImporter", () => {
 
     mocks.profile.isFetching = false;
     rerender(<DashboardCatalogImporter initialDraft={draft} />);
-    expect(screen.getByLabelText("Garden name (optional)")).toBeVisible();
+    expect(
+      screen.getByLabelText("Public garden name (optional)"),
+    ).toBeVisible();
     expect(confirm).toBeEnabled();
   });
 
@@ -1013,12 +1015,12 @@ describe("DashboardCatalogImporter", () => {
       <DashboardCatalogImporter initialDraft={draft} />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Import 1 listing" }));
-    fireEvent.change(screen.getByLabelText(/Garden name/), {
+    fireEvent.change(screen.getByLabelText(/Public garden name/), {
       target: { value: "Cedar Hill" },
     });
     mocks.profileError = true;
     rerender(<DashboardCatalogImporter initialDraft={draft} />);
-    expect(screen.queryByLabelText(/Garden name/)).toBeNull();
+    expect(screen.queryByLabelText(/Public garden name/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(mocks.refetchProfile).toHaveBeenCalledOnce();
     expect(mocks.importRows).not.toHaveBeenCalled();
@@ -1048,7 +1050,7 @@ describe("DashboardCatalogImporter", () => {
     render(<DashboardCatalogImporter initialDraft={draft} />);
     const open = screen.getByRole("button", { name: "Import 1 listing" });
     fireEvent.click(open);
-    const field = screen.getByLabelText(/Garden name/);
+    const field = screen.getByLabelText(/Public garden name/);
     expect(field).toHaveValue("");
     fireEvent.change(field, { target: { value: "  Cedar Hill  " } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -1088,13 +1090,13 @@ describe("DashboardCatalogImporter", () => {
     render(<DashboardCatalogImporter initialDraft={draft} />);
     const open = screen.getByRole("button", { name: "Import 1 listing" });
     fireEvent.click(open);
-    fireEvent.change(screen.getByLabelText(/Garden name/), {
+    fireEvent.change(screen.getByLabelText(/Public garden name/), {
       target: { value: "Old name" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Import listings" }));
     expect(await screen.findByText(/Your garden name changed/)).toBeVisible();
     fireEvent.click(open);
-    expect(screen.queryByLabelText(/Garden name/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Public garden name/)).not.toBeInTheDocument();
     expect(screen.getByRole("alertdialog")).toHaveTextContent("Other garden");
     fireEvent.click(screen.getByRole("button", { name: "Import listings" }));
     await screen.findByRole("link", { name: "View public catalog" });

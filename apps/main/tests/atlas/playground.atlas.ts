@@ -18,17 +18,18 @@ test("Build and download a Playground catalog", async ({ page }) => {
     .fill(`${linkedName}\n${unlinkedName}`);
   await input.getByRole("button", { name: "Check names", exact: true }).click();
   const review = page.getByRole("region", { name: "Verify names" });
-  const addReady = review.getByRole("button", {
-    name: "Add ready",
-    exact: true,
-  });
   const keepUnlinked = review.getByRole("button", { name: "Keep unlinked" });
   await expect(review.getByRole("button", { name: "Ready (1)" })).toBeVisible();
+  await expect(
+    review.getByRole("button", { name: "Add 1 flower", exact: true }),
+  ).toBeVisible();
   await expect(keepUnlinked).toBeEnabled();
   await captureAtlasState(page, "playground-review");
 
   await keepUnlinked.click();
-  await addReady.click();
+  await review
+    .getByRole("button", { name: "Add 2 flowers", exact: true })
+    .click();
   await page.reload();
   const catalog = page.getByRole("region", {
     name: "Your catalog",
@@ -44,14 +45,18 @@ test("Build and download a Playground catalog", async ({ page }) => {
   await captureAtlasState(page, "playground-catalog");
 
   await catalog.getByRole("tab", { name: "Table", exact: true }).click();
-  const download = page.waitForEvent("download");
-  const downloadButton = catalog.getByRole("button", {
-    name: "Download spreadsheet",
+  const options = catalog.getByRole("button", {
+    name: "Catalog options",
     exact: true,
   });
-  await downloadButton.click();
+  await options.click();
+  const download = page.waitForEvent("download");
+  await page
+    .getByRole("menuitem", { name: "Download spreadsheet", exact: true })
+    .click();
   expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);
-  await expect(downloadButton).toBeEnabled();
+  await expect(page.getByRole("menu")).toBeHidden();
+  await expect(options).toBeEnabled();
   await expect(page.getByText(/Spreadsheet downloaded/)).toBeVisible();
   await expect(catalog.getByRole("link", { name: /Importer/ })).toHaveCount(0);
   await captureAtlasState(page, "playground-download");

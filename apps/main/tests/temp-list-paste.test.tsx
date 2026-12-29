@@ -88,7 +88,7 @@ it("checks only flower names and keeps the prices from the message", async () =>
     { names: ["Million Dollar Baby", "Bed 12"] },
   ]);
   for (const choice of choices) await user.click(choice);
-  await user.click(button("Add ready"));
+  await user.click(button("Add 2 flowers"));
   expect(
     JSON.parse(localStorage.getItem(TEMP_LIST_STORAGE_KEY) ?? "[]"),
   ).toMatchObject([
@@ -139,9 +139,11 @@ it("selects matches across pages and leaves the selected view on clear", async (
   const search = screen.getByPlaceholderText("Search listings...");
   fireEvent.change(search, { target: { value: "Yellow" } });
   await user.click(screen.getByRole("checkbox", { name: "Select page" }));
-  expect(button("Bulk actions (25)")).toBeVisible();
-  await user.click(button("Select all 26 matching listings"));
-  expect(button("Bulk actions (26)")).toBeVisible();
+  await user.click(button("25 selected"));
+  await user.click(
+    screen.getByRole("menuitem", { name: "Select all 26 matching listings" }),
+  );
+  expect(button("26 selected")).toBeVisible();
   await user.click(button("View selected"));
   await user.click(button("Clear selection"));
   expect(search).toBeVisible();
@@ -164,7 +166,7 @@ it("keeps missing and zero prices distinct in one pasted message", async () => {
     { names: ["Happy Returns", "Ruby Spider", "Bela Lugosi"] },
   ]);
   for (const choice of choices) await user.click(choice);
-  await user.click(button("Add ready"));
+  await user.click(button("Add 3 flowers"));
   expect(
     JSON.parse(localStorage.getItem(TEMP_LIST_STORAGE_KEY) ?? "[]"),
   ).toMatchObject([
@@ -210,7 +212,11 @@ it.each([
     });
     expect(requests).toMatchObject([{ names: offers.map(({ name }) => name) }]);
     for (const choice of choices) await user.click(choice);
-    await user.click(button("Add ready"));
+    await user.click(
+      button(
+        `Add ${offers.length} ${offers.length === 1 ? "flower" : "flowers"}`,
+      ),
+    );
     expect(
       JSON.parse(localStorage.getItem(TEMP_LIST_STORAGE_KEY) ?? "[]"),
     ).toMatchObject(offers);
@@ -298,7 +304,7 @@ it.each([",", "\t"])(
       expect.objectContaining({ names: ["Happy Returns", "Ruby Spider"] }),
     ]);
     for (const choice of choices) await user.click(choice);
-    await user.click(button("Add ready"));
+    await user.click(button("Add 2 flowers"));
     expect(
       JSON.parse(localStorage.getItem(TEMP_LIST_STORAGE_KEY) ?? "[]"),
     ).toMatchObject([
@@ -424,7 +430,7 @@ it("checks only the names in pasted CSV and keeps private notes and quoted cells
   ]);
   expect(localStorage.getItem(TEMP_LIST_STORAGE_KEY)).toBeNull();
   for (const choice of choices) await user.click(choice);
-  await user.click(button("Add ready"));
+  await user.click(button("Add 2 flowers"));
   expect(
     JSON.parse(localStorage.getItem(TEMP_LIST_STORAGE_KEY) ?? "[]"),
   ).toMatchObject([
@@ -582,7 +588,7 @@ it.each(["Retail", "$"])(
       await screen.findByRole("button", { name: "Keep unlinked" }),
     );
     expect(requests).toMatchObject([{ names: ["Happy Returns"] }]);
-    await user.click(button("Add ready"));
+    await user.click(button("Add 1 flower"));
     await user.click(button("Buyer view"));
     const buyer = screen.getByRole("region", { name: "Buyer preview" });
     expect(buyer).toHaveTextContent("$12.50");
@@ -618,7 +624,7 @@ it("lets a grower keep a pasted wholesale price off buyer cards", async () => {
   await user.click(
     await screen.findByRole("button", { name: "Keep unlinked" }),
   );
-  await user.click(button("Add ready"));
+  await user.click(button("Add 1 flower"));
   await user.click(button("Buyer view"));
   const preview = screen.getByRole("region", { name: "Buyer preview" });
   expect(

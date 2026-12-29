@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { SUBSCRIPTION_CONFIG } from "@/config/subscription-config";
 import { expect, test } from "./fixtures";
-import { manageCard } from "./playground-catalog";
+import { manageCard, setPlaygroundPrice } from "./playground-catalog";
 import {
   installPlaygroundSearchFixture,
   uploadPlaygroundCsv,
@@ -137,6 +137,7 @@ test.describe("catalog creation from other public pages", () => {
       name: "Add Integration Bloom",
       exact: true,
     });
+    const price = page.getByLabel("Your price (optional)", { exact: true });
     const catalog = page.getByRole("region", { name: "Your catalog" });
     await page.goto(path);
     const available = page.getByRole("link", {
@@ -151,28 +152,24 @@ test.describe("catalog creation from other public pages", () => {
     ).toHaveText(["Available from 1 catalog", "Preview my listing"]);
     await grow.tap();
     await expect(add).toBeInViewport({ ratio: 1, timeout: 15000 });
+    await expect(price).toBeInViewport({ ratio: 1 });
     await expect(add).toContainText("Test Garden");
     await expect(add).toContainText("Add");
     await expect(catalog).toHaveCount(0);
     await page.goBack();
     await expect(page).toHaveURL(path);
     await grow.tap();
+    await price.fill("16.75");
     await add.tap();
     await expect(page).toHaveURL("/playground");
-    const setPrice = async (name: string, price: string) => {
-      await catalog
-        .getByRole("button", { name: "Edit " + name, exact: true })
-        .tap();
-      const editor = page.getByRole("region", { name: "Edit listing" });
-      await editor.getByLabel("Price", { exact: true }).fill(price);
-      await editor.getByRole("button", { name: "Save Changes" }).tap();
-    };
-    await setPrice("Integration Bloom", "16");
+    await expect(manageCard(page, "Integration Bloom")).toContainText("$16.75");
+    await expect(price).toHaveCount(0);
     await page.getByLabel("Search cultivars").fill("My seedling");
     await page
       .getByRole("button", { name: "Add without a cultivar link", exact: true })
       .tap();
-    await setPrice("My seedling", "9");
+    await expect(manageCard(page, "My seedling")).not.toContainText("$");
+    await setPlaygroundPrice(page, "My seedling", "9");
     await page.getByRole("button", { name: "Buyer view" }).tap();
     const buyer = page.getByRole("region", { name: "Buyer preview" });
     for (const name of ["Integration Bloom", "My seedling"])
@@ -181,7 +178,7 @@ test.describe("catalog creation from other public pages", () => {
         .tap();
     await page.getByRole("button", { name: "View request (2)" }).tap();
     const dialog = page.getByRole("dialog", { name: "Buyer request" });
-    await expect(dialog.getByText("$25.00", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("$25.75", { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "Close" }).tap();
     await page.getByRole("button", { name: "Manage", exact: true }).tap();
     await expect(catalog).toBeVisible();
@@ -193,13 +190,34 @@ test.describe("catalog creation from other public pages", () => {
         name: "Integration Bloom already in catalog",
       }),
     ).toHaveAttribute("aria-disabled", "true");
-    await expect(manageCard(page, "Integration Bloom")).toContainText("$16.00");
+    await expect(price).toHaveCount(0);
+    await expect(manageCard(page, "Integration Bloom")).toContainText("$16.75");
     await expect(manageCard(page, "My seedling")).toContainText("$9.00");
     await page.getByRole("button", { name: "Clear search" }).tap();
     await expect(page).toHaveURL("/playground");
     await page.reload();
     await expect(page.getByLabel("Search cultivars")).toHaveValue("");
-    await expect(manageCard(page, "Integration Bloom")).toContainText("$16.00");
+    await expect(manageCard(page, "Integration Bloom")).toContainText("$16.75");
+  });
+
+  test("a linked flower accepts zero and keeps an invalid price for correction", async ({
+    page,
+  }) => {
+    await page.goto("/cultivar/integration-bloom");
+    await page.getByRole("link", { name: "Preview my listing" }).tap();
+    const price = page.getByLabel("Your price (optional)");
+    await price.fill("-2");
+    await price.press("Enter");
+    await expect(price).toHaveAccessibleDescription(
+      "Enter 0 or a price like 12.50.",
+    );
+    await expect(price).toHaveValue("-2");
+    await expect(
+      page.getByRole("region", { name: "Your catalog" }),
+    ).toHaveCount(0);
+    await price.fill("0");
+    await price.press("Enter");
+    await expect(manageCard(page, "Integration Bloom")).toContainText("$0.00");
   });
 
   test("a flower link opens Search over a saved paste and releases it when the grower switches tabs", async ({
@@ -256,6 +274,7 @@ test.describe("catalog creation from other public pages", () => {
     await expect(
       page.getByRole("button", { name: "Edit Integration Bloom" }),
     ).toBeVisible();
+    await expect(manageCard(page, "Integration Bloom")).not.toContainText("$");
     await expect(edit).toHaveValue("Unfinished edit");
     await expect(review).toContainText("$17.50");
     await page.getByRole("button", { name: "Show input" }).tap();
@@ -269,6 +288,7 @@ test.describe("catalog creation from other public pages", () => {
       "/playground?flower=Onboarding+Rose&reference=integration-cultivar-reference",
     );
     await expect(page.getByText(/could not verify this flower/i)).toBeVisible();
+    await expect(page.getByLabel("Your price (optional)")).toHaveCount(0);
     await expect(
       page.getByRole("button", {
         name: /Add without|Add Integration Bloom|Add Onboarding/,
