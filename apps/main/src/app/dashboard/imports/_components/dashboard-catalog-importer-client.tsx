@@ -153,6 +153,17 @@ export function DashboardCatalogImporterClient({
         </div>
       ) : !isPro ? (
         <DashboardImportProGate initialDraft={initialDraft} />
+      ) : playground?.needsNewReview ? (
+        <div className="space-y-3 py-4">
+          <p className="wrap-anywhere">
+            {playground.draft.importListTitle
+              ? `Start a new review for “${playground.draft.importListTitle}”`
+              : "Start a new review"}{" "}
+            to keep these listings separate from “
+            {playground.saved?.importListTitle}”.
+          </p>
+          <PlaygroundSource member restart />
+        </div>
       ) : (
         <DashboardCatalogImporter
           initialDraft={initialDraft}

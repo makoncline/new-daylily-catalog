@@ -1,6 +1,7 @@
 "use client";
 
 import { MixerHorizontalIcon, ResetIcon } from "@radix-ui/react-icons";
+import { Columns3 } from "lucide-react";
 import { type Table } from "@tanstack/react-table";
 import { DragHandleDots2Icon } from "@radix-ui/react-icons";
 import {
@@ -78,13 +79,16 @@ function SortableItem({ id, children, className }: SortableItemProps) {
 
 interface DataTableViewOptionsProps<TData> {
   table: Table<TData>;
+  compact?: boolean;
 }
 
 export function DataTableViewOptions<TData>({
   table,
+  compact = false,
 }: DataTableViewOptionsProps<TData>) {
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [open, setOpen] = useState(false);
+  const OptionsIcon = compact ? Columns3 : MixerHorizontalIcon;
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 10 } }),
@@ -172,9 +176,16 @@ export function DataTableViewOptions<TData>({
       />
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetTrigger asChild>
-          <Button variant="outline" size="sm" className="ml-auto">
-            <MixerHorizontalIcon aria-hidden="true" data-icon="inline-start" />
-            Table Options
+          <Button
+            variant={compact ? "ghost" : "outline"}
+            size="sm"
+            className={cn("ml-auto", compact && "max-sm:size-11")}
+            title={compact ? "Table options" : undefined}
+          >
+            <OptionsIcon aria-hidden="true" data-icon="inline-start" />
+            <span className={compact ? "max-sm:sr-only" : undefined}>
+              Table Options
+            </span>
           </Button>
         </SheetTrigger>
         <SheetContent className="flex flex-col">

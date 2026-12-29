@@ -284,3 +284,5 @@ check current code before applying them.
 [2026-12-28] Cultivar image backlog: The worker automatically claims only pending rows. Keep the linked backlog check in sync with that query. Failed and rejected rows require an explicit ID and must not block unrelated work.
 
 [2026-12-28] AHS source placeholders: An HTTP 200 response can contain `404.html` or a one-pixel JPEG with substantial metadata. Decode the pixels and check dimensions before counting an AHS image as usable.
+
+[2026-12-29] Sale lists: A member and import project identify one saved list. Keep the project ID for checkout retries. Start a new review for a different named sale from the same Playground inventory. Check both lists after publication.

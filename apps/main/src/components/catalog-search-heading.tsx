@@ -1,23 +1,24 @@
 import type { ReactNode } from "react";
-import { H1, P } from "@/components/typography";
+import { H1 } from "@/components/typography";
 import { getPublicGardenName } from "@/lib/profile-content";
 
 export function CatalogSearchHeading({
   title,
+  action,
   children,
 }: {
   title: string | null;
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <div id="profile" className="space-y-3">
-      <H1 className="text-[clamp(24px,5vw,48px)]">
-        {getPublicGardenName(title)}
-      </H1>
-
-      <P className="text-muted-foreground text-lg">
-        Search and filter listings from this garden.
-      </P>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <H1 className="text-[clamp(24px,5vw,48px)]">
+          {getPublicGardenName(title)}
+        </H1>
+        {action}
+      </div>
 
       {children}
     </div>

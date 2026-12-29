@@ -75,12 +75,9 @@ export function PlaygroundExamples({
       aria-label="Example daylilies"
       aria-busy={isPending}
     >
-      <h2 className="font-semibold tracking-tight sm:text-2xl">
+      <h2 className="mb-4 font-semibold tracking-tight sm:mb-5 sm:text-2xl">
         Try an example
       </h2>
-      <p className="text-muted-foreground mt-1 mb-4 text-sm sm:mb-5">
-        Select a flower to see its traits before you add it.
-      </p>
       <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-4 sm:gap-5">
         {isPending
           ? names.map((name) => (

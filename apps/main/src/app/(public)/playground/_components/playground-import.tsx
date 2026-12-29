@@ -98,7 +98,7 @@ export function usePlaygroundViewer(enabled = true) {
     intent: PlaygroundHandoffIntent,
   ) {
     if (busy.current || !state || !enabled) return;
-    const guest = isOrganicGuest(selection.rows);
+    const guest = isOrganicGuest(selection.sourceRows);
     if (guest && intent === "continue")
       trackPlaygroundStage("playground_pro_clicked");
     busy.current = true;
@@ -173,7 +173,7 @@ export function PlaygroundImport({
   const showSignIn = viewerState === "anonymous";
 
   const price = useContext(FirstPrice);
-  const guest = viewer.isOrganicGuest(selection.rows);
+  const guest = viewer.isOrganicGuest(selection.sourceRows);
   useEffect(() => {
     if (
       guest &&
@@ -251,6 +251,8 @@ export function PlaygroundImport({
   }
 
   if (isPro) {
+    const scopedCount =
+      selection.selectedIds && count > 0 ? count.toLocaleString() : null;
     return (
       <section
         aria-label="Save to your account"
@@ -265,7 +267,9 @@ export function PlaygroundImport({
           onClick={() => void viewer.runHandoff(selection, "review")}
         >
           {continuing && <Spinner data-icon="inline-start" />}
-          Review for my catalog
+          {scopedCount
+            ? `Review ${scopedCount} for my catalog`
+            : "Review for my catalog"}
         </Button>
       </section>
     );

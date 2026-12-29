@@ -28,6 +28,7 @@ import { getTempListSnapshot } from "./temp-list-store";
 import { normalizeCatalogListNames } from "./temp-list-values";
 import {
   currentPlaygroundPublication,
+  getPlaygroundPublication,
   startPlaygroundPublication,
 } from "./playground-publication";
 
@@ -36,7 +37,13 @@ export const PLAYGROUND_SIGN_IN_PATH =
 
 export type PlaygroundHandoffIntent = "continue" | "review";
 
-export function selectPlaygroundListingsForImport(rows: TempPreviewRow[]) {
+export function selectPlaygroundListingsForImport(
+  sourceRows: TempPreviewRow[],
+  selectedIds?: ReadonlySet<string>,
+) {
+  const rows = selectedIds
+    ? sourceRows.filter(({ listing }) => selectedIds.has(listing.id))
+    : sourceRows;
   const valid: TempPreviewRow[] = [];
   const ids = new Set<string>();
   const lists: string[][] = [];
@@ -76,6 +83,8 @@ export function selectPlaygroundListingsForImport(rows: TempPreviewRow[]) {
       : undefined;
 
   return {
+    sourceRows,
+    selectedIds,
     rows,
     valid,
     duplicates: valid.length - previewRows.length,
@@ -173,11 +182,19 @@ function restoreReview(
 }
 
 export async function loadPlaygroundReview(projectId: string) {
-  const { listings } = getTempListSnapshot();
-  const isCurrent = () =>
-    currentPlaygroundPublication() === projectId &&
-    getTempListSnapshot().listings === listings;
-  if (!isCurrent()) return null;
+  const publication = getPlaygroundPublication();
+  if (publication?.projectId !== projectId) return null;
+  const { included: listings } = publication;
+  const source = getTempListSnapshot().listings;
+  const isCurrent = () => {
+    const current = getPlaygroundPublication();
+    return (
+      current?.projectId === projectId &&
+      getTempListSnapshot().listings === source &&
+      current.included.length === listings.length &&
+      current.included.every((row, i) => row === listings[i])
+    );
+  };
   const [saved, matches] = await Promise.all([
     readPlaygroundReview(projectId),
     matchTempListings(listings, { preserveLinks: true }),
@@ -193,7 +210,49 @@ export async function loadPlaygroundReview(projectId: string) {
       "Check your cultivar links in Playground before publishing.",
     );
   const next = createPlaygroundImportDraft(selection, projectId);
-  return { draft: saved ? restoreReview(saved, next) : next, saved, isCurrent };
+  const draft = saved ? restoreReview(saved, next) : next;
+  // A grower can rename a list in review. Compare the original Playground names.
+  const sourceTitle = next.importListTitle ?? "";
+  const previousTitle =
+    saved?.playgroundListTitle ??
+    (publication.selectedIds ? saved?.importListTitle : undefined);
+  const changedList =
+    previousTitle !== undefined &&
+    previousTitle.toLowerCase() !== sourceTitle.toLowerCase();
+  if (changedList) draft.importListTitle = next.importListTitle;
+  // The server can save the list before this tab receives its ID.
+  const needsNewReview =
+    changedList &&
+    !!saved?.importListTitle &&
+    (!!saved.importListId || !!saved.importPendingRows?.length) &&
+    saved.importListTitle.toLowerCase() !== sourceTitle.toLowerCase();
+  // Keep earlier decisions for plants outside this sale out of the active review.
+  const included = new Set(listings.map(({ id }) => id));
+  const excluded = new Set(
+    source.filter(({ id }) => !included.has(id)).map(({ id }) => id),
+  );
+  const otherRows = saved?.matchedRows?.filter(({ id }) => excluded.has(id));
+  const otherPending = saved?.importPendingRows?.filter(({ rowId }) =>
+    excluded.has(rowId),
+  );
+  if (otherPending?.length) {
+    draft.importPendingRows = saved?.importPendingRows?.filter(({ rowId }) =>
+      included.has(rowId),
+    );
+  }
+  function forStorage(active: CatalogImporterDraft) {
+    const review = { ...active, playgroundListTitle: sourceTitle };
+    if (!otherRows?.length && !otherPending?.length) return review;
+    return {
+      ...review,
+      matchedRows: [...(active.matchedRows ?? []), ...(otherRows ?? [])],
+      importPendingRows: [
+        ...(active.importPendingRows ?? []),
+        ...(otherPending ?? []),
+      ],
+    };
+  }
+  return { draft, saved, isCurrent, forStorage, needsNewReview };
 }
 
 export const PLAYGROUND_VIEWER_QUERY_KEY = ["playground-viewer-state"] as const;
@@ -257,8 +316,11 @@ export async function preparePlaygroundHandoff(
   if (
     current.writeBlocked ||
     current.storageError ||
-    current.listings.length !== selection.rows.length ||
-    selection.rows.some(({ listing }, i) => listing !== current.listings[i])
+    !selection.rows.length ||
+    current.listings.length !== selection.sourceRows.length ||
+    selection.sourceRows.some(
+      ({ listing }, i) => listing !== current.listings[i],
+    )
   ) {
     throw new Error(
       "Your Playground catalog changed. Check the saved listings and try again.",
@@ -268,7 +330,9 @@ export async function preparePlaygroundHandoff(
     throw new Error(
       "Check your cultivar links in Playground before publishing.",
     );
-  const projectId = startPlaygroundPublication();
+  const projectId = startPlaygroundPublication({
+    selectedIds: selection.selectedIds ? [...selection.selectedIds] : null,
+  });
   const draft = createPlaygroundImportDraft(selection, projectId);
   const reviewPath = getCatalogImporterMembershipPath(projectId);
   const destination =

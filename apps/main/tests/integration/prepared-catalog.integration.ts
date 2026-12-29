@@ -10,7 +10,12 @@ import { parse } from "node-html-parser";
 import readExcelFile from "read-excel-file/node";
 import { importerUser } from "./importer-user";
 import { expect, test as base } from "./fixtures";
-import { manageCard, setPlaygroundPrice } from "./playground-catalog";
+import {
+  manageCard,
+  openCatalogOptions,
+  resetPlaygroundCatalog,
+  setPlaygroundPrice,
+} from "./playground-catalog";
 import {
   checkPlaygroundCsv,
   installPlaygroundSearchFixture,
@@ -149,7 +154,7 @@ async function savedListings(page: Page) {
 async function expectPlayground(page: Page, count: number) {
   await expect(page).toHaveURL(/\/playground$/, { timeout: 45_000 });
   await expect(
-    page.getByRole("heading", { name: `Your catalog (${count})` }),
+    page.getByRole("heading", { name: `Your catalog (${count})`, exact: true }),
   ).toBeVisible({ timeout: 15_000 });
 }
 
@@ -430,12 +435,17 @@ test("a phone opens the native editor directly and keeps edits across reload, re
   await expect(
     page.getByRole("heading", { name: "Daylily Catalog Playground" }),
   ).toBeVisible();
-  await expect(
-    page.getByText("Temporary here. Download to keep a copy.", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Download spreadsheet" }),
-  ).toBeVisible();
+  await expect(page.getByText("Draft", { exact: true })).toBeVisible();
+  const options = await openCatalogOptions(page);
+  const download = options.getByRole("menuitem", {
+    name: "Download spreadsheet",
+    exact: true,
+  });
+  await expect(download).toBeEnabled();
+  await expect(download).toHaveAccessibleDescription("");
+  await expect(options).not.toContainText("Includes private notes.");
+  await page.keyboard.press("Escape");
+  await expect(options).toBeHidden();
   await expect(page.getByRole("button", { name: "Print cards" })).toBeEnabled();
   const offer = playgroundOffer(page);
   await expect(
@@ -526,7 +536,9 @@ test("a different catalog offers a complete XLSX backup and replaces only on con
       "Home Seedling,0,Single fan,Hold back,,Display,B2",
     ].join("\n"),
   );
-  await page.getByRole("button", { name: "Add ready", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Add 2 flowers", exact: true })
+    .click();
   await expectPlayground(page, 2);
   const before = await savedListings(page);
   const dialog = page.getByRole("alertdialog", {
@@ -768,13 +780,7 @@ test.describe("large shared Playground", () => {
       await first.uncheck();
       await expect(first).not.toBeChecked();
       await page.getByRole("link", { name: "Edit in Playground" }).click();
-      await page
-        .getByRole("button", { name: "Reset catalog", exact: true })
-        .click();
-      await page
-        .getByRole("button", { name: "Reset to empty", exact: true })
-        .click();
-      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await resetPlaygroundCatalog(page);
       await page.goto(preview.link, { waitUntil: "commit" });
       await expect(review).toBeEnabled({ timeout: 15000 });
       await page.goto(previousReview);

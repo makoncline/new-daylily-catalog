@@ -399,7 +399,9 @@ export function TempListSpreadsheetInput({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
-                          <SelectItem value="extra">Download only</SelectItem>
+                          <SelectItem value="extra">
+                            Download only (hidden)
+                          </SelectItem>
                           {index === fanSize && (
                             <SelectItem value="fanSize">
                               Add to description
@@ -500,11 +502,12 @@ export function TempListSpreadsheetInput({
               </RadioGroup>
             </Field>
           ) : null}
-          {columns.some(({ field }) => field === "extra") ? (
+          {columns.some(({ field }) => field === "extra") &&
+          fanSize !== null &&
+          mapping?.fanSize !== fanSize ? (
             <p className="text-muted-foreground text-sm">
-              {fanSize !== null && mapping?.fanSize !== fanSize
-                ? "To show fan sizes on cards, choose “Add to description” for Fan size."
-                : "“Download only” keeps the column in your spreadsheet without showing it on the cards."}
+              To show fan sizes on cards, choose “Add to description” for Fan
+              size.
             </p>
           ) : null}
           {sheetDraft && soldOut?.size ? (
@@ -590,11 +593,6 @@ export function TempListSpreadsheetInput({
           </p>
         </div>
       )}
-      {!workbook ? (
-        <p className="text-muted-foreground max-w-3xl text-sm">
-          One column of flower names is enough. You can add prices later.
-        </p>
-      ) : null}
       {error || capacityError ? (
         <FieldError id={errorId}>{error ?? capacityError}</FieldError>
       ) : null}

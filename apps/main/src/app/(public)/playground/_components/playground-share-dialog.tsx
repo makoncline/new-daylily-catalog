@@ -20,6 +20,7 @@ import styles from "../playground.module.css";
 
 export function PlaygroundShareDialog({
   selection,
+  selectedCount = selection?.selectedIds?.size,
   photos,
   dirty,
   guest,
@@ -29,6 +30,7 @@ export function PlaygroundShareDialog({
   onSignIn,
 }: {
   selection?: ReturnType<typeof selectPlaygroundListingsForImport>;
+  selectedCount?: number;
   photos?: boolean;
   dirty?: boolean;
   guest: boolean;
@@ -37,7 +39,8 @@ export function PlaygroundShareDialog({
   onPublish: () => void;
   onSignIn?: () => void;
 }) {
-  const { sharedListTitle, hasLists, duplicates = 0 } = selection ?? {};
+  const { sharedListTitle, duplicates = 0 } = selection ?? {};
+  const activeCount = selectedCount && selectedCount > 0 ? selectedCount : null;
   return (
     <Dialog
       onOpenChange={(open) => {
@@ -67,13 +70,17 @@ export function PlaygroundShareDialog({
           <Button
             type="button"
             className="px-2 max-sm:h-11 sm:px-4"
-            aria-label="Get my catalog link"
+            aria-label={
+              activeCount
+                ? `Get my catalog link for ${activeCount.toLocaleString()} ${activeCount === 1 ? "listing" : "listings"}`
+                : "Get my catalog link"
+            }
             disabled={disabled}
           >
             <Link2 aria-hidden="true" className="max-sm:hidden" />
             <span>
               Get <span className="max-sm:hidden">my </span>
-              <span className="max-[365px]:hidden">catalog </span>link
+              <span className="max-[400px]:hidden">catalog </span>link
             </span>
           </Button>
         )}
@@ -103,16 +110,13 @@ export function PlaygroundShareDialog({
             details={
               <div className="text-muted-foreground space-y-1">
                 <DialogDescription>
-                  After checkout, choose what to publish.
+                  {activeCount
+                    ? `After checkout, review ${activeCount.toLocaleString()} selected ${activeCount === 1 ? "listing" : "listings"} before publishing.`
+                    : "After checkout, choose what to publish."}
                 </DialogDescription>
                 {sharedListTitle ? (
                   <p className="wrap-anywhere" data-sentry-mask>
-                    We’ll group these listings in “{sharedListTitle}”.
-                  </p>
-                ) : hasLists ? (
-                  <p>
-                    Use “Choose listings” to add one list. Your download keeps
-                    all your lists.
+                    List: {sharedListTitle}
                   </p>
                 ) : null}
                 {duplicates > 0 && (

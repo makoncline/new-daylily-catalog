@@ -19,6 +19,7 @@ interface ImportSource {
 
 export interface CatalogImporterDraft {
   source?: "playground";
+  playgroundListTitle?: string;
   activeReviewRowId: string | null;
   headerRowIndex: number | null;
   initialIssueCount?: number;
@@ -234,6 +235,8 @@ function isCatalogImporterDraft(value: unknown): value is CatalogImporterDraft {
   const draft = value as Partial<CatalogImporterDraft>;
   return (
     draft.version === 3 &&
+    (draft.playgroundListTitle === undefined ||
+      typeof draft.playgroundListTitle === "string") &&
     Number.isInteger(draft.selectedSheetIndex) &&
     (draft.parsedSpreadsheet === null ||
       (typeof draft.parsedSpreadsheet?.fileName === "string" &&

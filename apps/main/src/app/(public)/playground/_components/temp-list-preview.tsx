@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useMemo, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import {
   Download,
+  Ellipsis,
+  LoaderCircle,
   RotateCcw,
   Printer,
   SlidersHorizontal,
@@ -21,11 +23,15 @@ import {
 } from "@/components/public-catalog-search/public-catalog-search-registry";
 import type { PublicCatalogSearchMode } from "@/components/public-catalog-search/public-catalog-search-types";
 import { ListingSelectionToolbar } from "@/components/listing-selection-toolbar";
-import { useListingSelection } from "@/hooks/use-listing-selection";
+import type { useListingSelection } from "@/hooks/use-listing-selection";
 import { CatalogListSelect } from "./catalog-list-select";
 import {
-  DropdownMenuItem,
+  DropdownMenu,
+  DropdownMenuContent,
   DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
   Dialog,
@@ -74,6 +80,8 @@ function hasUnresolvedLink({ listing, match }: TempPreviewRow) {
 
 export function TempListPreview({
   viewer,
+  selection,
+  checkedIds,
   buyerView,
   onBuyerViewChange,
   rows,
@@ -91,6 +99,8 @@ export function TempListPreview({
   onAnotherSheet,
 }: {
   viewer: ReturnType<typeof usePlaygroundViewer>;
+  selection: ReturnType<typeof useListingSelection>;
+  checkedIds?: ReadonlySet<string>;
   buyerView: boolean;
   onBuyerViewChange: (next: boolean) => void;
   rows: TempPreviewRow[];
@@ -100,7 +110,7 @@ export function TempListPreview({
   loadError?: string;
   review?: React.ComponentProps<typeof PlaygroundImport>["review"];
   waitingForMatches?: boolean;
-  onEdit: (listing: TempListing) => void;
+  onEdit: (listing: TempListing, scopeIds?: ReadonlySet<string>) => void;
   onUpdate: (listing: TempListing) => boolean;
   onRemove: (ids: string[]) => boolean;
   onAddToList: (ids: string[], title: string) => boolean;
@@ -133,16 +143,21 @@ export function TempListPreview({
     () => getTempListColumns(onUpdate, lists, priceErrorRef),
     [onUpdate, lists, priceErrorRef],
   );
+  const scopeIdsRef = useRef<ReadonlySet<string> | undefined>(undefined);
+  const openListingEditor = useCallback(
+    (listing: TempListing) => onEdit(listing, scopeIdsRef.current),
+    [onEdit],
+  );
   const columns = useMemo(
     () => [
       ...fields,
       getTempListActions(
         onUpdate,
         (id) => onRemove([id]),
-        editDisabled ? undefined : onEdit,
+        editDisabled ? undefined : openListingEditor,
       ),
     ],
-    [fields, onUpdate, onRemove, onEdit, editDisabled],
+    [fields, onUpdate, onRemove, openListingEditor, editDisabled],
   );
   const isMobile = useIsMobile();
   const {
@@ -150,7 +165,7 @@ export function TempListPreview({
     viewingSelected: showSelected,
     changeSelection,
     toggleSelectedView,
-  } = useListingSelection();
+  } = selection;
   const selected = useMemo(
     () => rows.filter((row) => rowSelection[row.listing.id]),
     [rows, rowSelection],
@@ -209,14 +224,35 @@ export function TempListPreview({
     () => sortedRows.map((row) => row.original),
     [sortedRows],
   );
+  const tableState = table.getState();
+  const isFiltered =
+    tableState.columnFilters.length > 0 || Boolean(tableState.globalFilter);
+  const hasChecked = !!checkedIds?.size;
+  const isFilterNarrowed =
+    !hasChecked && isFiltered && filtered.length < rows.length;
+  const isScoped = hasChecked || isFilterNarrowed;
+  const scopeIds = useMemo(() => {
+    if (checkedIds?.size) return checkedIds;
+    if (isFilterNarrowed)
+      return new Set(filtered.map(({ listing }) => listing.id));
+    return undefined;
+  }, [checkedIds, isFilterNarrowed, filtered]);
+  scopeIdsRef.current = scopeIds;
+  const scopeRows = useMemo(
+    () => (hasChecked ? (viewingSelected ? filtered : selected) : filtered),
+    [hasChecked, viewingSelected, filtered, selected],
+  );
   const hasSubset = filtered.length !== rows.length;
   const hasPrivateNotes = rows.some(({ listing }) =>
     listing.privateNote.trim(),
   );
+  const downloadLabel = isScoped
+    ? `Download all ${rows.length} listings`
+    : "Download spreadsheet";
   const visible = filtered.slice(0, shown);
   const printDisabled =
-    !filtered.length || busy || filtered.some(hasUnresolvedLink);
-  const printing = previewRows === filtered;
+    !scopeRows.length || busy || scopeRows.some(hasUnresolvedLink);
+  const printing = previewRows === scopeRows;
 
   async function downloadSpreadsheet() {
     setDownloading(true);
@@ -238,15 +274,36 @@ export function TempListPreview({
   }
 
   const catalog = useMemo(
-    () => selectPlaygroundListingsForImport(rows),
-    [rows],
+    () => selectPlaygroundListingsForImport(rows, scopeIds),
+    [rows, scopeIds],
   );
+  useEffect(() => {
+    if (buyerView && !busy && !catalog.previewRows.length) {
+      onBuyerViewChange(false);
+    }
+  }, [buyerView, busy, catalog.previewRows.length, onBuyerViewChange]);
+  function clearScope() {
+    if (hasChecked) selection.clearSelection();
+    if (isFiltered) {
+      table.resetColumnFilters();
+      table.setGlobalFilter("");
+    }
+    table.firstPage();
+  }
+  const scopeKey = hasChecked
+    ? "checked"
+    : isFilterNarrowed
+      ? filtered.length > 0
+        ? "filtered"
+        : "empty"
+      : "all";
   const unresolved =
     catalog.skipped > 0 && !loadError
-      ? rows.find(hasUnresolvedLink)
+      ? catalog.rows.find(hasUnresolvedLink)
       : undefined;
   const offer = (
     <PlaygroundImport
+      key={scopeKey}
       viewer={viewer}
       selection={catalog}
       shareOnly={buyerView}
@@ -257,6 +314,7 @@ export function TempListPreview({
     />
   );
 
+  const buyerCount = catalog.previewRows.length;
   const toolbar = (
     <div
       className={`${styles.toolbar} sticky top-0 z-30 flex flex-wrap items-center justify-between gap-1 py-2 sm:gap-3`}
@@ -273,16 +331,19 @@ export function TempListPreview({
               key={label}
               pressed={buyer === buyerView}
               className="text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground h-10 rounded-lg px-2 data-[state=on]:shadow-sm max-[360px]:px-1.5 sm:h-9 sm:px-4"
-              disabled={
-                buyer &&
-                !buyerView &&
-                (editDisabled || !catalog.previewRows.length)
-              }
+              disabled={buyer && !buyerView && (editDisabled || !buyerCount)}
               onPressedChange={(pressed) => {
                 if (pressed) onBuyerViewChange(buyer);
               }}
             >
-              {label}
+              {buyer && !buyerView && isScoped ? (
+                <span>
+                  Buyer<span className="max-[360px]:sr-only"> view</span> (
+                  {buyerCount.toLocaleString()})
+                </span>
+              ) : (
+                label
+              )}
             </Toggle>
           );
         })}
@@ -302,7 +363,7 @@ export function TempListPreview({
                 variant="link"
                 size="sm"
                 disabled={editDisabled}
-                onClick={() => onEdit(unresolved.listing)}
+                onClick={() => openListingEditor(unresolved.listing)}
               >
                 Check cultivar link
               </Button>
@@ -319,6 +380,15 @@ export function TempListPreview({
         duplicates={catalog.duplicates}
         guest={viewer.isOrganicGuest(rows)}
         toolbar={toolbar}
+        scopeAction={
+          isScoped ? (
+            <Button type="button" variant="link" size="sm" onClick={clearScope}>
+              {scopeRows.length < rows.length
+                ? `Show all ${rows.length.toLocaleString()}`
+                : "Clear selection"}
+            </Button>
+          ) : undefined
+        }
         share={offer}
         error={viewer.error}
       />
@@ -346,99 +416,106 @@ export function TempListPreview({
       aria-label="Playground catalog preview"
     >
       {toolbar}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <div className="flex items-center gap-2 max-[365px]:gap-1">
+          <h2 className="text-lg font-semibold tracking-tight max-[365px]:text-base sm:text-2xl">
             {isMember ? "Temporary list" : "Your catalog"} ({rows.length})
           </h2>
-          <p role="status" className="text-muted-foreground mt-1 text-sm">
-            {storageError
-              ? "Changes may be lost. Download a copy."
-              : isMember
-                ? "Only in this browser. Your live catalog stays unchanged."
-                : "Temporary here. Download to keep a copy."}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {onAnotherSheet && (
-            <Button
-              variant="outline"
-              disabled={busy}
-              className="max-sm:h-11"
-              onClick={onAnotherSheet}
-            >
-              Add another sheet
-            </Button>
+          {!isMember && !storageError && (
+            <span className="bg-muted text-muted-foreground rounded-md px-1.5 py-1 text-xs font-medium">
+              Draft
+            </span>
           )}
+        </div>
+        <div className="ml-auto flex items-center gap-1">
           <Button
-            className="max-sm:h-11"
-            variant="outline"
-            aria-describedby={hasPrivateNotes ? "spreadsheet-notes" : undefined}
-            disabled={downloading}
-            onClick={() => void downloadSpreadsheet()}
-          >
-            <Download
-              className={hasSubset ? "max-sm:hidden" : "max-[360px]:hidden"}
-              aria-hidden="true"
-            />
-            {downloading ? (
-              "Preparing…"
-            ) : hasSubset ? (
-              <span>
-                Download all {rows.length}
-                <span className="max-sm:sr-only"> listings</span>
-              </span>
-            ) : (
-              <span>
-                Download<span className="max-sm:sr-only"> spreadsheet</span>
-              </span>
-            )}
-          </Button>
-          <Button
-            className="max-sm:h-11"
+            size="compact"
             ref={printButton}
-            variant="outline"
+            variant="ghost"
             disabled={!printing && printDisabled}
             aria-expanded={printing}
             aria-controls={printing ? "playground-print" : undefined}
-            onClick={() => setPreviewRows(printing ? null : filtered)}
+            onClick={() => setPreviewRows(printing ? null : scopeRows)}
           >
-            <Printer
-              className={hasSubset ? "max-sm:hidden" : "max-[360px]:hidden"}
-              aria-hidden="true"
-            />
-            {hasSubset ? (
-              <span>
-                Print {filtered.length}
-                <span className="max-sm:sr-only">
-                  {" "}
-                  filtered {filtered.length === 1 ? "card" : "cards"}
-                </span>
+            <Printer aria-hidden="true" />
+            <span>
+              <span className="max-[365px]:sr-only">Print</span>
+              {isScoped && scopeRows.length > 0 && ` ${scopeRows.length}`}
+              <span className="max-sm:sr-only">
+                {isScoped && scopeRows.length === 1 ? " card" : " cards"}
               </span>
-            ) : (
-              "Print cards"
-            )}
+            </span>
           </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="max-sm:size-11"
-            aria-label="Reset catalog"
-            title="Reset catalog"
-            disabled={busy}
-            onClick={onReset}
-          >
-            <RotateCcw aria-hidden="true" />
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="max-sm:size-11 [&_svg]:size-5"
+                aria-label="Catalog options"
+                title="Catalog options"
+              >
+                {downloading ? (
+                  <LoaderCircle aria-hidden="true" className="animate-spin" />
+                ) : (
+                  <Ellipsis aria-hidden="true" />
+                )}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                className="min-h-11"
+                aria-label={downloadLabel}
+                aria-describedby={
+                  hasPrivateNotes ? "spreadsheet-notes" : undefined
+                }
+                disabled={downloading}
+                onSelect={() => void downloadSpreadsheet()}
+              >
+                <Download aria-hidden="true" />
+                <span>
+                  {downloading ? "Preparing…" : downloadLabel}
+                  {hasPrivateNotes && (
+                    <span
+                      id="spreadsheet-notes"
+                      className="text-muted-foreground block text-xs"
+                    >
+                      Includes private notes.
+                    </span>
+                  )}
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="min-h-11"
+                disabled={busy}
+                onSelect={onReset}
+              >
+                <RotateCcw aria-hidden="true" />
+                Reset catalog
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
-      {hasPrivateNotes ? (
-        <p id="spreadsheet-notes" className="text-sm font-medium">
-          This spreadsheet includes your private notes.
+      {storageError && (
+        <p role="status" className="text-destructive text-sm">
+          Changes may be lost. Download a copy.
         </p>
-      ) : null}
+      )}
+      {onAnotherSheet && (
+        <Button
+          variant="outline"
+          disabled={busy}
+          className="self-start max-sm:h-11"
+          onClick={onAnotherSheet}
+        >
+          Add another sheet
+        </Button>
+      )}
       {selected.length > 0 ? (
         <ListingSelectionToolbar
+          compact
           table={table}
           viewingSelected={viewingSelected}
           onViewSelected={toggleSelectedView}
@@ -520,7 +597,7 @@ export function TempListPreview({
         }}
         className="min-w-0"
       >
-        <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-1">
           <TabsList
             aria-label="Catalog view"
             className="h-auto [&>button]:min-h-9"
@@ -540,19 +617,36 @@ export function TempListPreview({
               Table
             </TabsTrigger>
           </TabsList>
-          <div className="flex flex-wrap items-center gap-2">
-            {hasSubset && (
-              <p
-                className="text-muted-foreground text-sm tabular-nums"
-                role="status"
-              >
-                {filtered.length} of {rows.length}{" "}
-                {rows.length === 1 ? "listing" : "listings"}
-              </p>
+          <div className="flex flex-wrap items-center gap-1 sm:gap-2">
+            {hasSubset && !filtersOpen && !viewingSelected && (
+              <div className="flex items-center gap-2">
+                <p
+                  className="text-muted-foreground text-sm tabular-nums"
+                  role="status"
+                >
+                  {filtered.length} of {rows.length}{" "}
+                  {rows.length === 1 ? "listing" : "listings"}
+                </p>
+                {isFiltered && (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    onClick={() => {
+                      table.resetColumnFilters();
+                      table.setGlobalFilter("");
+                      table.firstPage();
+                    }}
+                  >
+                    Show all
+                  </Button>
+                )}
+              </div>
             )}
             {!viewingSelected && (
               <Button
                 variant={filtersOpen ? "secondary" : "ghost"}
+                size="compact"
                 aria-expanded={filtersOpen}
                 aria-controls="playground-filters"
                 onClick={() => setFiltersOpen(!filtersOpen)}
@@ -565,7 +659,7 @@ export function TempListPreview({
               </Button>
             )}
             {view === "spreadsheet" ? (
-              <DataTableViewOptions table={table} />
+              <DataTableViewOptions table={table} compact />
             ) : null}
           </div>
         </div>
@@ -579,7 +673,7 @@ export function TempListPreview({
         <TempCatalogPrint
           open={printing}
           disabled={printDisabled}
-          rows={filtered}
+          rows={scopeRows}
           onClose={() => {
             setPreviewRows(null);
             printButton.current?.focus();
@@ -612,7 +706,7 @@ export function TempListPreview({
                 row={row}
                 priority={index < 3}
                 disabled={editDisabled}
-                onOpen={() => onEdit(row.listing)}
+                onOpen={() => openListingEditor(row.listing)}
               />
             ))}
           </CatalogListingGrid>

@@ -7,9 +7,15 @@ import {
   type Updater,
 } from "@tanstack/react-table";
 
-export function useListingSelection() {
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
-  const [viewingSelected, setViewingSelected] = useState(false);
+export function useListingSelection(
+  initialSelection?: () => RowSelectionState,
+) {
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>(
+    initialSelection ?? {},
+  );
+  const [viewingSelected, setViewingSelected] = useState(() =>
+    Object.values(rowSelection).some(Boolean),
+  );
 
   function changeSelection(
     updater: Updater<RowSelectionState>,
@@ -24,6 +30,10 @@ export function useListingSelection() {
   return {
     rowSelection,
     viewingSelected,
+    clearSelection() {
+      setRowSelection({});
+      setViewingSelected(false);
+    },
     changeSelection,
     toggleSelectedView: () => setViewingSelected(!viewingSelected),
   };

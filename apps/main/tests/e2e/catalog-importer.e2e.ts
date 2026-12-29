@@ -520,9 +520,12 @@ test("temp spreadsheet becomes a named list with its original values @local", as
       listings,
     );
     await page.reload();
+    await page
+      .getByRole("button", { name: "Catalog options", exact: true })
+      .click();
     const download = page.waitForEvent("download");
     await page
-      .getByRole("button", { name: "Download spreadsheet", exact: true })
+      .getByRole("menuitem", { name: "Download spreadsheet", exact: true })
       .click();
     const file = await download;
     const filePath = await file.path();

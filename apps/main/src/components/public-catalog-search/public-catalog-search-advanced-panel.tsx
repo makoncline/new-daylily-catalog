@@ -207,12 +207,11 @@ export function PublicCatalogSearchAdvancedPanel<TData>({
         listOptions={listOptions}
       />
 
-      <PublicCatalogSearchSection className="mt-3" title="Filters apply live">
-        <PublicCatalogSearchQueryField
-          table={table}
-          onSubmit={onSearchSubmit}
-        />
-      </PublicCatalogSearchSection>
+      <PublicCatalogSearchQueryField
+        className="mt-3"
+        table={table}
+        onSubmit={onSearchSubmit}
+      />
 
       <PublicCatalogSearchFilterFields
         className="mt-4 flex flex-wrap items-center gap-2"

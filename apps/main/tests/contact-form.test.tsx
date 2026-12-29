@@ -198,7 +198,7 @@ describe("ContactForm", () => {
       { ...cartItem, id: "free", listingId: "free", title: "Gift", price: 0 },
     ]);
     render(<ContactForm userId={userId} />);
-    const subtotal = screen.getByText("Subtotal:").parentElement!;
+    const subtotal = screen.getByText("Estimated subtotal:").parentElement!;
     expect(subtotal).toHaveTextContent("Price not provided");
     expect(screen.getByText("$0.00")).toBeVisible();
     await user.click(
@@ -323,7 +323,7 @@ describe("ContactForm", () => {
       />,
     );
     expect(
-      screen.getByText("Request subtotal:").parentElement,
+      screen.getByText("Estimated request subtotal:").parentElement,
     ).toHaveTextContent("Price not provided");
   });
 

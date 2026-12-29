@@ -141,6 +141,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
   localStorage.clear();
+  sessionStorage.clear();
   await del(CATALOG_IMPORT_DRAFT_STORAGE_KEY);
   vi.unstubAllGlobals();
 });
@@ -222,6 +223,152 @@ function asMember(id = "grower") {
 }
 
 describe("Playground handoff safety", () => {
+  it("keeps later additions out of an explicit selection of every listing", async () => {
+    asMember();
+    writeTempList([unmatchedListing]);
+    const sale = selectPlaygroundListingsForImport(
+      select(unmatchedListing).rows,
+      new Set([unmatchedListing.id]),
+    );
+    const { draft } = await preparePlaygroundHandoff(sale, "review");
+    const extra = { ...unmatchedListing, id: "other", name: "Later addition" };
+    writeTempList([unmatchedListing, extra]);
+    const id = startPlaygroundPublication();
+    expect(id).toBe(draft.projectId);
+    const resumed = await loadPlaygroundReview(id);
+    expect(resumed?.draft.matchedRows?.map((row) => row.id)).toEqual([
+      unmatchedListing.id,
+    ]);
+    await preparePlaygroundHandoff(select(unmatchedListing, extra), "review");
+    expect((await loadPlaygroundReview(id))?.draft.matchedRows).toHaveLength(2);
+  });
+
+  it("keeps the selected sale across retry and stops a stale tab from using a different selection", async () => {
+    asMember();
+    const other = { ...unmatchedListing, id: "other", name: "Keep this plant" };
+    const all = select(unmatchedListing, other);
+    writeTempList([unmatchedListing, other]);
+    const selected = selectPlaygroundListingsForImport(
+      all.rows,
+      new Set([unmatchedListing.id]),
+    );
+    const { draft } = await preparePlaygroundHandoff(selected, "review");
+    const id = draft.projectId!;
+    const tab = { ...sessionStorage };
+    const first = await loadPlaygroundReview(id);
+    expect(first?.draft.matchedRows?.map((row) => row.id)).toEqual([
+      unmatchedListing.id,
+    ]);
+    expect(startPlaygroundPublication()).toBe(id);
+    expect((await loadPlaygroundReview(id))?.draft.matchedRows).toHaveLength(1);
+    sessionStorage.clear();
+    const allAgain = await preparePlaygroundHandoff(all, "review");
+    expect(allAgain.draft.projectId).toBe(id);
+    expect(first?.isCurrent()).toBe(false);
+    expect((await loadPlaygroundReview(id))?.draft.matchedRows).toHaveLength(2);
+    Object.assign(sessionStorage, tab);
+    expect(await loadPlaygroundReview(id)).toBeNull();
+    expect(await canOpenPlaygroundCheckout(id, "clerk-grower")).toBe(false);
+    await preparePlaygroundHandoff(selected, "review");
+    const restarted = startPlaygroundPublication({ fresh: true });
+    expect(restarted).not.toBe(id);
+    expect(
+      (await loadPlaygroundReview(restarted))?.draft.matchedRows,
+    ).toHaveLength(1);
+    writeTempList([other]);
+    expect(() => startPlaygroundPublication()).toThrow(/selection/i);
+  });
+
+  it("keeps a seller's title on retry but switches lists for a different sale", async () => {
+    asMember();
+    const autumn = {
+      ...unmatchedListing,
+      id: "autumn",
+      name: "Autumn plant",
+      lists: ["Autumn"],
+    };
+    writeTempList([unmatchedListing, autumn]);
+    async function review(id: string) {
+      const project = startPlaygroundPublication({ selectedIds: [id] });
+      return (await loadPlaygroundReview(project))!;
+    }
+    const spring = await review(unmatchedListing.id);
+    const saved = spring.forStorage({
+      ...spring.draft,
+      importListTitle: "April sale",
+      importUncheckedRowIds: [unmatchedListing.id],
+    });
+    expect(await replaceCatalogImporterDraft(saved, null)).toBe("saved");
+    expect((await review(unmatchedListing.id)).draft.importListTitle).toBe(
+      "April sale",
+    );
+    const next = await review(autumn.id);
+    expect(next.draft.importListTitle).toBe("Autumn");
+    expect(next.draft.importUncheckedRowIds).toEqual([unmatchedListing.id]);
+    expect(next.needsNewReview).toBe(false);
+    const pending = next.forStorage({
+      ...next.draft,
+      importPendingRows: [{ rowId: autumn.id }],
+    });
+    expect(await replaceCatalogImporterDraft(pending, next.saved)).toBe(
+      "saved",
+    );
+    expect((await review(autumn.id)).needsNewReview).toBe(false);
+    // The server could have saved the list before this tab received the response.
+    expect((await review(unmatchedListing.id)).needsNewReview).toBe(true);
+    const published = next.forStorage({ ...next.draft, importListId: "fall" });
+    expect(await replaceCatalogImporterDraft(published, pending)).toBe("saved");
+    const project = startPlaygroundPublication({ selectedIds: null });
+    const all = await loadPlaygroundReview(project);
+    expect(all?.needsNewReview).toBe(true);
+    expect(all?.draft.importListTitle).toBeUndefined();
+  });
+
+  it("keeps an earlier review decision on a plant left out of this sale", async () => {
+    asMember();
+    const other = {
+      ...unmatchedListing,
+      id: "other",
+      name: "Autumn plant",
+      price: 20,
+    };
+    const all = select(unmatchedListing, other);
+    writeTempList([unmatchedListing, other]);
+    const { draft } = await preparePlaygroundHandoff(all, "review");
+    const id = draft.projectId!;
+    const previous = {
+      ...draft,
+      importOwnerId: "grower",
+      importPendingRows: [{ rowId: other.id }],
+    };
+    expect(await replaceCatalogImporterDraft(previous, null)).toBe("saved");
+    const selected = selectPlaygroundListingsForImport(
+      all.rows,
+      new Set([unmatchedListing.id]),
+    );
+    await preparePlaygroundHandoff(selected, "review");
+    const narrow = (await loadPlaygroundReview(id))!;
+    expect(narrow.draft.matchedRows).toHaveLength(1);
+    const updated = narrow.forStorage({
+      ...narrow.draft,
+      importListTitle: "My sale",
+      importPendingRows: [],
+    });
+    expect(await replaceCatalogImporterDraft(updated, narrow.saved)).toBe(
+      "saved",
+    );
+    const changed = { ...other, price: 25 };
+    writeTempList([unmatchedListing, changed]);
+    await preparePlaygroundHandoff(select(unmatchedListing, changed), "review");
+    const restored = await loadPlaygroundReview(id);
+    expect(restored?.draft).toMatchObject({
+      importOwnerId: "grower",
+      importListTitle: "My sale",
+      importPendingRows: [{ rowId: other.id }],
+      importReviewRowIds: [other.id],
+    });
+  });
+
   it("keeps an unrelated import untouched through checkout, review, edits, and reset", async () => {
     const other = { projectId: "my-sheet", raw: "unreadable" };
     await set(CATALOG_IMPORT_DRAFT_STORAGE_KEY, other);
@@ -426,6 +573,163 @@ describe("Continuing from Playground", () => {
     );
     return screen.getByRole("dialog", buyerRequest);
   }
+
+  it("uses checked rows over Manage filters for Print, Buyer view and sharing, and exits cleanly if another tab removes the last pick", async () => {
+    const other = {
+      ...unmatchedListing,
+      id: "other",
+      name: "Collection plant",
+      price: 45,
+    };
+    const user = renderPlayground([unmatchedListing, other]);
+    await screen.findByRole("button", getLink);
+    await user.click(screen.getByRole("tab", { name: "Table" }));
+    const pick = () =>
+      screen.getByRole("checkbox", { name: "Select " + unmatchedListing.name });
+    await user.click(pick());
+
+    // Checking a row immediately scopes Print, Buyer view, and Get link without View selected.
+    expect(screen.getByRole("button", { name: "Print 1 card" })).toBeEnabled();
+    expect(screen.queryByText("Includes private notes.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Catalog options" }));
+    expect(
+      screen.getByRole("menuitem", { name: "Download all 2 listings" }),
+    ).toHaveAccessibleDescription("Includes private notes.");
+    await user.keyboard("{Escape}");
+    const getScopedLink = screen.getByRole("button", {
+      name: "Get my catalog link for 1 listing",
+    });
+    expect(getScopedLink).toBeEnabled();
+    expect(getScopedLink).not.toHaveTextContent("(1)");
+
+    // Checked items take precedence over a Manage filter.
+    await user.click(
+      screen.getByRole("button", { name: "Search and filters" }),
+    );
+    const manageSearch = screen.getByPlaceholderText("Search listings...");
+    fireEvent.change(manageSearch, { target: { value: "Collection" } });
+    expect(
+      screen.getByRole("button", { name: "Buyer view (1)" }),
+    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Print 1 card" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Buyer view (1)" }));
+    const preview = screen.getByRole("region", buyerPreview);
+    expect(preview).toHaveTextContent(unmatchedListing.name);
+    expect(preview).not.toHaveTextContent(other.name);
+
+    // Buyer-side search never changes the Manage selection.
+    const buyerSearch = within(preview).getByRole("textbox", searchListings);
+    fireEvent.change(buyerSearch, { target: { value: "no-match" } });
+    const buyerScopedLink = screen.getByRole("button", {
+      name: "Get my catalog link for 1 listing",
+    });
+    expect(buyerScopedLink).toBeEnabled();
+    expect(buyerScopedLink).not.toHaveTextContent("(1)");
+
+    await user.click(
+      screen.getByRole("button", { name: "Get my catalog link for 1 listing" }),
+    );
+    expect(await screen.findByRole("dialog", shareDialog)).toHaveTextContent(
+      "1 selected listing",
+    );
+    act(() => {
+      writeTempList([other]);
+    });
+    expect(screen.queryByRole("region", buyerPreview)).toBeNull();
+    expect(screen.queryByRole("dialog", shareDialog)).toBeNull();
+    expect(screen.getByRole("button", manage)).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select " + other.name }),
+    );
+    expect(screen.getByRole("button", { name: "View selected" })).toBeVisible();
+  });
+
+  it("scopes filtered Manage results without persisting typing, blocks zero-result handoff, and resets via Show all", async () => {
+    const other = {
+      ...unmatchedListing,
+      id: "other",
+      name: "Collection plant",
+      price: 45,
+      lists: ["Fall Sale"],
+    };
+    const user = renderPlayground([linkedListing, other]);
+    await screen.findByRole("button", getLink);
+    await user.click(
+      screen.getByRole("button", { name: "Search and filters" }),
+    );
+    const search = screen.getByPlaceholderText("Search listings...");
+
+    // Zero-result Manage filter must disable Print, Buyer view, and Get link.
+    fireEvent.change(search, { target: { value: "No such cultivar" } });
+    expect(
+      screen.getByRole("button", { name: "Buyer view (0)" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Print cards" })).toBeDisabled();
+    expect(screen.getByRole("button", getLink)).toBeDisabled();
+    expect(
+      sessionStorage.getItem("daylily-catalog:playground-selection"),
+    ).toBeNull();
+
+    // Matching filter scopes all actions without writing transient typing to sessionStorage.
+    fireEvent.change(search, { target: { value: "Happy Returns" } });
+    expect(
+      sessionStorage.getItem("daylily-catalog:playground-selection"),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Print 1 card" })).toBeEnabled();
+    const getScopedLink = screen.getByRole("button", {
+      name: "Get my catalog link for 1 listing",
+    });
+    expect(getScopedLink).toBeEnabled();
+    expect(getScopedLink).not.toHaveTextContent("(1)");
+
+    await user.click(screen.getByRole("button", { name: "Buyer view (1)" }));
+    const preview = screen.getByRole("region", buyerPreview);
+    expect(
+      within(preview).getByRole("button", { name: "Buyer view" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(preview).getByRole("button", { name: "Show all 2" }),
+    ).toBeVisible();
+    expect(preview).toHaveTextContent(linkedListing.name);
+    expect(preview).not.toHaveTextContent(other.name);
+
+    await user.click(screen.getByRole("button", { name: "Show all 2" }));
+    expect(preview).toHaveTextContent(other.name);
+    expect(screen.getByRole("button", buyerView)).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("button", getLink)).toBeEnabled();
+  });
+
+  it("shows a scoped secondary Review button for Pro members without upsell", async () => {
+    const other = {
+      ...unmatchedListing,
+      id: "other",
+      name: "Collection plant",
+      price: 45,
+    };
+    const user = renderPlayground([unmatchedListing, other], "pro");
+    await screen.findByRole("button", { name: "Review for my catalog" });
+    await user.click(
+      screen.getByRole("button", { name: "Search and filters" }),
+    );
+    fireEvent.change(screen.getByPlaceholderText("Search listings..."), {
+      target: { value: "Collection" },
+    });
+    expect(screen.getByRole("button", { name: "Print 1 card" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Buyer view (1)" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Review 1 for my catalog" }),
+    ).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Get .*link/ })).toBeNull();
+  });
 
   it("switches the first linked card from editing to buyer details with cultivar measurements", async () => {
     const user = renderPlayground([linkedListing]);
@@ -659,7 +963,7 @@ describe("Continuing from Playground", () => {
     const dialog = await screen.findByRole("dialog", shareDialog);
     expect(dialog.closest(".ph-no-capture.sentry-block")).not.toBeNull();
     expect(dialog).toHaveTextContent(/1 possible duplicate/i);
-    expect(dialog).toHaveTextContent("Spring Sale");
+    expect(dialog).toHaveTextContent("List: Spring Sale");
     expect(within(dialog).getByRole("button", publish)).toBeEnabled();
     expect(push).not.toHaveBeenCalled();
     expect(trackPlaygroundStage.mock.calls).toEqual([
@@ -1089,7 +1393,7 @@ describe("Continuing from Playground", () => {
       `${MONTHLY_USD}/month or ${ANNUAL_USD}/year`,
     );
     expect(dialog).toHaveTextContent("After checkout, choose what to publish.");
-    expect(dialog).toHaveTextContent("Spring Sale");
+    expect(dialog).toHaveTextContent("List: Spring Sale");
     expect(trackPlaygroundStage.mock.calls).toEqual([
       ["playground_offer_viewed"],
     ]);

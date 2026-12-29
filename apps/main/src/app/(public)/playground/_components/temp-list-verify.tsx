@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import styles from "../playground.module.css";
 import { ChevronDown, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -113,6 +114,7 @@ function ReviewTable({
 
 export function TempListVerify({
   reviewRef,
+  headerAction,
   rows,
   issues,
   duplicates,
@@ -131,6 +133,7 @@ export function TempListVerify({
 }: {
   rows: TempReviewRow[];
   reviewRef: React.RefObject<HTMLElement | null>;
+  headerAction?: ReactNode;
   issues: TempImportIssue[];
   duplicates: ReadonlySet<string>;
   disabled: boolean;
@@ -173,38 +176,89 @@ export function TempListVerify({
     onEditName,
     onRemove,
   };
+  const addLabel = `Add ${ready.length.toLocaleString()} ${ready.length === 1 ? "flower" : "flowers"}`;
+  const statusMessage = unresolved
+    ? ready.length
+      ? "Add ready flowers now or finish review first."
+      : issues.length
+        ? "Fix the invalid entries below before adding them."
+        : "Choose a match or keep a name unlinked."
+    : ready.length
+      ? null
+      : "These flowers are already in your catalog or this batch.";
+  const onlyReady = ready.length > 0 && !unresolved && !skipped.length;
   return (
     <section
       ref={reviewRef}
       tabIndex={-1}
-      className="flex min-w-0 scroll-mt-28 flex-col gap-5 border-t pt-5 outline-none"
+      className={
+        headerAction
+          ? "flex min-w-0 scroll-mt-28 flex-col gap-4 outline-none"
+          : "flex min-w-0 scroll-mt-28 flex-col gap-5 border-t pt-5 outline-none"
+      }
       aria-label="Verify names"
     >
-      <div>
-        <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xl font-semibold">Review flowers</h2>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={disabled}
-            onClick={onClear}
-          >
-            Clear batch
-          </Button>
+          <div className="flex items-center gap-2">
+            {headerAction ?? (
+              <>
+                {onlyReady && (
+                  <Button
+                    disabled={disabled || ready.length > remaining}
+                    onClick={onAddReady}
+                  >
+                    {addLabel}
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={disabled}
+                  onClick={onClear}
+                >
+                  Clear batch
+                </Button>
+              </>
+            )}
+          </div>
         </div>
-        <p role="status" className="text-muted-foreground mt-1 text-sm">
-          {unresolved
-            ? ready.length
-              ? "Add ready flowers now or finish the review first."
-              : issues.length
-                ? "Correct the entries below before adding them."
-                : "Choose a match or keep a name unlinked."
-            : ready.length
-              ? "Check the details before adding these flowers."
-              : "These flowers are already in your catalog or this batch."}
-        </p>
+        {headerAction && onlyReady && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              disabled={disabled || ready.length > remaining}
+              onClick={onAddReady}
+            >
+              {addLabel}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={disabled}
+              onClick={onClear}
+            >
+              Clear batch
+            </Button>
+          </div>
+        )}
+        {statusMessage && (
+          <p role="status" className="text-muted-foreground mt-1 text-sm">
+            {statusMessage}
+          </p>
+        )}
       </div>
-      {ready.length ? (
+      {onlyReady ? (
+        <div className="flex min-w-0 flex-col gap-2">
+          {ready.length > remaining && (
+            <p role="alert">
+              {catalogCapacityMessage(remaining)} Remove rows before adding this
+              batch.
+            </p>
+          )}
+          <ReviewTable rows={ready} disabled={disabled} onRemove={onRemove} />
+        </div>
+      ) : ready.length ? (
         <Collapsible defaultOpen={!unresolved} asChild>
           <section className="flex min-w-0 flex-col gap-2" aria-label="Ready">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -227,7 +281,7 @@ export function TempListVerify({
                 disabled={disabled || ready.length > remaining}
                 onClick={onAddReady}
               >
-                Add ready
+                {addLabel}
               </Button>
             </div>
             {ready.length > remaining && (
@@ -247,7 +301,7 @@ export function TempListVerify({
         </Collapsible>
       ) : null}
       {unlinked.length > 1 && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div>
           <Button
             variant="outline"
             disabled={disabled}
@@ -257,9 +311,6 @@ export function TempListVerify({
           >
             Keep {unlinked.length} names unlinked
           </Button>
-          <p className="text-muted-foreground text-sm">
-            You can link them later.
-          </p>
         </div>
       )}
       {potential.length ? (

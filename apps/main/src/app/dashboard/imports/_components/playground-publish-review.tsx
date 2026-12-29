@@ -32,15 +32,13 @@ export function CatalogGardenNameField({ review }: { review: Review }) {
 
   return (
     <div className="grid gap-2">
-      <Label htmlFor="import-garden-name">Garden name (optional)</Label>
+      <Label htmlFor="import-garden-name">Public garden name (optional)</Label>
       <Input
         id="import-garden-name"
         value={review.gardenName}
         maxLength={200}
         onChange={(event) => review.setGardenName(event.target.value)}
-        aria-describedby="import-garden-help"
       />
-      <Muted id="import-garden-help">Buyers see this name.</Muted>
     </div>
   );
 }

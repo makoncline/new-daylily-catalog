@@ -48,15 +48,16 @@ export function CartItems({
           </div>
           <div className="border-border flex items-center justify-between border-t pt-2">
             <span className="font-medium">
-              {inquiryItem ? "Request subtotal:" : "Subtotal:"}
+              {inquiryItem
+                ? "Estimated request subtotal:"
+                : "Estimated subtotal:"}
             </span>
             <span className="font-medium">
               {formatInquirySubtotal(request)}
             </span>
           </div>
           <p className="text-muted-foreground text-xs">
-            This is an estimated subtotal. Final pricing, shipping, and handling
-            costs may vary and will be determined by the seller.
+            Seller confirms final price and shipping.
           </p>
         </div>
       )}

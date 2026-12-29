@@ -50,7 +50,11 @@ export function TempListInput({
   draft: CatalogInputDraft;
   onDraftChange: (change: Partial<CatalogInputDraft>) => void;
   onAdd: (batch: TempInputBatch) => Promise<boolean>;
-  onSelect: (cultivar: CultivarMatchCandidate, example?: boolean) => void;
+  onSelect: (
+    cultivar: CultivarMatchCandidate,
+    example?: boolean,
+    price?: number | null,
+  ) => void;
   onAddUnlinked: (name: string, example?: boolean) => void;
   linkedIds: ReadonlySet<string>;
 }) {
@@ -200,7 +204,7 @@ export function TempListInput({
             <p className="text-muted-foreground text-sm">
               {reviewing
                 ? "Changing the names starts a new review."
-                : "Paste one name per line, with or without prices. You can also paste spreadsheet rows."}
+                : "One per line, or paste spreadsheet rows."}
             </p>
             <FieldGroup>
               <Field>

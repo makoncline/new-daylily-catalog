@@ -22,6 +22,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { usePrivateColumnReview } from "@/hooks/use-private-column-review";
+import { useListingSelection } from "@/hooks/use-listing-selection";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -39,7 +40,11 @@ import type {
   ParsedSpreadsheet,
 } from "@/lib/catalog-importer";
 import type { CatalogInputDraft } from "../_lib/catalog-input";
-import { clearPlaygroundPublication } from "../_lib/playground-publication";
+import {
+  clearPlaygroundPublication,
+  readSaleSelection,
+  saveSaleSelection,
+} from "../_lib/playground-publication";
 import { selectTempSheet } from "../_lib/temp-list-spreadsheet";
 import {
   normalizeCatalogImportName,
@@ -274,17 +279,63 @@ export function TempListClient() {
   );
   const [error, setError] = useState<string | null>(null);
   const [buyerView, setBuyerView] = useState(false);
-  if (buyerView && !listings.length) setBuyerView(false);
-  const [editing, setEditing] = useState<TempListing | null>(null);
-  const openEditor = useCallback((listing: TempListing) => {
-    toast.dismiss(addedToastId);
-    setEditing(listing);
-  }, []);
+  const selection = useListingSelection(readSaleSelection);
+  const { rowSelection } = selection;
+  const hasCheckedKeys = Object.values(rowSelection).some(Boolean);
+  const checkedIds = useMemo(() => {
+    if (!hasCheckedKeys) return;
+    const ids = listings
+      .filter(({ id }) => rowSelection[id])
+      .map(({ id }) => id);
+    return ids.length ? new Set(ids) : undefined;
+  }, [hasCheckedKeys, listings, rowSelection]);
+  useEffect(() => {
+    if (!ready) return;
+    try {
+      saveSaleSelection(checkedIds && [...checkedIds]);
+    } catch {
+      // Checkout keeps its own copy of the selected IDs.
+    }
+  }, [ready, checkedIds]);
+  const lostSelection = ready && hasCheckedKeys && !checkedIds;
+  if (lostSelection) selection.clearSelection();
+  if (buyerView && (!listings.length || lostSelection)) setBuyerView(false);
+  const [editing, setEditing] = useState<{
+    listing: TempListing;
+    scopeIds?: ReadonlySet<string>;
+  } | null>(null);
+  const openEditor = useCallback(
+    (listing: TempListing, scopeIds?: ReadonlySet<string>) => {
+      toast.dismiss(addedToastId);
+      setEditing({ listing, scopeIds });
+    },
+    [],
+  );
   const [resetTarget, setResetTarget] = useState<TempListing[] | null>(null);
   const catalogRef = useRef<HTMLElement>(null);
   const reviewRef = useRef<HTMLElement>(null);
   const viewer = usePlaygroundViewer(listings.length > 0);
   const starting = !listings.length && !reviewSummary;
+  const hasMixedReview =
+    readyCount !== uniqueReview.length ||
+    reviewIssues.length > 0 ||
+    duplicates.size > 0;
+  const inlineInputToggle =
+    Boolean(reviewSummary) &&
+    !columnReview &&
+    !inputOpen &&
+    !hasMixedReview &&
+    listings.length === 0;
+  const inputToggleButton = (
+    <Button
+      variant="outline"
+      aria-expanded={inputOpen}
+      aria-controls="playground-input"
+      onClick={() => setInputOpen(!inputOpen)}
+    >
+      {inputOpen ? "Hide input" : "Show input"}
+    </Button>
+  );
 
   function focusSection(ref: React.RefObject<HTMLElement | null>) {
     requestAnimationFrame(() => {
@@ -380,6 +431,7 @@ export function TempListClient() {
     name: string,
     cultivar?: CultivarMatchCandidate,
     example = false,
+    price: number | null = null,
   ) {
     const current = getTempListSnapshot().listings;
     const duplicate = current.some((listing) =>
@@ -398,6 +450,7 @@ export function TempListClient() {
       return;
     }
     const listing = createTempListing(name);
+    listing.price = price;
     if (cultivar) listing.cultivarReferenceId = cultivar.cultivarReferenceId;
     if (example && cultivar) listing.fromExample = true;
     if (!save([...current, listing], cultivar ? [cultivar] : [])) return;
@@ -584,7 +637,7 @@ export function TempListClient() {
       )
     ) {
       setError(
-        "This browser could not save the list. These flowers are still in Review. Free browser storage and select Add ready again.",
+        "This browser could not save the list. These flowers are still in Review. Free browser storage and try again.",
       );
       return;
     }
@@ -674,18 +727,23 @@ export function TempListClient() {
                 <h2 className="font-semibold">
                   Your work stays in this browser
                 </h2>
+                {viewer.state === "pro" && (
+                  <p className="mt-2 text-sm">
+                    Your live catalog stays unchanged.
+                  </p>
+                )}
                 <p className="mt-2 text-sm">
-                  Download a spreadsheet to keep a backup or move to another
-                  device. Use Upload file to open it again.
+                  Download a copy from the catalog menu. Use Upload file to open
+                  it again.
                 </p>
               </PopoverContent>
             </Popover>
           </div>
-          {starting && (
+          {starting && (inputView === "flower" || !draft.sheet) && (
             <p className="text-muted-foreground mt-3 max-w-2xl text-pretty sm:text-lg">
-              Paste names or upload a spreadsheet. Link a cultivar to see its
-              image and details. Print sale cards or download your list. No
-              account needed.
+              {inputView === "flower"
+                ? "Preview only. Nothing goes live."
+                : "Temporary catalog and printable sale cards. No account needed."}
             </p>
           )}
         </header>
@@ -759,27 +817,22 @@ export function TempListClient() {
             <OpenLinkedFlower onOpen={openLinkedFlower} />
           </Suspense>
           {columnReview}
-          {reviewSummary && !columnReview && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p
-                className="text-muted-foreground min-w-0 grow text-sm"
-                role="status"
-              >
-                {reviewSummary}
-              </p>
+          {reviewSummary && !columnReview && !inlineInputToggle && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {hasMixedReview && (
+                <p
+                  className="text-muted-foreground min-w-0 grow text-sm"
+                  role="status"
+                >
+                  {reviewSummary}
+                </p>
+              )}
               {listings.length > 0 && (
                 <Button variant="link" onClick={() => focusSection(catalogRef)}>
                   View catalog ({listings.length})
                 </Button>
               )}
-              <Button
-                variant="outline"
-                aria-expanded={inputOpen}
-                aria-controls="playground-input"
-                onClick={() => setInputOpen(!inputOpen)}
-              >
-                {inputOpen ? "Hide input" : "Show input"}
-              </Button>
+              {inputToggleButton}
             </div>
           )}
           <div
@@ -810,8 +863,8 @@ export function TempListClient() {
               onAdd={async (batch) =>
                 (await requestInputChange(batch)) ?? false
               }
-              onSelect={(cultivar, example) =>
-                addFlower(cultivar.displayName, cultivar, example)
+              onSelect={(cultivar, example, price) =>
+                addFlower(cultivar.displayName, cultivar, example, price)
               }
               onAddUnlinked={(name, example) =>
                 addFlower(name, undefined, example)
@@ -822,6 +875,7 @@ export function TempListClient() {
           {reviewSummary ? (
             <TempListVerify
               reviewRef={reviewRef}
+              headerAction={inlineInputToggle ? inputToggleButton : undefined}
               rows={review}
               issues={reviewIssues}
               duplicates={duplicates}
@@ -911,6 +965,8 @@ export function TempListClient() {
           >
             <FirstPlaygroundPrice fresh={storageError ? null : fresh}>
               <TempListPreview
+                selection={selection}
+                checkedIds={checkedIds}
                 buyerView={buyerView}
                 onBuyerViewChange={(next) => {
                   setBuyerView(next);
@@ -963,19 +1019,20 @@ export function TempListClient() {
       </div>
       {editing ? (
         <TempListEditor
-          key={editing.id}
-          listing={editing}
+          key={editing.listing.id}
+          listing={editing.listing}
           storageError={storageError}
           listOptions={[
             ...new Set(listings.flatMap((row) => row.lists ?? [])),
           ].sort()}
           initialMatch={
-            editing.cultivarReferenceId
-              ? (matches?.[editing.cultivarReferenceId] ?? null)
+            editing.listing.cultivarReferenceId
+              ? (matches?.[editing.listing.cultivarReferenceId] ?? null)
               : null
           }
           onClose={() => setEditing(null)}
           viewerState={viewer.state}
+          selectedCount={(checkedIds ?? editing.scopeIds)?.size}
           guest={viewer.isOrganicGuest(rows)}
           onSignIn={viewer.signIn}
           checkoutDisabled={
@@ -989,35 +1046,37 @@ export function TempListClient() {
           onSave={(listing, match, publish) => {
             if (
               getTempListSnapshot().listings !== listings ||
-              !listings.includes(editing)
+              !listings.includes(editing.listing)
             ) {
               toast.error("Your list changed. Reopen the listing to edit it.");
               return;
             }
             const next = listings.map((row) =>
-              row === editing ? listing : row,
+              row === editing.listing ? listing : row,
             );
             if (!save(next, match ? [match] : [], publish)) {
               toast.error("Could not save your changes. Try again.");
               return;
             }
+            const publishScope = checkedIds ?? editing.scopeIds;
             setEditing(null);
             if (publish) {
               const updated = rows.map((row) =>
-                row.listing === editing
+                row.listing === editing.listing
                   ? toTempPreviewRow(listing, match)
                   : row,
               );
               void viewer.runHandoff(
-                selectPlaygroundListingsForImport(updated),
+                selectPlaygroundListingsForImport(updated, publishScope),
                 "continue",
               );
             }
           }}
           onRemove={
-            listings.some((row) => row.id === editing.id)
+            listings.some((row) => row.id === editing.listing.id)
               ? () => {
-                  if (removeTempListings([editing.id])) setEditing(null);
+                  if (removeTempListings([editing.listing.id]))
+                    setEditing(null);
                 }
               : undefined
           }
