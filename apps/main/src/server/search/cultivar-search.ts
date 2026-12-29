@@ -1,5 +1,6 @@
 import "server-only";
 
+import { bloomSeasonLabel, bloomSeasonFilter } from "@/lib/bloom-season";
 import { createClient, type InValue } from "@libsql/client";
 import { toCultivarRouteSegment } from "@/lib/utils/cultivar-utils";
 import {
@@ -367,7 +368,6 @@ function addFacetFilter(args: {
   columnSql: string;
   params: InValue[];
   sql: string[];
-  specialClauses?: Record<string, string>;
   value?: string;
   valueAliases?: Record<string, string>;
 }) {
@@ -386,12 +386,6 @@ function addFacetFilter(args: {
 
   for (const value of values) {
     const normalizedValue = value.toLowerCase();
-    const specialClause = args.specialClauses?.[normalizedValue];
-    if (specialClause) {
-      clauses.push(specialClause);
-      continue;
-    }
-
     const aliasedValue =
       args.valueAliases?.[normalizedValue] ?? normalizedValue;
     const escapedValue = aliasedValue
@@ -674,7 +668,7 @@ export async function searchCultivars(
     columnSql: "i.bloomSeason",
     params,
     sql: whereSql,
-    value: args.bloomSeason,
+    value: bloomSeasonFilter(args.bloomSeason),
   });
   if (args.rebloom) {
     whereSql.push("i.rebloom = 1");
@@ -992,7 +986,7 @@ export async function searchCultivars(
         traits: {
           awards: parseAwards(row.awardsJson),
           bloomHabit: toStringOrNull(row.bloomHabit),
-          bloomSeason: toStringOrNull(row.bloomSeason),
+          bloomSeason: bloomSeasonLabel(row.bloomSeason),
           bloomSizeIn:
             typeof row.bloomSizeIn === "number" ? row.bloomSizeIn : null,
           branches: typeof row.branches === "number" ? row.branches : null,

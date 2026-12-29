@@ -9,6 +9,7 @@ import {
 import {
   getAwardCode,
   getAwardDisplayName,
+  getCandidateAhsDisplayListing,
 } from "@/app/(public)/catalog-importer/_lib/catalog-importer-presentation";
 import type { CatalogImportRow } from "@/lib/catalog-importer";
 
@@ -64,6 +65,17 @@ function previewRow(
 }
 
 describe("catalog importer preview content", () => {
+  it("shows the current bloom season for a saved match", () => {
+    const candidate = previewRow().match!;
+    const match = { ...candidate, bloomSeason: "Mid-Late" };
+    expect(getCandidateAhsDisplayListing(match).bloomSeason).toBe(
+      "Midseason-Late",
+    );
+    expect(
+      getCatalogPreviewDatabaseDescription(previewRow({ match })),
+    ).toContain("Midseason-Late");
+  });
+
   it("shows readable award names while preserving filter codes", () => {
     const displayName = "Lambert-Webster / Lenington All-American Awards";
 

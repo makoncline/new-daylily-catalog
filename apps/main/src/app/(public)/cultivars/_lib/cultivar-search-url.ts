@@ -1,3 +1,5 @@
+import { bloomSeasonLabel } from "@/lib/bloom-season";
+
 export type CultivarSort = "relevance" | "name" | "newest" | "mostListed";
 
 export const DEFAULT_CULTIVAR_SORT: CultivarSort = "name";
@@ -141,7 +143,9 @@ function getInitialFilters(
     bloomHabit: initialState.bloomHabit ?? EMPTY_FILTERS.bloomHabit,
     bloomSizeMax: initialState.bloomSizeMax ?? EMPTY_FILTERS.bloomSizeMax,
     bloomSizeMin: initialState.bloomSizeMin ?? EMPTY_FILTERS.bloomSizeMin,
-    bloomSeason: initialState.bloomSeason ?? EMPTY_FILTERS.bloomSeason,
+    bloomSeason:
+      initialState.bloomSeason?.split("|").map(bloomSeasonLabel).join("|") ??
+      EMPTY_FILTERS.bloomSeason,
     branchesMax: initialState.branchesMax ?? EMPTY_FILTERS.branchesMax,
     branchesMin: initialState.branchesMin ?? EMPTY_FILTERS.branchesMin,
     budCountMax: initialState.budCountMax ?? EMPTY_FILTERS.budCountMax,
