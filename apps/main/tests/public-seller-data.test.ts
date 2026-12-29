@@ -17,5 +17,11 @@ describe("public seller data", () => {
     );
 
     expect(result).toEqual(new Date("2026-01-12T00:00:00.000Z"));
+    expect(
+      getLatestDate(
+        [result, "2026-01-13T00:00:00.000Z"],
+        "2026-01-01T00:00:00.000Z",
+      ),
+    ).toEqual(new Date("2026-01-13T00:00:00.000Z"));
   });
 });

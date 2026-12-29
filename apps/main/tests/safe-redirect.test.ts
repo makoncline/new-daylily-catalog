@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import SignInPage from "@/app/sign-in/page";
 import { getImportSignInDestination } from "@/lib/catalog-importer-membership";
 import {
   getSafeSubscribeSuccessRedirect,
@@ -49,6 +50,30 @@ describe("import sign-in", () => {
   const origin = "https://daylilycatalog.test";
   const check = "/subscribe/success?redirect=%2Fdashboard%2Fimports";
   const resume = check + "%3Fimport_id%3Ddraft%252B1";
+
+  it("returns to the selected draft or Playground after sign-in", async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv("APP_BASE_URL", origin);
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const draft = "/dashboard/imports?import_id=draft%2B1";
+    const destination = async (params: {
+      returnTo?: string;
+      redirect_url?: string;
+    }) => SignInPage({ searchParams: Promise.resolve(params) });
+
+    await expect(
+      destination({ returnTo: draft, redirect_url: "/playground" }),
+    ).resolves.toMatchObject({ props: { redirectPath: draft } });
+    await expect(
+      destination({ redirect_url: origin + "/playground" }),
+    ).resolves.toMatchObject({ props: { redirectPath: "/playground" } });
+    await expect(
+      destination({ returnTo: "https://other.test/playground" }),
+    ).resolves.toMatchObject({ props: { redirectPath: "/dashboard" } });
+  });
 
   it("keeps the draft across a local account switch or a hosted sign-in", () => {
     for (const path of [

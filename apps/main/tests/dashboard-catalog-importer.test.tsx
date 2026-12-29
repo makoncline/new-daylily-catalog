@@ -934,9 +934,11 @@ describe("DashboardCatalogImporter", () => {
       expect.objectContaining({ list: undefined }),
     );
     expect(screen.queryByLabelText(/Save together/)).toBeNull();
-    expect(mocks.trackPlaygroundStage.mock.calls).toEqual([
-      ["playground_link_ready"],
-    ]);
+    await waitFor(() => {
+      expect(mocks.trackPlaygroundStage.mock.calls).toEqual([
+        ["playground_link_ready"],
+      ]);
+    });
     review.unmount();
 
     mocks.readStatus.mockReturnValue({

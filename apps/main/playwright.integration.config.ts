@@ -7,12 +7,29 @@ const providerURL =
 const appReadyURL = `${baseURL}/api/trpc/public.getPublicProfiles?batch=1&input=%7B%220%22%3A%7B%22json%22%3Anull%7D%7D`;
 const evidenceDirectory = process.env.INTEGRATION_EVIDENCE_DIR;
 
+const imports =
+  "**/{buyer-inquiry-email,catalog-importer-*,dashboard-*}.integration.ts";
+const lists = "**/{list-management,playground-handoff}.integration.ts";
+const publicPages = [
+  "**/{cultivar-offer-navigation,grower-entry,image-crop,prepared-catalog}.integration.ts",
+  "**/{public-*,surface-history,tag-printing,tags-search,temp-list-input}.integration.ts",
+];
+
 export default defineConfig({
   testDir: "./tests/integration",
   testMatch: "**/*.integration.ts",
   outputDir: evidenceDirectory
     ? `${evidenceDirectory}/private/results`
     : "./tests/.tmp/integration-results",
+  projects:
+    process.env.CI && !evidenceDirectory
+      ? [
+          { name: "shard-1", testMatch: imports },
+          { name: "shard-2", testMatch: lists },
+          { name: "shard-3", testMatch: publicPages },
+          { name: "shard-4", testIgnore: [imports, lists, ...publicPages] },
+        ]
+      : undefined,
   fullyParallel: false,
   workers: 1,
   retries: 0,
