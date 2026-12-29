@@ -8,7 +8,7 @@ const lookupDirectory =
   process.env.NODE_ENV === "production"
     ? "/data/catalog-previews"
     : localDirectory;
-const week = 7 * 24 * 60 * 60 * 1000;
+const previewLifetimeMs = 30 * 24 * 60 * 60 * 1000;
 
 function label(max: number) {
   return z
@@ -84,7 +84,7 @@ function filename(token: string, directory: string) {
 export async function issuePreview(input: unknown, directory = localDirectory) {
   const catalog = { ...source.parse(input), previewId: randomUUID() };
   const token = randomBytes(32).toString("base64url");
-  const expiresAt = Date.now() + week;
+  const expiresAt = Date.now() + previewLifetimeMs;
   const path = filename(token, directory);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await writeFile(path, JSON.stringify({ catalog, expiresAt }), {
@@ -107,7 +107,7 @@ export async function readPreview(token: string) {
       JSON.parse(await readFile(filename(token, lookupDirectory), "utf8")),
     );
     const remaining = expiresAt - Date.now();
-    return remaining > 0 && remaining <= week ? catalog : null;
+    return remaining > 0 && remaining <= previewLifetimeMs ? catalog : null;
   } catch {
     return null;
   }

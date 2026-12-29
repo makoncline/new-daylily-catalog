@@ -34,6 +34,7 @@ async function stage() {
       "",
       `Preview ID: ${result.previewId}`,
       `Expires: ${new Date(result.expiresAt).toISOString()}`,
+      "Send this unlisted link directly to the grower. A forwarded copy also works.",
       `Transfer only ${basename(result.path)}. Delete the server copy to revoke access.`,
       "",
     ].join("\n");

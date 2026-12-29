@@ -36,7 +36,9 @@ it("stages one private record and reads it from the production mount until expir
     await fs.mkdir(join(root, ".git"));
     expect(stage()).toBe(1);
     await fs.rmdir(join(root, ".git"));
+    const beforeIssue = Date.now();
     expect(stage()).toBe(0);
+    const afterIssue = Date.now();
     expect(stage()).toBe(1);
     const access = join(output, "access.md");
     const text = await fs.readFile(access, "utf8");
@@ -69,12 +71,23 @@ it("stages one private record and reads it from the production mount until expir
     const data = await fs.readFile(record, "utf8");
     expect(data.includes(code)).toBe(false);
     const saved = JSON.parse(data) as { expiresAt: number };
-    expect(saved.expiresAt - Date.now()).toBeGreaterThan(6 * 86_400_000);
+    const thirtyDays = 30 * 86_400_000;
+    expect(saved.expiresAt).toBeGreaterThanOrEqual(beforeIssue + thirtyDays);
+    expect(saved.expiresAt).toBeLessThanOrEqual(afterIssue + thirtyDays);
+    expect(text.includes(new Date(saved.expiresAt).toISOString())).toBe(true);
+    expect(
+      text.includes("Send this unlisted link directly to the grower."),
+    ).toBe(true);
+    const originalExpiry = beforeIssue + 7 * 86_400_000;
     await fs.writeFile(
       record,
-      JSON.stringify({ ...saved, expiresAt: Date.now() - 1 }),
+      JSON.stringify({ ...saved, expiresAt: originalExpiry }),
     );
+    const clock = vi.spyOn(Date, "now").mockReturnValue(originalExpiry - 1);
+    expect(await readPreview(code)).not.toBeNull();
+    clock.mockReturnValue(originalExpiry);
     expect(await readPreview(code)).toBeNull();
+    clock.mockRestore();
     await fs.writeFile(record, JSON.stringify({ ...saved, notes: "omit" }));
     expect(await readPreview(code)).toBeNull();
     await fs.writeFile(record, data);
@@ -82,6 +95,7 @@ it("stages one private record and reads it from the production mount until expir
     await fs.unlink(record);
     expect(await readPreview(code)).toBeNull();
   } finally {
+    vi.restoreAllMocks();
     vi.doUnmock("node:fs/promises");
     vi.unstubAllEnvs();
     await fs.rm(root, { force: true, recursive: true });
