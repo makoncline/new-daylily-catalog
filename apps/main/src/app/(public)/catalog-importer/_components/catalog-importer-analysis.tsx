@@ -1,5 +1,6 @@
 "use client";
 
+import { BLOOM_SEASON_ORDER, bloomSeasonLabel } from "@/lib/bloom-season";
 import { type KeyboardEvent, useMemo } from "react";
 import {
   Award,
@@ -137,17 +138,6 @@ const INSIGHT_CHART_COLORS = [
   "var(--chart-5)",
 ];
 
-const BLOOM_SEASON_ORDER = [
-  "Extra Early",
-  "Early",
-  "Early-Midseason",
-  "Midseason",
-  "Mid-Late",
-  "Late-Midseason",
-  "Late",
-  "Very Late",
-];
-
 const FLOWER_SHOW_ORDER = [
   "Miniature",
   "Small",
@@ -220,7 +210,10 @@ const ANALYSIS_FACETS: AnalysisFacet[] = [
     title: "Bloom seasons",
     value: "bloomSeason",
     filterValue: (label) => [label],
-    values: (match) => (match.bloomSeason ? [match.bloomSeason] : []),
+    values: (match) => {
+      const season = bloomSeasonLabel(match.bloomSeason);
+      return season ? season.split(/[|,] */) : [];
+    },
   },
   {
     chart: "ranked",

@@ -125,10 +125,10 @@ describe("cultivar search", () => {
         sourceUpdatedAt
       ) VALUES
         (1, 'early', 'early', 'Early', 'early', 'Reed', 'reed', 'Early', 'Large', 'large', 'Cristate|Pleated', 'Evergreen', 'Fragrant', 0, 'HM', '[{"name":"HM","year":"2025","award_url":"https://daylilies.org/award/honorable-mention/"}]', NULL, NULL, 0, 10, '2026-01-01'),
-        (2, 'extra-early', 'extra early', 'Extra Early', 'extra early', 'Stone', 'stone', 'Extra Early', 'Small', 'small', 'Relief', 'Semi-Evergreen', 'Very Fragrant', 0, NULL, NULL, NULL, NULL, 1, 0, '2026-01-01'),
+        (2, 'extra-early', 'extra early', 'Extra Early', 'extra early', 'Stone', 'stone', 'Extra Early|Mid-Late', 'Small', 'small', 'Relief', 'Semi-Evergreen', 'Very Fragrant', 0, NULL, NULL, NULL, NULL, 1, 0, '2026-01-01'),
         (3, 'early-midseason', 'early midseason', 'Early Midseason', 'early midseason', 'Reed', 'reed', 'Early-Midseason', 'Unusual Form', 'unusual form', NULL, 'Dormant', NULL, 0, 'Stout|HM', '[{"name":"Stout","year":"2024"},{"name":"HM","year":"2022"}]', 'generated-3', 'https://media.example.com/generated-3.webp', 1, 0, '2026-01-01'),
         (4, 'rebloomer', 'rebloomer', 'Rebloomer', 'rebloomer', 'Apps', 'apps', 'Midseason', 'Large', 'large', 'Pleated', 'Dormant', NULL, 1, NULL, NULL, NULL, NULL, 0, 0, '2026-01-01'),
-        (5, 'numeric', '50000 watts', '50,000 Watts', '50,000 watts', 'Reed', 'reed', 'Midseason', 'Large', 'large', NULL, 'Dormant', NULL, 0, NULL, NULL, NULL, NULL, 0, 0, '2026-01-01');
+        (5, 'numeric', '50000 watts', '50,000 Watts', '50,000 watts', 'Reed', 'reed', 'Midseason, Midseason-Late', 'Large', 'large', NULL, 'Dormant', NULL, 0, NULL, NULL, NULL, NULL, 0, 0, '2026-01-01');
 
       INSERT INTO CultivarSearchFacetValue VALUES
         ('hybridizer', 'Reed', 'reed', 3),
@@ -217,6 +217,24 @@ describe("cultivar search", () => {
       "early",
     ]);
   });
+
+  it.each(["Mid-Late", "Midseason-Late", "Late-Midseason"])(
+    "finds both season 139 labels with %s",
+    async (bloomSeason) => {
+      const results = await searchCultivars({
+        baseUrl: "https://daylilycatalog.com",
+        bloomSeason,
+        includeParentageTrees: false,
+        listingLimit: 0,
+      });
+      expect(
+        results.map((row) => [row.cultivarReferenceId, row.traits.bloomSeason]),
+      ).toEqual([
+        ["numeric", "Midseason, Midseason-Late"],
+        ["extra-early", "Extra Early|Midseason-Late"],
+      ]);
+    },
+  );
 
   it("combines bloom season with the dedicated rebloom flag", async () => {
     const results = await searchCultivars({
