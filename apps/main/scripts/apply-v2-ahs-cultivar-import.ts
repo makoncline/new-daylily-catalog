@@ -181,6 +181,9 @@ function runChunkAgainstSqlite(sqlitePath: string, sql: string) {
 async function main() {
   const args = parseArgs();
   const manifest = readManifest(args.importDir);
+  if ("prodDbPath" in manifest) {
+    throw new Error("Legacy delta import disabled. Use pnpm ahs:review and ahs:rehearse.");
+  }
 
   console.log(
     `[v2-import] applying ${manifest.chunkCount} chunks from ${args.importDir}`,
