@@ -1,5 +1,4 @@
 import type { Prisma } from "@prisma/client";
-import { bloomSeasonLabel } from "@/lib/bloom-season";
 
 export const v2AhsCultivarDisplaySelect = {
   id: true,
@@ -287,9 +286,7 @@ export function mapV2AhsCultivarToDisplayAhsListing(
     year: getYearFromIntroductionDate(v2AhsCultivar.introduction_date),
     scapeHeight: formatInches(v2AhsCultivar.scape_height_in),
     bloomSize: formatInches(v2AhsCultivar.bloom_size_in),
-    bloomSeason: joinDisplayValues([
-      bloomSeasonLabel(v2AhsCultivar.bloom_season_names),
-    ]),
+    bloomSeason: joinDisplayValues([v2AhsCultivar.bloom_season_names]),
     ploidy: joinDisplayValues([v2AhsCultivar.ploidy_names]),
     foliageType: joinDisplayValues([v2AhsCultivar.foliage_names]),
     bloomHabit:

@@ -1,6 +1,5 @@
 import "server-only";
 
-import { bloomSeasonLabel } from "@/lib/bloom-season";
 import { createClient, type InValue } from "@libsql/client";
 import { toCultivarRouteSegment } from "@/lib/utils/cultivar-utils";
 import {
@@ -675,11 +674,7 @@ export async function searchCultivars(
     columnSql: "i.bloomSeason",
     params,
     sql: whereSql,
-    value: args.bloomSeason?.split("|").map(bloomSeasonLabel).join("|"),
-    specialClauses: {
-      "midseason-late":
-        "lower(i.bloomSeason) IN ('mid-late','midseason-late','late-midseason')",
-    },
+    value: args.bloomSeason,
   });
   if (args.rebloom) {
     whereSql.push("i.rebloom = 1");
@@ -997,7 +992,7 @@ export async function searchCultivars(
         traits: {
           awards: parseAwards(row.awardsJson),
           bloomHabit: toStringOrNull(row.bloomHabit),
-          bloomSeason: bloomSeasonLabel(row.bloomSeason),
+          bloomSeason: toStringOrNull(row.bloomSeason),
           bloomSizeIn:
             typeof row.bloomSizeIn === "number" ? row.bloomSizeIn : null,
           branches: typeof row.branches === "number" ? row.branches : null,

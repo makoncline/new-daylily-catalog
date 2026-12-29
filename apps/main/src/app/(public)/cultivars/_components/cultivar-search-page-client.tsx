@@ -2,7 +2,6 @@
 
 // eslint-disable react/no-unknown-property -- Next styled-jsx uses jsx/global attributes.
 
-import { BLOOM_SEASON_ORDER } from "@/lib/bloom-season";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -836,7 +835,15 @@ function AdvancedFilters({
             <CultivarFacetFilter
               definitionId="bloomSeason"
               value={filters.bloomSeason}
-              options={BLOOM_SEASON_ORDER}
+              options={[
+                "Extra Early",
+                "Early",
+                "Early-Midseason",
+                "Midseason",
+                "Late-Midseason",
+                "Late",
+                "Very Late",
+              ]}
               onChange={(bloomSeason) => updateImmediately({ bloomSeason })}
             />
             <CultivarBooleanFilter

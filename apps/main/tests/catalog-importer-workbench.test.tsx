@@ -2002,7 +2002,7 @@ describe("CatalogImporterWorkbench", () => {
       "Early1",
       "Early-Midseason1",
       "Midseason1",
-      "Midseason-Late1",
+      "Mid-Late1",
       "Late1",
       "Very Late1",
     ]);

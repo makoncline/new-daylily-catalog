@@ -346,7 +346,6 @@ export const ATLAS_FLOWS = [
       ],
       invariants: [
         "Parse shareable controls through cultivar-search-url on the server and from the current URL on mount. Keep first repeated values, literal Booleans, and existing canonicalization.",
-        "Treat Mid-Late, Late-Midseason and Midseason-Late as one bloom season in filters and results.",
         "A consumed snapshot restores only the same history entry's results, pagination, and scroll anchor. It must not replace URL controls or add result depth to shared URLs.",
         "Use one correlation ID for each search request and its logs. Return that ID on errors, but keep it off cached success responses.",
         "Keep the buyer link first when a catalog lists the flower. Show the grower preview above the image. Never link to an empty offers section.",
@@ -877,7 +876,6 @@ export const ATLAS_FLOWS = [
         "Keep manual row IDs when rows move. Distinguish worksheets and name columns when rebuilding a saved preview.",
         "Reject invalid CSV quotes before replacing a draft, matching names or sampling an upload.",
         "Keep Daylily names separate from private notes. Require review for ambiguous prices and use the corrected price in the preview and both downloads.",
-        "Group old and new season 139 labels under Midseason-Late in bloom order.",
         "Cancel obsolete file, preparation, row-candidate, search, and saved-ID requests independently. Ignore their late results.",
         "Keep row inclusion, identity, issue repairs, undo, and browser drafts separate from preparation progress.",
         "Require review if the name column was mapped or labeled as private notes, even if the saved draft missed the header. Check old comma price conversions. Keep saved edits intact.",
@@ -896,7 +894,6 @@ export const ATLAS_FLOWS = [
         testRef("integration", "tests/stage-catalog-preview.test.ts"),
         testRef("integration", "tests/catalog-importer-client.test.tsx"),
         testRef("integration", "tests/catalog-importer-draft.test.ts"),
-        testRef("integration", "tests/catalog-importer-preview.test.ts"),
         testRef("integration", "tests/catalog-importer-workbench.test.tsx"),
         testRef("integration", "tests/catalog-upload-csv.test.tsx"),
         testRef("integration", "tests/catalog-importer-session.test.tsx"),

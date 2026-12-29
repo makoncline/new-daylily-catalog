@@ -1,4 +1,3 @@
-import { bloomSeasonLabel } from "@/lib/bloom-season";
 import type { OptimizedImageSource } from "@/components/optimized-image";
 import {
   decodeLegacyHybridizerValue,
@@ -102,7 +101,7 @@ export function getCandidateAhsDisplayListing(
     year: candidate.year === null ? null : String(candidate.year),
     scapeHeight: formatInches(candidate.scapeHeightIn),
     bloomSize: formatInches(candidate.bloomSizeIn),
-    bloomSeason: joinDisplayValues([bloomSeasonLabel(candidate.bloomSeason)]),
+    bloomSeason: joinDisplayValues([candidate.bloomSeason]),
     ploidy: joinDisplayValues([candidate.ploidy]),
     foliageType: joinDisplayValues([candidate.foliageType]),
     bloomHabit: getBloomHabitValues(candidate).join(", ") || null,
@@ -133,7 +132,7 @@ export function getCultivarTraitSummary(candidate: CultivarMatchCandidate) {
     candidate.scapeHeightIn ? `${candidate.scapeHeightIn}\" scape` : null,
     candidate.form,
     candidate.ploidy,
-    bloomSeasonLabel(candidate.bloomSeason),
+    candidate.bloomSeason,
     candidate.rebloom ? "Reblooms" : null,
   ].filter((value): value is string => Boolean(value));
 }

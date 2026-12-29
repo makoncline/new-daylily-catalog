@@ -1,6 +1,5 @@
 import "server-only";
 
-import { bloomSeasonLabel } from "@/lib/bloom-season";
 import { createClient } from "@libsql/client";
 import type {
   CultivarMatchCandidate,
@@ -113,7 +112,7 @@ function toMatchRow(row: Record<string, unknown>): CultivarMatchRow {
     awardNames: toStringOrNull(row.awardNames),
     bloomHabit: toStringOrNull(row.bloomHabit),
     bloomSizeIn: typeof row.bloomSizeIn === "number" ? row.bloomSizeIn : null,
-    bloomSeason: bloomSeasonLabel(row.bloomSeason),
+    bloomSeason: toStringOrNull(row.bloomSeason),
     branches: typeof row.branches === "number" ? row.branches : null,
     budCount: typeof row.budCount === "number" ? row.budCount : null,
     color: toStringOrNull(row.color),

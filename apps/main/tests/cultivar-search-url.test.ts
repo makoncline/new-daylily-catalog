@@ -25,14 +25,6 @@ describe("cultivar browser URL controls", () => {
     expect(controls.filters.hybridizer).toBe("Stone|Reed|Stone");
   });
 
-  it("opens older season links with the current label selected", () => {
-    const params = new URLSearchParams("bloomSeason=Late-Midseason%7CEarly");
-    const state = parseCultivarSearchUrl((key) => params.get(key));
-    expect(getCultivarSearchControls(state).filters.bloomSeason).toBe(
-      "Midseason-Late|Early",
-    );
-  });
-
   it("preserves defaults, empty advanced inputs, and unvalidated range text", () => {
     const defaults = getCultivarSearchControls(
       parseCultivarSearchUrl(() => undefined),
