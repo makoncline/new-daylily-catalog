@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { PlaygroundShareDialog } from "./playground-share-dialog";
@@ -10,6 +10,8 @@ import { FirstPrice } from "./first-playground-price";
 import {
   trackPlaygroundStage,
   trackPlaygroundReady,
+  trackPreparedStage,
+  type PreparedStage,
 } from "@/app/catalog-importer/preview/events";
 import { capturePosthogEvent } from "@/lib/analytics/posthog";
 import { getCatalogImportTelemetryCounts } from "@/lib/catalog-importer";
@@ -23,9 +25,15 @@ import {
   type selectPlaygroundListingsForImport,
   type PlaygroundHandoffIntent,
 } from "../_lib/playground-import";
-import type { TempPreviewRow } from "../_lib/temp-list";
+import {
+  TEMP_LIST_STORAGE_KEY,
+  type TempListing,
+  type TempPreviewRow,
+} from "../_lib/temp-list";
+import { isSavedTempList } from "../_lib/temp-list-store";
 
-export function usePlaygroundViewer(enabled = true) {
+export function usePlaygroundViewer(listings: TempListing[]) {
+  const enabled = listings.length > 0;
   const viewer = useQuery(
     {
       enabled,
@@ -51,6 +59,7 @@ export function usePlaygroundViewer(enabled = true) {
   const router = useRouter();
   const [continuing, setContinuing] = useState(false);
   const busy = useRef(false);
+  const changedElsewhere = useRef(false);
   const [error, setError] = useState<string | null>(null);
   if (!enabled && error !== null) setError(null);
 
@@ -71,9 +80,15 @@ export function usePlaygroundViewer(enabled = true) {
       if (document.visibilityState === "visible")
         void refetchViewer({ cancelRefetch: true });
     }
+    function onStorage({ key }: StorageEvent) {
+      if (key === null || key === TEMP_LIST_STORAGE_KEY)
+        changedElsewhere.current = true;
+    }
+    window.addEventListener("storage", onStorage);
     window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
+      window.removeEventListener("storage", onStorage);
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
@@ -85,6 +100,15 @@ export function usePlaygroundViewer(enabled = true) {
       : viewer.isFetching || viewer.isError
         ? null
         : (viewer.data ?? null);
+
+  const trackPrepared = useMemo(() => {
+    if (state !== "anonymous" || !listings[0]?.id.startsWith("preview-"))
+      return;
+    return (stage: PreparedStage) => {
+      if (changedElsewhere.current || !isSavedTempList(listings)) return;
+      trackPreparedStage(stage, listings);
+    };
+  }, [state, listings]);
 
   function isOrganicGuest(rows: TempPreviewRow[]) {
     return (
@@ -99,8 +123,10 @@ export function usePlaygroundViewer(enabled = true) {
   ) {
     if (busy.current || !state || !enabled) return;
     const guest = isOrganicGuest(selection.sourceRows);
-    if (guest && intent === "continue")
-      trackPlaygroundStage("playground_pro_clicked");
+    if (intent === "continue") {
+      if (guest) trackPlaygroundStage("playground_pro_clicked");
+      trackPrepared?.("playground_pro_clicked");
+    }
     busy.current = true;
     setContinuing(true);
     setError(null);
@@ -130,6 +156,7 @@ export function usePlaygroundViewer(enabled = true) {
     state,
     signIn: () => router.push(PLAYGROUND_SIGN_IN_PATH),
     isOrganicGuest,
+    trackPrepared,
     runHandoff,
     error,
     continuing,
@@ -279,6 +306,7 @@ export function PlaygroundImport({
     <PlaygroundShareDialog
       selection={selection}
       guest={guest}
+      trackPrepared={viewer.trackPrepared}
       hasPrices={priced > 0}
       disabled={cannotContinue}
       onPublish={() => void viewer.runHandoff(selection, "continue")}

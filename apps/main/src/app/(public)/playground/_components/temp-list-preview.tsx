@@ -255,6 +255,7 @@ export function TempListPreview({
   const printing = previewRows === scopeRows;
 
   async function downloadSpreadsheet() {
+    viewer.trackPrepared?.("playground_download_clicked");
     setDownloading(true);
     try {
       await downloadTempListSpreadsheet(rows);
@@ -379,6 +380,7 @@ export function TempListPreview({
         rows={catalog.previewRows}
         duplicates={catalog.duplicates}
         guest={viewer.isOrganicGuest(rows)}
+        trackPrepared={viewer.trackPrepared}
         toolbar={toolbar}
         scopeAction={
           isScoped ? (
@@ -435,7 +437,10 @@ export function TempListPreview({
             disabled={!printing && printDisabled}
             aria-expanded={printing}
             aria-controls={printing ? "playground-print" : undefined}
-            onClick={() => setPreviewRows(printing ? null : scopeRows)}
+            onClick={() => {
+              if (!printing) viewer.trackPrepared?.("playground_print_opened");
+              setPreviewRows(printing ? null : scopeRows);
+            }}
           >
             <Printer aria-hidden="true" />
             <span>

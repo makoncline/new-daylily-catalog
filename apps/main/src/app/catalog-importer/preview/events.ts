@@ -27,9 +27,22 @@ const playgroundStageSchema = z.enum([
   "playground_link_ready",
 ]);
 
-export const previewEventSchema = z.discriminatedUnion("stage", [
+const preparedStageSchema = z.enum([
+  "playground_buyer_preview",
+  "playground_request_viewed",
+  "playground_offer_viewed",
+  "playground_pro_clicked",
+  "playground_print_opened",
+  "playground_download_clicked",
+]);
+export type PreparedStage = z.infer<typeof preparedStageSchema>;
+
+export const previewEventSchema = z.union([
   z.strictObject({ stage: playgroundStageSchema }),
-  z.strictObject({ preview_id: previewIdSchema, stage: stageSchema }),
+  z.strictObject({
+    preview_id: previewIdSchema,
+    stage: z.union([stageSchema, preparedStageSchema]),
+  }),
   z.strictObject({
     preview_id: previewIdSchema,
     stage: z.literal("playground_ready"),
@@ -140,49 +153,65 @@ export function trackPreview(
   }
 }
 
+function matchingPreview(rows: { id: string }[] | null, consume: boolean) {
+  const raw = sessionStorage.getItem(markerKey);
+  if (!raw) return;
+  if (consume) sessionStorage.removeItem(markerKey);
+  if (
+    isPreviewDocument ||
+    !/^\/playground\/?$/.test(window.location.pathname) ||
+    window.opener ||
+    !allowsMeasurement() ||
+    !rows?.length
+  )
+    return;
+  const marker = markerSchema.safeParse(JSON.parse(raw)).data;
+  const remaining = (marker?.expires ?? 0) - Date.now();
+  if (!marker || remaining <= 0 || remaining > lifetime) return;
+
+  const prefix = `preview-${marker.id}-`;
+  const ids = new Set<string>();
+  for (const { id } of rows) {
+    if (
+      !id.startsWith(prefix) ||
+      !/^[1-9]\d*$/.test(id.slice(prefix.length)) ||
+      ids.has(id)
+    )
+      return;
+    ids.add(id);
+  }
+  return marker.id;
+}
+
+export function trackPreparedStage(
+  stage: PreparedStage,
+  listings: { id: string }[],
+) {
+  try {
+    if (!preparedStageSchema.safeParse(stage).success) return;
+    const previewId = matchingPreview(listings, false);
+    if (!previewId) return;
+    const key = previewId + ":" + stage;
+    if (seen.has(key)) return;
+    seen.add(key);
+    send({ preview_id: previewId, stage });
+  } catch {
+    // Unreadable local state leaves this action unattributed.
+  }
+}
+
 export function trackPlaygroundReady(
   draft: { projectId?: string; matchedRows: { id: string }[] | null },
   selectedCount: number,
 ): void {
   try {
-    const raw = sessionStorage.getItem(markerKey);
-    if (!raw) return;
-    sessionStorage.removeItem(markerKey);
-    if (
-      isPreviewDocument ||
-      !/^\/playground\/?$/.test(window.location.pathname) ||
-      window.opener ||
-      !allowsMeasurement()
-    )
-      return;
-    const marker = markerSchema.safeParse(JSON.parse(raw)).data;
-    const remaining = (marker?.expires ?? 0) - Date.now();
+    const previewId = matchingPreview(draft.matchedRows, true);
     const project = projectIdSchema.safeParse(draft.projectId).data;
-    const rows = draft.matchedRows;
-    if (
-      !marker ||
-      remaining <= 0 ||
-      remaining > lifetime ||
-      !project ||
-      !rows?.length ||
-      rows.length !== selectedCount
-    )
+    if (!previewId || !project || draft.matchedRows?.length !== selectedCount)
       return;
-
-    const prefix = `preview-${marker.id}-`;
-    const ids = new Set<string>();
-    for (const { id } of rows) {
-      if (
-        !id.startsWith(prefix) ||
-        !/^[1-9]\d*$/.test(id.slice(prefix.length)) ||
-        ids.has(id)
-      )
-        return;
-      ids.add(id);
-    }
     send({
       stage: "playground_ready",
-      preview_id: marker.id,
+      preview_id: previewId,
       import_id: project,
     });
   } catch {

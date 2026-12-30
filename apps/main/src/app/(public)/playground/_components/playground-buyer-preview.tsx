@@ -27,6 +27,7 @@ export function PlaygroundBuyerPreview({
   rows,
   duplicates,
   guest,
+  trackPrepared,
   toolbar,
   scopeAction,
   share,
@@ -35,6 +36,9 @@ export function PlaygroundBuyerPreview({
   rows: TempPreviewRow[];
   duplicates: number;
   guest: boolean;
+  trackPrepared?: (
+    stage: "playground_buyer_preview" | "playground_request_viewed",
+  ) => void;
   toolbar: ReactNode;
   scopeAction?: ReactNode;
   share: ReactNode;
@@ -81,7 +85,8 @@ export function PlaygroundBuyerPreview({
   const count = items.reduce((sum, item) => sum + item.quantity, 0);
   useEffect(() => {
     if (guest) trackPlaygroundStage("playground_buyer_preview");
-  }, [guest]);
+    trackPrepared?.("playground_buyer_preview");
+  }, [guest, trackPrepared]);
 
   function change(id: string, quantity: number) {
     const next = new Map(quantities);
@@ -121,8 +126,10 @@ export function PlaygroundBuyerPreview({
           cartLabel={count ? `View request (${count})` : undefined}
           open={review}
           onOpenChange={(open) => {
-            if (open && guest && count > 0)
-              trackPlaygroundStage("playground_request_viewed");
+            if (open && count > 0) {
+              if (guest) trackPlaygroundStage("playground_request_viewed");
+              trackPrepared?.("playground_request_viewed");
+            }
             setReview(open);
           }}
         >

@@ -64,6 +64,19 @@ export function getTempListSnapshot() {
   return snapshot;
 }
 
+export function isSavedTempList(listings: TempListing[]) {
+  try {
+    return (
+      !memoryOnly &&
+      !snapshot.storageError &&
+      snapshot.listings === listings &&
+      localStorage.getItem(TEMP_LIST_STORAGE_KEY) === lastRaw
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function retryBlockedTempListRead() {
   if (!snapshot.writeBlocked) return;
   memoryOnly = false;

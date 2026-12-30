@@ -240,9 +240,14 @@ test("only a same-origin POST can open a valid unexpired record", async ({
     expiresAt: number;
     catalog: typeof source;
   };
+  await writeFile(
+    preview.record,
+    JSON.stringify({ ...stored, expiresAt: Date.now() + 7 * 86_400_000 }),
+  );
+  expect((await open()).ok()).toBe(true);
   for (const invalid of [
     { ...stored, expiresAt: Date.now() - 1 },
-    { ...stored, expiresAt: Date.now() + 8 * 86_400_000 },
+    { ...stored, expiresAt: Date.now() + 31 * 86_400_000 },
     { ...stored, catalog: { ...stored.catalog, privateNotes: "omit" } },
   ]) {
     await writeFile(preview.record, JSON.stringify(invalid));

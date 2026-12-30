@@ -159,7 +159,7 @@ describe("anonymous Playground totals", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("rejects identifiers, content and unknown stages", async () => {
+  it("rejects identifiers on organic-only steps, content and unknown stages", async () => {
     const { POST } = await import(
       "@/app/catalog-importer/preview/events/route"
     );
@@ -172,7 +172,7 @@ describe("anonymous Playground totals", () => {
       { stage: "playground_ready" },
       { stage: "playground_other" },
     ]) {
-      const body = { stage: "playground_buyer_preview", ...extra };
+      const body = { stage: "playground_price_visible", ...extra };
       expect((await POST(request(body))).status).toBe(400);
     }
     expect(collected).toHaveLength(0);
@@ -401,6 +401,65 @@ describe("confirmed Playground handoff", () => {
     return loadPlayground();
   }
 
+  it("counts each prepared action once without consuming the checkout marker", async () => {
+    const { trackPreparedStage, trackPlaygroundReady } = await openCopy();
+    const stages = [
+      "playground_print_opened",
+      "playground_download_clicked",
+      "playground_buyer_preview",
+      "playground_request_viewed",
+      "playground_offer_viewed",
+      "playground_pro_clicked",
+    ] as const;
+    for (const stage of stages) {
+      trackPreparedStage(stage, draft.matchedRows);
+      trackPreparedStage(stage, draft.matchedRows);
+    }
+    const actions = stages.map((stage) => ({ preview_id: id, stage }));
+    expect(requests.map(readBody).slice(2)).toEqual(actions);
+    await vi.waitFor(() => expect(collected).toHaveLength(2 + stages.length));
+    expect(collected.slice(2)).toEqual(
+      actions.map((action) => ({
+        api_key: key,
+        distinct_id: "preview:" + id,
+        event: "catalog_preview_action",
+        properties: {
+          ...action,
+          $process_person_profile: false,
+          $geoip_disable: true,
+        },
+      })),
+    );
+    trackPlaygroundReady(draft, 2);
+    expect(requests.map(readBody).at(-1)).toEqual({
+      stage: "playground_ready",
+      import_id: projectId,
+      preview_id: id,
+    });
+    expect(sessionStorage.length).toBe(0);
+    expect(posthog.init).not.toHaveBeenCalled();
+    expect(posthog.capture).not.toHaveBeenCalled();
+  });
+
+  it("keeps identifiers and fields outside the prepared action contract", async () => {
+    const { POST } = await import(
+      "@/app/catalog-importer/preview/events/route"
+    );
+    const action = { stage: "playground_print_opened", preview_id: id };
+    for (const extra of [
+      { preview_id: undefined },
+      { preview_id: token },
+      { import_id: projectId },
+      { name: row.name },
+      { url: link },
+      { rows: draft.matchedRows },
+      { stage: "playground_link_ready" },
+      { stage: "playground_handoff_failed" },
+    ])
+      expect((await POST(request({ ...action, ...extra }))).status).toBe(400);
+    expect(collected).toHaveLength(0);
+  });
+
   it("links the same saved copy and confirmed project once, independently of checkout", async () => {
     const { trackPlaygroundReady } = await openCopy();
     trackPlaygroundReady(draft, 2);
@@ -433,6 +492,10 @@ describe("confirmed Playground handoff", () => {
 
   it.each([
     "expired",
+    "future",
+    "wrong page",
+    "opener",
+    "bad suffix",
     "mixed",
     "skipped",
     "duplicate",
@@ -446,7 +509,12 @@ describe("confirmed Playground handoff", () => {
     "webdriver",
     "cookie",
   ])("leaves unconnected drafts unattributed for %s", async (mode) => {
-    const { trackPlaygroundReady } = await openCopy();
+    const { trackPlaygroundReady, trackPreparedStage } = await openCopy();
+    if (mode === "opener") vi.stubGlobal("opener", {});
+    if (mode === "wrong page")
+      history.replaceState(null, "", "/dashboard/imports");
+    if (mode === "future")
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() - 900000);
     if (mode === "expired")
       vi.spyOn(Date, "now").mockReturnValue(Date.now() + 900000);
     if (mode === "opted out")
@@ -457,7 +525,7 @@ describe("confirmed Playground handoff", () => {
     if (mode === "webdriver") vi.stubGlobal("navigator", { webdriver: true });
     if (mode === "cookie") document.cookie = `__ph_opt_in_out_${key}=0; path=/`;
     if (mode === "storage")
-      vi.spyOn(Storage.prototype, "getItem").mockImplementationOnce(() => {
+      vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
         throw new Error("blocked");
       });
     if (mode === "corrupt")
@@ -468,7 +536,11 @@ describe("confirmed Playground handoff", () => {
         ? [row, { id: "preview-1186d48a-0187-48cf-b712-7bc08922c52e-2" }]
         : mode === "duplicate"
           ? [row, row]
-          : draft.matchedRows;
+          : mode === "bad suffix"
+            ? [row, { id: `preview-${id}-02` }]
+            : draft.matchedRows;
+    if (mode !== "skipped" && mode !== "bad project")
+      trackPreparedStage("playground_print_opened", rows);
     trackPlaygroundReady(
       {
         projectId: mode === "bad project" ? token : projectId,
